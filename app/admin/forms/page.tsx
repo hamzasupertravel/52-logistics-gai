@@ -1,0 +1,79 @@
+import { requireRole } from '@/lib/auth/guards';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { FormsRetentionClient } from '@/components/admin/FormsRetentionClient';
+
+export const dynamic = 'force-dynamic';
+
+export default async function AdminFormsPage() {
+  await requireRole(['admin'], { requireMfa: true });
+  const admin = createSupabaseAdminClient();
+
+  const settingsMap: Record<string, { value: Record<string, unknown>; verified: boolean }> = {};
+  if (admin) {
+    const { data } = await admin
+      .from('settings')
+      .select('key, value, verified')
+      .in('key', [
+        'dot_medical_upload_enabled',
+        'voluntary_demographics_enabled',
+        'retention_policy',
+      ]);
+    for (const row of data ?? []) {
+      settingsMap[row.key] = {
+        value: (row.value as Record<string, unknown>) || {},
+        verified: Boolean(row.verified),
+      };
+    }
+  }
+
+  const dotVal = settingsMap.dot_medical_upload_enabled?.value || {};
+  const demoVal = settingsMap.voluntary_demographics_enabled?.value || {};
+  const retVal = settingsMap.retention_policy?.value || {};
+
+  return (
+    <div className="space-y-6">
+      <div className="border-b border-[#DDD9CF] pb-4">
+        <h1 className="font-display-italic text-3xl uppercase text-[#200C78]">
+          Application Forms &amp; Retention Controls
+        </h1>
+        <p className="mt-1 text-sm text-[#5C586E]">
+          Control optional Step 5 DOT Medical Card uploads, legal-gated voluntary demographics,
+          and automated application anonymization windows.
+        </p>
+      </div>
+
+      <FormsRetentionClient
+        dotMedical={{
+          enabled: Boolean(dotVal.enabled),
+          reason: String(
+            dotVal.reason ||
+              'Pending owner/HR approval before collecting DOT medical card uploads.'
+          ),
+          verified: settingsMap.dot_medical_upload_enabled?.verified ?? false,
+        }}
+        voluntaryDemographics={{
+          enabled: Boolean(demoVal.enabled),
+          reason: String(
+            demoVal.reason ||
+              'Disabled until legal approves EEO/voluntary demographic wording.'
+          ),
+          verified: settingsMap.voluntary_demographics_enabled?.verified ?? false,
+        }}
+        retention={{
+          incomplete_application_days: Number(retVal.incomplete_application_days ?? 30),
+          resume_token_expiry_days: Number(retVal.resume_token_expiry_days ?? 14),
+          missing_item_token_expiry_days: Number(retVal.missing_item_token_expiry_days ?? 7),
+          rejected_application_retention_days: Number(
+            retVal.rejected_application_retention_days ?? 1095
+          ),
+          audit_log_retention_days: Number(retVal.audit_log_retention_days ?? 2555),
+          pending_legal_approval:
+            typeof retVal.pending_legal_approval === 'boolean'
+              ? retVal.pending_legal_approval
+              : true,
+          verified: settingsMap.retention_policy?.verified ?? false,
+        }}
+      />
+    </div>
+  );
+}

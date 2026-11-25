@@ -1,0 +1,258 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { requireApiRole } from '@/lib/auth/api-guard';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { APPLICATION_STATUS_LABELS, type ApplicationStatus } from '@/lib/domain/rules';
+import { isValidApplicationStatus, sanitizeCsvCell } from '@/lib/recruiting/validation';
+import { recordAuditEvent } from '@/lib/audit';
+
+export async function GET(request: NextRequest) {
+  const guard = await requireApiRole(['recruiter', 'admin'], { requireMfa: true });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json({ error: 'Database admin client unavailable.' }, { status: 503 });
+  }
+
+  const url = request.nextUrl;
+  const format = url.searchParams.get('format') === 'pdf' ? 'pdf' : 'csv';
+  const statusFilter = url.searchParams.get('status') || '';
+  const jobId = url.searchParams.get('jobId') || '';
+  const q = (url.searchParams.get('q') || '').trim();
+  const from = url.searchParams.get('from') || '';
+  const to = url.searchParams.get('to') || '';
+
+  // Strictly select approved recruiting fields ONLY — NEVER query voluntary_demographics, notes, or tokens
+  let query = admin
+    .from('applications')
+    .select(
+      'id, reference_number, applicant_name, preferred_name, email, mobile_phone, city, state, zip, status, submitted_at, created_at, qualification_flags, has_missing_items, jobs(title, days_schedule), fadv_handoffs(handoff_status, external_case_id), assigned:profiles!applications_assigned_recruiter_id_fkey(full_name)'
+    )
+    .order('created_at', { ascending: false })
+    .limit(500);
+
+  if (statusFilter && isValidApplicationStatus(statusFilter)) {
+    query = query.eq('status', statusFilter);
+  }
+  if (jobId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId)) {
+    query = query.eq('job_id', jobId);
+  }
+  if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) {
+    query = query.gte('created_at', `${from}T00:00:00.000Z`);
+  }
+  if (to && /^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    query = query.lte('created_at', `${to}T23:59:59.999Z`);
+  }
+  if (q) {
+    const safeQ = q.replace(/[%_,().*\\]/g, ' ').trim();
+    if (safeQ) {
+      query = query.or(
+        `reference_number.ilike.%${safeQ}%,applicant_name.ilike.%${safeQ}%,email.ilike.%${safeQ}%`
+      );
+    }
+  }
+
+  const { data: rows, error } = await query;
+  if (error) {
+    return NextResponse.json({ error: error.message || 'Export query failed.' }, { status: 500 });
+  }
+
+  interface ExportRow {
+    reference_number: string;
+    applicant_name: string;
+    preferred_name: string;
+    email: string;
+    mobile_phone: string;
+    city: string;
+    state: string;
+    zip: string;
+    status: ApplicationStatus;
+    submitted_at: string | null;
+    created_at: string;
+    qualification_flags: unknown;
+    has_missing_items: boolean;
+    jobs: { title?: string; days_schedule?: string } | { title?: string; days_schedule?: string }[] | null;
+    fadv_handoffs:
+      | { handoff_status?: string; external_case_id?: string | null }
+      | { handoff_status?: string; external_case_id?: string | null }[]
+      | null;
+    assigned: { full_name?: string } | { full_name?: string }[] | null;
+  }
+
+  const normalizedRows = ((rows ?? []) as unknown as ExportRow[]).map((r) => {
+    const jobObj = Array.isArray(r.jobs) ? r.jobs[0] : r.jobs;
+    const fadvObj = Array.isArray(r.fadv_handoffs) ? r.fadv_handoffs[0] : r.fadv_handoffs;
+    const assignedObj = Array.isArray(r.assigned) ? r.assigned[0] : r.assigned;
+    const flags = Array.isArray(r.qualification_flags)
+      ? r.qualification_flags.map((f) => String((f as Record<string, unknown>)?.code || '')).filter(Boolean)
+      : [];
+
+    return {
+      referenceNumber: r.reference_number,
+      opening: jobObj?.title ? `${jobObj.title} (${jobObj.days_schedule || ''})` : 'Unassigned',
+      applicantName: r.applicant_name || 'Draft',
+      preferredName: r.preferred_name || '',
+      email: r.email || '',
+      mobilePhone: r.mobile_phone || '',
+      location: [r.city, r.state, r.zip].filter(Boolean).join(', '),
+      status: APPLICATION_STATUS_LABELS[r.status] || r.status,
+      submittedAt: r.submitted_at ? r.submitted_at.slice(0, 10) : 'Draft',
+      assignedRecruiter: assignedObj?.full_name || 'Unassigned',
+      missingItemsFlag: r.has_missing_items ? 'Yes' : 'No',
+      qualificationFlags: flags.join('; ') || 'None',
+      fadvStatus: fadvObj?.handoff_status || 'not_started',
+      fadvCaseId: fadvObj?.external_case_id || '',
+    };
+  });
+
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  await recordAuditEvent({
+    actorId: session.userId,
+    actorEmail: session.email,
+    actorRole: session.role,
+    action: 'recruiter_exported_applications',
+    entityType: 'applications',
+    metadata: {
+      format,
+      rowCount: normalizedRows.length,
+      filters: { status: statusFilter || 'all', jobId: jobId || 'all', q, from, to },
+      excludedVoluntaryDemographics: true,
+    },
+    ip,
+  });
+
+  const stamp = new Date().toISOString().slice(0, 10);
+
+  if (format === 'csv') {
+    const headers = [
+      'Reference Number',
+      'Opening',
+      'Applicant Name',
+      'Preferred Name',
+      'Email',
+      'Mobile Phone',
+      'City / State / ZIP',
+      'Application Status',
+      'Submitted Date',
+      'Assigned Recruiter',
+      'Missing Items Flagged',
+      'Qualification Review Flags',
+      'First Advantage Handoff Status',
+      'First Advantage External Case ID',
+    ];
+
+    const lines = [
+      headers.map(sanitizeCsvCell).join(','),
+      ...normalizedRows.map((row) =>
+        [
+          row.referenceNumber,
+          row.opening,
+          row.applicantName,
+          row.preferredName,
+          row.email,
+          row.mobilePhone,
+          row.location,
+          row.status,
+          row.submittedAt,
+          row.assignedRecruiter,
+          row.missingItemsFlag,
+          row.qualificationFlags,
+          row.fadvStatus,
+          row.fadvCaseId,
+        ]
+          .map(sanitizeCsvCell)
+          .join(',')
+      ),
+    ];
+
+    return new NextResponse(lines.join('\r\n'), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="52logistics-applications-${stamp}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  // Generate clean audited PDF report using pdf-lib
+  const pdfDoc = await PDFDocument.create();
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
+  let page = pdfDoc.addPage([792, 612]); // Landscape US Letter
+  const marginX = 36;
+  let y = 570;
+
+  const drawHeader = () => {
+    page.drawText('52 Logistics, Inc. — Approved Recruiting Applications Export', {
+      x: marginX,
+      y,
+      size: 13,
+      font: fontBold,
+      color: rgb(0.125, 0.047, 0.471),
+    });
+    y -= 16;
+    page.drawText(
+      `Generated ${new Date().toISOString()} by ${session.email} | Rows: ${normalizedRows.length} | Voluntary demographics excluded`,
+      {
+        x: marginX,
+        y,
+        size: 8.5,
+        font: fontRegular,
+        color: rgb(0.36, 0.35, 0.43),
+      }
+    );
+    y -= 20;
+
+    page.drawText('Reference', { x: marginX, y, size: 8.5, font: fontBold });
+    page.drawText('Applicant', { x: marginX + 95, y, size: 8.5, font: fontBold });
+    page.drawText('Opening', { x: marginX + 235, y, size: 8.5, font: fontBold });
+    page.drawText('Status', { x: marginX + 410, y, size: 8.5, font: fontBold });
+    page.drawText('First Advantage', { x: marginX + 555, y, size: 8.5, font: fontBold });
+    page.drawText('Submitted', { x: marginX + 670, y, size: 8.5, font: fontBold });
+    y -= 10;
+  };
+
+  drawHeader();
+
+  if (normalizedRows.length === 0) {
+    page.drawText('No applications matched the selected export filters.', {
+      x: marginX,
+      y: y - 14,
+      size: 10,
+      font: fontRegular,
+    });
+  }
+
+  for (const row of normalizedRows) {
+    if (y < 48) {
+      page = pdfDoc.addPage([792, 612]);
+      y = 570;
+      drawHeader();
+    }
+    const clean = (s: string, max: number) =>
+      s.replace(/[^\x20-\x7E]/g, ' ').slice(0, max);
+
+    page.drawText(clean(row.referenceNumber, 18), { x: marginX, y, size: 8, font: fontRegular });
+    page.drawText(clean(row.applicantName, 26), { x: marginX + 95, y, size: 8, font: fontRegular });
+    page.drawText(clean(row.opening, 32), { x: marginX + 235, y, size: 8, font: fontRegular });
+    page.drawText(clean(row.status, 28), { x: marginX + 410, y, size: 8, font: fontRegular });
+    page.drawText(clean(row.fadvStatus, 22), { x: marginX + 555, y, size: 8, font: fontRegular });
+    page.drawText(clean(row.submittedAt, 12), { x: marginX + 670, y, size: 8, font: fontRegular });
+    y -= 14;
+  }
+
+  const pdfBytes = await pdfDoc.save();
+
+  return new NextResponse(Buffer.from(pdfBytes), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="52logistics-applications-${stamp}.pdf"`,
+      'Cache-Control': 'no-store',
+    },
+  });
+}

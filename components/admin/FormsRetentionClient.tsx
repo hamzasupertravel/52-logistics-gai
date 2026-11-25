@@ -1,0 +1,349 @@
+'use client';
+
+import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Save, ShieldAlert, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+
+interface FormsRetentionClientProps {
+  dotMedical: { enabled: boolean; reason: string; verified: boolean };
+  voluntaryDemographics: { enabled: boolean; reason: string; verified: boolean };
+  retention: {
+    incomplete_application_days: number;
+    resume_token_expiry_days: number;
+    missing_item_token_expiry_days: number;
+    rejected_application_retention_days: number;
+    audit_log_retention_days: number;
+    pending_legal_approval: boolean;
+    verified: boolean;
+  };
+}
+
+export function FormsRetentionClient({
+  dotMedical,
+  voluntaryDemographics,
+  retention,
+}: FormsRetentionClientProps) {
+  const router = useRouter();
+  const [dotEnabled, setDotEnabled] = useState(dotMedical.enabled);
+  const [dotReason, setDotReason] = useState(dotMedical.reason);
+  const [dotVerified, setDotVerified] = useState(dotMedical.verified);
+
+  const [demoEnabled, setDemoEnabled] = useState(voluntaryDemographics.enabled);
+  const [demoReason, setDemoReason] = useState(voluntaryDemographics.reason);
+  const [demoVerified, setDemoVerified] = useState(voluntaryDemographics.verified);
+
+  const [retState, setRetState] = useState(retention);
+  const [previewResult, setPreviewResult] = useState<{
+    incompleteEligible: number;
+    rejectedEligible: number;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function saveSetting(
+    key: 'dot_medical_upload_enabled' | 'voluntary_demographics_enabled' | 'retention_policy',
+    verified: boolean,
+    value: Record<string, unknown>
+  ) {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, verified, value }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Unable to save setting.');
+      toast.success(`Updated ${key.replace(/_/g, ' ')}.`);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Save failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runRetentionAction(action: 'preview_retention_cleanup' | 'execute_retention_cleanup') {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Retention operation failed.');
+      if (json.dryRun) {
+        setPreviewResult({
+          incompleteEligible: json.incompleteEligible,
+          rejectedEligible: json.rejectedEligible,
+        });
+        toast.info('Retention dry-run preview updated.');
+      } else {
+        setPreviewResult(null);
+        toast.success(`Anonymized ${json.anonymizedCount ?? 0} expired application record(s).`);
+        router.refresh();
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Operation failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
+          <h2 className="text-base font-bold text-[#0E0B1F]">
+            DOT Medical Card Upload Control (Step 5)
+          </h2>
+          <p className="text-xs text-[#5C586E]">
+            Controls whether applicants can upload a DOT medical certificate PDF/image inside the
+            private recruiting intake flow. Driver&apos;s license images remain permanently
+            prohibited.
+          </p>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
+            <input
+              type="checkbox"
+              checked={dotEnabled}
+              onChange={(e) => setDotEnabled(e.target.checked)}
+              className="h-4 w-4 accent-[#200C78]"
+            />
+            <span>Enable Optional/Conditional DOT Medical Card Upload Field</span>
+          </label>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
+            <input
+              type="checkbox"
+              checked={dotVerified}
+              onChange={(e) => setDotVerified(e.target.checked)}
+              className="h-4 w-4 accent-[#200C78]"
+            />
+            <span>HR / Owner Configuration Confirmed (Launch Gate)</span>
+          </label>
+          <input
+            type="text"
+            value={dotReason}
+            onChange={(e) => setDotReason(e.target.value)}
+            placeholder="Configuration note..."
+            className="min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-xs"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              saveSetting('dot_medical_upload_enabled', dotVerified, {
+                enabled: dotEnabled,
+                reason: dotReason,
+              })
+            }
+            className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2]"
+          >
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Save DOT Upload Control</span>
+          </button>
+        </section>
+
+        <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
+          <h2 className="text-base font-bold text-[#0E0B1F]">
+            Segregated Voluntary Demographics (EEO) Gate
+          </h2>
+          <p className="text-xs text-[#5C586E]">
+            Keep disabled until legal counsel approves EEO self-identification wording. Responses
+            are isolated in <code className="font-mono">voluntary_demographics</code> and never
+            exposed to recruiters.
+          </p>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
+            <input
+              type="checkbox"
+              checked={demoEnabled}
+              onChange={(e) => setDemoEnabled(e.target.checked)}
+              className="h-4 w-4 accent-[#200C78]"
+            />
+            <span>Enable Segregated Voluntary Demographics Step</span>
+          </label>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
+            <input
+              type="checkbox"
+              checked={demoVerified}
+              onChange={(e) => setDemoVerified(e.target.checked)}
+              className="h-4 w-4 accent-[#200C78]"
+            />
+            <span>Legal / HR Wording Confirmed (Launch Gate)</span>
+          </label>
+          <input
+            type="text"
+            value={demoReason}
+            onChange={(e) => setDemoReason(e.target.value)}
+            placeholder="Legal/HR approval note..."
+            className="min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-xs"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              saveSetting('voluntary_demographics_enabled', demoVerified, {
+                enabled: demoEnabled,
+                reason: demoReason,
+              })
+            }
+            className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2]"
+          >
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Save EEO Demographics Gate</span>
+          </button>
+        </section>
+      </div>
+
+      {/* Retention Policy & Anonymization */}
+      <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
+        <div className="border-b border-[#DDD9CF] pb-3">
+          <h2 className="text-base font-bold text-[#0E0B1F]">
+            Data Retention Windows &amp; Legal Approval
+          </h2>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          <div>
+            <label className="block text-xs font-semibold text-[#5C586E]">
+              Incomplete Apps (Days)
+            </label>
+            <input
+              type="number"
+              value={retState.incomplete_application_days}
+              onChange={(e) =>
+                setRetState({ ...retState, incomplete_application_days: Number(e.target.value) })
+              }
+              className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 font-mono text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5C586E]">
+              Resume Token (Days)
+            </label>
+            <input
+              type="number"
+              value={retState.resume_token_expiry_days}
+              onChange={(e) =>
+                setRetState({ ...retState, resume_token_expiry_days: Number(e.target.value) })
+              }
+              className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 font-mono text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5C586E]">
+              Missing-Item Token (Days)
+            </label>
+            <input
+              type="number"
+              value={retState.missing_item_token_expiry_days}
+              onChange={(e) =>
+                setRetState({
+                  ...retState,
+                  missing_item_token_expiry_days: Number(e.target.value),
+                })
+              }
+              className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 font-mono text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5C586E]">
+              Rejected Apps (Days)
+            </label>
+            <input
+              type="number"
+              value={retState.rejected_application_retention_days}
+              onChange={(e) =>
+                setRetState({
+                  ...retState,
+                  rejected_application_retention_days: Number(e.target.value),
+                })
+              }
+              className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 font-mono text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5C586E]">
+              Audit Log (Days)
+            </label>
+            <input
+              type="number"
+              value={retState.audit_log_retention_days}
+              onChange={(e) =>
+                setRetState({ ...retState, audit_log_retention_days: Number(e.target.value) })
+              }
+              className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 font-mono text-sm"
+            />
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
+          <input
+            type="checkbox"
+            checked={retState.verified}
+            onChange={(e) =>
+              setRetState({
+                ...retState,
+                verified: e.target.checked,
+                pending_legal_approval: !e.target.checked,
+              })
+            }
+            className="h-4 w-4 accent-[#200C78]"
+          />
+          <span>Legal / HR Sign-Off Recorded for Retention Schedule</span>
+        </label>
+
+        <div className="flex flex-wrap gap-3 pt-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              saveSetting('retention_policy', retState.verified, {
+                incomplete_application_days: retState.incomplete_application_days,
+                resume_token_expiry_days: retState.resume_token_expiry_days,
+                missing_item_token_expiry_days: retState.missing_item_token_expiry_days,
+                rejected_application_retention_days: retState.rejected_application_retention_days,
+                audit_log_retention_days: retState.audit_log_retention_days,
+                pending_legal_approval: retState.pending_legal_approval,
+              })
+            }
+            className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2]"
+          >
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Save Retention Policy</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => runRetentionAction('preview_retention_cleanup')}
+            className="inline-flex min-h-[40px] items-center gap-2 border border-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#200C78]"
+          >
+            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Preview Eligible Records (Dry Run)</span>
+          </button>
+        </div>
+
+        {previewResult && (
+          <div className="border border-[#B45309]/50 bg-[#FEF3C7] p-4 space-y-2 text-xs">
+            <p className="font-bold text-[#0E0B1F]">
+              Dry Run: {previewResult.incompleteEligible} stale incomplete application(s) and{' '}
+              {previewResult.rejectedEligible} expired rejected/archived record(s) eligible for
+              anonymization.
+            </p>
+            {previewResult.incompleteEligible + previewResult.rejectedEligible > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => runRetentionAction('execute_retention_cleanup')}
+                className="inline-flex min-h-[38px] items-center gap-1.5 bg-[#B91C1C] px-3 py-1.5 text-xs font-bold uppercase text-[#FFFFFF]"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Confirm &amp; Execute Anonymization</span>
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

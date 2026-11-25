@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+:root {
+  --color-signal-orange: #F4640C;
+  --color-signal-orange-hover: #FF7824;
+  --color-signal-orange-ink: #B34100;
+  --color-deep-indigo: #200C78;
+  --color-deep-indigo-hover: #2C1299;
+  --color-night-asphalt: #0E0B1F;
+  --color-asphalt-surface: #17132E;
+  --color-trailer-white: #F7F6F2;
+  --color-paper-surface: #FFFFFF;
+  --color-steel-muted: #5C586E;
+  --color-steel-light: #A9A5BA;
+  --color-border-light: #DDD9CF;
+  --color-border-dark: #2C2747;
+
+  --status-success: #15803D;
+  --status-warning: #B45309;
+  --status-danger: #B91C1C;
+}
+
+@theme inline {
+  --font-display: var(--font-saira-condensed), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-ibm-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-ibm-plex-mono), ui-monospace, monospace;
+}
+
+html {
+  background-color: var(--color-trailer-white);
+  color: var(--color-night-asphalt);
+}
+
+body {
+  font-family: var(--font-sans);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display-italic {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Linehaul architectural angled cuts */
+.cut-bay-right {
+  clip-path: polygon(0 0, 100% 0, calc(100% - 22px) 100%, 0 100%);
+}
+
+.cut-corner-br {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+}
+
+.lane-divider {
+  height: 2px;
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--color-signal-orange) 0,
+    var(--color-signal-orange) 24px,
+    transparent 24px,
+    transparent 38px
+  );
+}
+
+/* Skip link & visible focus ring (WCAG 2.2 AA) */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: var(--color-signal-orange);
+  color: var(--color-night-asphalt);
+  font-weight: 700;
+  padding: 0.75rem 1.25rem;
+}
+
+.skip-link:focus {
+  left: 0.75rem;
+  top: 0.75rem;
+  outline: 3px solid var(--color-deep-indigo);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-signal-orange);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

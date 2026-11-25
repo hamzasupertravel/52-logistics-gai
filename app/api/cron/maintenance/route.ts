@@ -1,0 +1,136 @@
+import crypto from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { recordAuditEvent } from '@/lib/audit';
+import { isSafePublicHttpsUrl } from '@/lib/admin/validation';
+
+function verifyCronAuthorization(request: NextRequest): boolean {
+  const configuredSecret = process.env.CRON_SECRET || '';
+  if (configuredSecret.length < 16) return false;
+
+  const authHeader = request.headers.get('authorization') || '';
+  if (!authHeader.startsWith('Bearer ')) return false;
+
+  const provided = authHeader.slice(7).trim();
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(configuredSecret, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+async function runMaintenance(request: NextRequest) {
+  if (!verifyCronAuthorization(request)) {
+    return NextResponse.json({ error: 'Unauthorized maintenance request.' }, { status: 401 });
+  }
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });
+  }
+
+  const nowIso = new Date().toISOString();
+  let expiredTempDevs = 0;
+  let overdueMeetingsMarked = 0;
+  let socialLinksChecked = 0;
+
+  // 1. Deactivate expired temporary developer accounts
+  const { data: expiredProfiles } = await admin
+    .from('profiles')
+    .select('id')
+    .eq('role', 'temp_developer')
+    .eq('account_status', 'active')
+    .not('expires_at', 'is', null)
+    .lte('expires_at', nowIso);
+
+  for (const prof of expiredProfiles ?? []) {
+    await admin
+      .from('profiles')
+      .update({ account_status: 'inactive_disabled' })
+      .eq('id', prof.id);
+    try {
+      await admin.auth.admin.signOut(prof.id, 'global');
+    } catch {
+      // Guard & RLS enforce immediately
+    }
+    expiredTempDevs += 1;
+  }
+
+  // 2. Flag overdue safety meeting assignments
+  const { data: pastDueMeetings } = await admin
+    .from('safety_meetings')
+    .select('id')
+    .eq('status', 'approved')
+    .not('due_date', 'is', null)
+    .lt('due_date', nowIso);
+
+  const meetingIds = (pastDueMeetings ?? []).map((m) => m.id);
+  if (meetingIds.length > 0) {
+    const { data: updatedAtt } = await admin
+      .from('meeting_attendance')
+      .update({ state: 'overdue' })
+      .in('meeting_id', meetingIds)
+      .in('state', ['assigned', 'viewed'])
+      .select('id');
+    overdueMeetingsMarked = updatedAtt?.length ?? 0;
+  }
+
+  // 3. Health-check active social links cleanly
+  const { data: socialLinks } = await admin
+    .from('social_links')
+    .select('id, url')
+    .eq('is_active', true);
+
+  for (const link of socialLinks ?? []) {
+    if (!isSafePublicHttpsUrl(link.url)) continue;
+    let checkStatus = 'error';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const res = await fetch(link.url, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: { 'User-Agent': '52LogisticsLinkChecker/1.0' },
+      });
+      checkStatus = res.status >= 200 && res.status < 406 ? 'ok' : `http_${res.status}`;
+    } catch {
+      checkStatus = 'unreachable';
+    } finally {
+      clearTimeout(timer);
+    }
+    await admin
+      .from('social_links')
+      .update({ last_checked_at: nowIso, last_check_status: checkStatus })
+      .eq('id', link.id);
+    socialLinksChecked += 1;
+  }
+
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'cron';
+  await recordAuditEvent({
+    action: 'cron_maintenance_completed',
+    entityType: 'system',
+    metadata: {
+      expiredTempDevs,
+      overdueMeetingsMarked,
+      socialLinksChecked,
+      ranAt: nowIso,
+    },
+    ip,
+  });
+
+  return NextResponse.json({
+    ok: true,
+    ranAt: nowIso,
+    expiredTempDevs,
+    overdueMeetingsMarked,
+    socialLinksChecked,
+  });
+}
+
+export async function POST(request: NextRequest) {
+  return runMaintenance(request);
+}
+
+export async function GET(request: NextRequest) {
+  return runMaintenance(request);
+}

@@ -1,0 +1,186 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import sharp from 'sharp';
+import {
+  findForbiddenLocationField,
+  isSafePublicHttpsUrl,
+  adminJobMutationSchema,
+  adminSettingsUpdateSchema,
+} from './validation';
+import { evaluateAllLaunchGates, type LaunchChecklistSnapshot } from './launch-gates';
+import { buildReportCsv, buildReportPdf, escapeCsvCell } from './reports';
+import { buildDerivativeFilename, generateApprovedWebpDerivatives, inspectMediaBuffer } from './media';
+
+test('findForbiddenLocationField rejects Metuchen and Fairless Hills across admin fields', () => {
+  assert.equal(
+    findForbiddenLocationField({
+      title: 'Harrisburg Linehaul URR',
+      standardCopy: 'Based at Harrisburg Terminal 170.',
+    }),
+    null
+  );
+
+  const metuchenErr = findForbiddenLocationField({
+    title: 'Linehaul URR',
+    summary: 'Dispatched near Metuchen NJ',
+  });
+  assert.ok(metuchenErr && metuchenErr.includes('summary'));
+
+  const fairlessErr = findForbiddenLocationField({
+    standardCopy: 'Supporting Fairless Hills yard',
+  });
+  assert.ok(fairlessErr && fairlessErr.includes('standardCopy'));
+});
+
+test('isSafePublicHttpsUrl blocks non-https and SSRF private/loopback targets', () => {
+  assert.equal(isSafePublicHttpsUrl('https://apps.apple.com/us/app/motive-driver/id706401738'), true);
+  assert.equal(isSafePublicHttpsUrl('http://apps.apple.com/test'), false);
+  assert.equal(isSafePublicHttpsUrl('https://localhost:3000/admin'), false);
+  assert.equal(isSafePublicHttpsUrl('https://127.0.0.1/status'), false);
+  assert.equal(isSafePublicHttpsUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isSafePublicHttpsUrl('https://10.0.0.5/internal'), false);
+  assert.equal(isSafePublicHttpsUrl('https://192.168.1.10/router'), false);
+});
+
+test('evaluateAllLaunchGates blocks production launch until live test email succeeds', () => {
+  const baseSnapshot: LaunchChecklistSnapshot = {
+    environment: 'production',
+    smtpConfigured: false,
+    supabasePublicConfigured: true,
+    supabaseAdminConfigured: true,
+    cronSecretConfigured: true,
+    settingsMap: {
+      smtp_delivery_verified: { verified: false, value: { test_email_delivered: false } },
+      company_address: { verified: true, value: { street: '510 Industrial Dr.', city: 'Harrisburg', state: 'PA', zip: '17339' } },
+      brand_qualifier: { verified: true, value: {} },
+      retention_policy: { verified: true, value: {} },
+      fadv_portal_config: { verified: true, value: {} },
+      dot_medical_upload_enabled: { verified: true, value: {} },
+      voluntary_demographics_enabled: { verified: true, value: {} },
+      staging_banner: { verified: true, value: { owner_uat_signed_off: true } },
+    },
+    counts: {
+      publishedJobs: 6,
+      ownerApprovedJobs: 6,
+      approvedPages: 10,
+      totalPages: 10,
+      legalDraftPagesPending: 0,
+      approvedLogos: 1,
+      approvedPhotos: 8,
+      heldMediaRemaining: 3,
+      publishedHeldMediaViolation: false,
+      approvedModules: 6,
+      totalModules: 6,
+      hasApprovedCurrentHandbook: true,
+      approvedSafetyTopics: 9,
+      totalSafetyTopics: 9,
+      requiredSystemsCount: 5,
+      requiredSystemsApprovedAndTested: 5,
+      tripBuddyApproved: true,
+      avrApproved: true,
+      gateAccessApproved: true,
+      activeSocialLinksCount: 1,
+      verifiedSocialLinksCount: 1,
+      activeApprovedEmailTemplatesCount: 10,
+      totalEmailTemplatesCount: 10,
+    },
+  };
+
+  const blocked = evaluateAllLaunchGates(baseSnapshot);
+  assert.equal(blocked.productionBlocked, true);
+  assert.ok(blocked.items.find((i) => i.id === 'smtp_live_test')?.status === 'blocked');
+
+  const unblocked = evaluateAllLaunchGates({
+    ...baseSnapshot,
+    smtpConfigured: true,
+    settingsMap: {
+      ...baseSnapshot.settingsMap,
+      smtp_delivery_verified: {
+        verified: true,
+        value: { test_email_delivered: true, last_verified_recipient: 'owner@52logisticsinc.com' },
+      },
+    },
+  });
+  assert.equal(unblocked.productionBlocked, false);
+  assert.equal(unblocked.summary.pass, unblocked.summary.total);
+});
+
+test('CSV formula escaping neutralizes formula injection and buildReportPdf outputs valid PDF bytes', async () => {
+  assert.equal(escapeCsvCell('=CMD("calc")'), `"'=CMD(""calc"")"`);
+  assert.equal(escapeCsvCell('Linehaul, Harrisburg'), '"Linehaul, Harrisburg"');
+
+  const sampleReport = {
+    type: 'applications' as const,
+    title: 'Completed Applications Report',
+    description: 'Test report',
+    generatedAt: '2026-11-25T12:00:00Z',
+    columns: ['Reference', 'Applicant', 'Status'],
+    rows: [['52L-2026-0001', 'Jordan Driver', 'ready_for_review']],
+    highlights: [{ label: 'Total', value: '1' }],
+  };
+
+  const csv = buildReportCsv(sampleReport);
+  assert.ok(csv.includes('52L-2026-0001,Jordan Driver,ready_for_review'));
+
+  const pdfBytes = await buildReportPdf(sampleReport);
+  assert.ok(pdfBytes.length > 500);
+  const header = Buffer.from(pdfBytes.slice(0, 5)).toString('utf8');
+  assert.equal(header, '%PDF-');
+});
+
+test('Sharp media helper validates image buffer, hashes sha256, and generates derivative WebPs', async () => {
+  const pngBuffer = await sharp({
+    create: {
+      width: 800,
+      height: 500,
+      channels: 3,
+      background: { r: 32, g: 12, b: 120 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  const meta = await inspectMediaBuffer(pngBuffer);
+  assert.equal(meta.width, 800);
+  assert.equal(meta.height, 500);
+  assert.equal(meta.orientation, 'landscape');
+  assert.equal(meta.sha256.length, 64);
+
+  const derivatives = await generateApprovedWebpDerivatives({
+    sourceBuffer: pngBuffer,
+    unitNumber: '529064',
+    assetSet: 'Set A',
+  });
+  assert.ok(derivatives.some((d) => d.width === 768));
+  assert.ok(derivatives.some((d) => d.width === 320));
+  assert.equal(
+    buildDerivativeFilename({
+      unitOrSubject: '529064',
+      viewOrSet: 'Set A',
+      statusTag: 'approved',
+      width: 768,
+    }),
+    '52logistics_529064_set_a_approved_768.webp'
+  );
+});
+
+test('admin schemas enforce valid inputs cleanly', () => {
+  const validJob = adminJobMutationSchema.safeParse({
+    slug: 'linehaul-urr-sun-thu',
+    title: 'Linehaul URR',
+    positionType: 'Linehaul URR',
+    daysSchedule: 'Sunday–Thursday',
+    hoursSchedule: '9:30 AM until finished',
+    terminalLocation: 'FedEx – Harrisburg, Terminal 170',
+    standardCopy: 'Based at the Harrisburg operation. Subject to operational needs.',
+    status: 'published',
+  });
+  assert.equal(validJob.success, true);
+
+  const validSetting = adminSettingsUpdateSchema.safeParse({
+    key: 'dot_medical_upload_enabled',
+    verified: true,
+    value: { enabled: true, reason: 'Owner approved conditional upload.' },
+  });
+  assert.equal(validSetting.success, true);
+});

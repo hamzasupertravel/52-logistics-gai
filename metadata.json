@@ -1,0 +1,8 @@
+{
+  "name": "52 Logistics, Inc. — Recruiting & Driver Operations",
+  "description": "52 Logistics, Inc. Harrisburg Terminal 170 recruiting website, applicant pipeline, and authenticated Driver Portal & Operations platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

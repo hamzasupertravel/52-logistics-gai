@@ -1,0 +1,197 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { NextRequest } from 'next/server';
+import { getSiteUrl, getSupabasePublishableKey, getSupabaseUrl, hasSupabaseConfig } from '@/lib/env';
+import { updateSession } from './proxy';
+
+function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void> | void) {
+  const prev: Record<string, string | undefined> = {};
+  for (const key of Object.keys(vars)) {
+    prev[key] = process.env[key];
+    if (vars[key] === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = vars[key];
+    }
+  }
+  const restore = () => {
+    for (const key of Object.keys(vars)) {
+      if (prev[key] === undefined) delete process.env[key];
+      else process.env[key] = prev[key];
+    }
+  };
+  try {
+    const res = fn();
+    if (res && typeof (res as Promise<void>).then === 'function') {
+      return (res as Promise<void>).finally(restore);
+    }
+    restore();
+    return res;
+  } catch (err) {
+    restore();
+    throw err;
+  }
+}
+
+test('lib/env sanitizes whitespace, quotes, and missing schemes cleanly', () => {
+  withEnv(
+    {
+      NEXT_PUBLIC_SUPABASE_URL: ' "https://projref.supabase.co/" ',
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: " 'sb_publishable_1234567890abcdef' ",
+      NEXT_PUBLIC_SITE_URL: '52-logistics.vercel.app',
+    },
+    () => {
+      assert.equal(getSupabaseUrl(), 'https://projref.supabase.co');
+      assert.equal(getSupabasePublishableKey(), 'sb_publishable_1234567890abcdef');
+      assert.equal(hasSupabaseConfig(), true);
+      assert.equal(getSiteUrl(), 'https://52-logistics.vercel.app');
+      assert.doesNotThrow(() => new URL(getSiteUrl()));
+    }
+  );
+});
+
+test('updateSession skips network refresh when no sb- auth cookies exist', async () => {
+  let fetchCalled = false;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    fetchCalled = true;
+    throw new Error('fetch must not be called for anonymous requests');
+  }) as typeof fetch;
+
+  try {
+    await withEnv(
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+        APP_ENV: 'production',
+      },
+      async () => {
+        const req = new NextRequest('https://52logistics.vercel.app/');
+        const res = await updateSession(req);
+        assert.equal(res.status, 200);
+        assert.equal(fetchCalled, false);
+        assert.equal(res.headers.get('X-Robots-Tag'), null);
+      }
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('updateSession applies no-store headers on private routes and ignores corrupted cookies safely', async () => {
+  await withEnv(
+    {
+      NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+      APP_ENV: 'production',
+    },
+    async () => {
+      const req = new NextRequest('https://52logistics.vercel.app/portal', {
+        headers: {
+          cookie: 'sb-projref-auth-token=base64-not!valid@base64',
+        },
+      });
+      const res = await updateSession(req);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('Cache-Control'), 'no-store, no-cache, must-revalidate, private');
+      assert.equal(res.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+    }
+  );
+});
+
+test('updateSession refreshes expired token and encodes @supabase/ssr compatible base64- cookie', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    return new Response(
+      JSON.stringify({
+        access_token: 'new.access.token',
+        refresh_token: 'new-refresh-token',
+        expires_in: 3600,
+        token_type: 'bearer',
+        user: { id: 'user-1', email: 'driver@52logisticsinc.com' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    await withEnv(
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+        APP_ENV: 'production',
+      },
+      async () => {
+        const expiredSession = {
+          access_token: 'old.access.token',
+          refresh_token: 'old-refresh-token',
+          expires_at: Math.floor(Date.now() / 1000) - 30,
+        };
+        const rawCookie =
+          'base64-' +
+          Buffer.from(JSON.stringify(expiredSession), 'utf8').toString('base64url');
+        const req = new NextRequest('https://52logistics.vercel.app/portal', {
+          headers: {
+            cookie: `sb-projref-auth-token=${rawCookie}`,
+          },
+        });
+        const res = await updateSession(req);
+        assert.equal(res.status, 200);
+        const setCookie = res.cookies.get('sb-projref-auth-token')?.value || '';
+        assert.ok(setCookie.startsWith('base64-'));
+        const decoded = JSON.parse(
+          Buffer.from(setCookie.slice('base64-'.length), 'base64url').toString('utf8')
+        );
+        assert.equal(decoded.access_token, 'new.access.token');
+        assert.equal(decoded.refresh_token, 'new-refresh-token');
+      }
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('updateSession clears stale cookies on 401 and swallows network errors gracefully', async () => {
+  const origFetch = globalThis.fetch;
+
+  try {
+    await withEnv(
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+        APP_ENV: 'production',
+      },
+      async () => {
+        const expiredCookie =
+          'base64-' +
+          Buffer.from(
+            JSON.stringify({
+              access_token: 'old',
+              refresh_token: 'revoked',
+              expires_at: 100,
+            }),
+            'utf8'
+          ).toString('base64url');
+
+        globalThis.fetch = (async () => new Response('{}', { status: 401 })) as typeof fetch;
+        const req401 = new NextRequest('https://52logistics.vercel.app/portal', {
+          headers: { cookie: `sb-projref-auth-token=${expiredCookie}` },
+        });
+        const res401 = await updateSession(req401);
+        assert.equal(res401.status, 200);
+        assert.equal(res401.cookies.get('sb-projref-auth-token')?.value, '');
+
+        globalThis.fetch = (async () => {
+          throw new Error('Edge network timeout');
+        }) as typeof fetch;
+        const reqErr = new NextRequest('https://52logistics.vercel.app/portal', {
+          headers: { cookie: `sb-projref-auth-token=${expiredCookie}` },
+        });
+        const resErr = await updateSession(reqErr);
+        assert.equal(resErr.status, 200);
+      }
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

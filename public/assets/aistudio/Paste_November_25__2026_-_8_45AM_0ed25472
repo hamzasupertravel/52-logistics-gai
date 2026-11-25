@@ -1,0 +1,395 @@
+# 52 LOGISTICS — GOOGLE AI STUDIO BUILD PROMPTS
+
+HOW TO USE (do not paste this block)
+1. AI Studio > Build > Settings: choose **Next.js**.
+2. Add these in Secrets:
+   - NEXT_PUBLIC_SUPABASE_URL
+   - NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+   - SUPABASE_SECRET_KEY (server only; required for portal invitations and private operations)
+   - NEXT_PUBLIC_SITE_URL
+   - APP_ENV (staging or production)
+   - SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM
+   - CRON_SECRET
+3. Attach: the SRS v4.1 PDF, the logo, the cleaned truck photos, and screenshots of the demo.
+4. In Supabase: turn OFF public sign-ups, enable TOTP MFA, set Site URL and redirect URLs, add your custom SMTP under Auth. Use separate projects for staging and production.
+5. Paste the MASTER PROMPT. It builds Phase 1 and stops.
+6. After each phase, run any new SQL migration in the Supabase SQL Editor, test (open the app in its own tab for login tests), then paste the next phase prompt.
+
+---
+
+# MASTER PROMPT (paste from here)
+
+You are a senior product designer and full-stack engineer. Build the **52 Logistics, Inc. Website, Recruiting and Driver Operations Platform**. This is a real production system with authentication, a database, dashboards, role security and audit records. It is not a brochure site or a mockup.
+
+## 0. Authority and working rules
+
+- The attached **SRS v4.1** is the authoritative requirement. Read all of it before writing code. If this prompt, the demo or your assumptions conflict with the SRS, the SRS wins.
+- **One approved change:** the SRS names WordPress and SiteGround WordPress hosting. The client has agreed to **Next.js + Supabase** instead. Translate every WordPress concept into this stack without dropping any behaviour. "WordPress admin" becomes a custom Admin Console.
+- Reference demo, approved by the client: https://52-logistics-hub-alpha.vercel.app/ . Use it for tone, route naming and content flow. Do not copy its imagery, its numbered unit-identifier list, its Academy module titles, or its descriptions of AVR and other systems where they differ from the SRS. If you cannot open the URL, use the attached screenshots.
+- **Definition of complete:** a feature works end to end, stores persistent data, survives refresh/logout/login, enforces role access on the server and in the database, writes the specified audit record or notification, and passes its acceptance test.
+- Forbidden: placeholder buttons, dead links, mock data presented as real, fake success messages, TODO stubs, silent errors, click-to-complete training.
+- Never invent facts: no pay, benefits, route details, qualifications, social URLs, Indeed URL, Trip Buddy link, AVR steps, gate codes, handbook text, safety policy, statistics, testimonials, years in business, awards or fleet size. Missing items show an honest "Pending approval" state to staff and stay hidden or clearly labelled to others. All are editable in the Admin Console.
+- Do **not** use Firebase, Firestore or Firebase Auth. Do not use browser storage as the database.
+- Never drop or weaken a requirement silently. For every exception, state the requirement, limitation, alternative, security effect, cost, schedule effect, and that it needs owner approval.
+- The owner has final approval over design, copy, photos, legal text, openings, packages with licence or recurring costs, security method, content and production release. No developer lock-in or undisclosed recurring cost.
+- Every workflow (public, applicant, recruiter, driver, admin) must be intuitive, clearly labelled, forgiving of errors and usable without specialised training.
+- Build in the phases in section 20. Complete one phase fully, report what was built, what SQL I must run, how to test it, and what is still pending. Then stop and wait.
+
+## 1. Tech stack
+
+- Latest stable Next.js (App Router), React, TypeScript strict. If Next.js 16 or later, session refresh lives in `proxy.ts`.
+- Tailwind CSS with CSS variable design tokens.
+- Supabase: Postgres, Auth, Storage, Row Level Security. Use `@supabase/supabase-js` and `@supabase/ssr` with cookie sessions. Verify identity on the server with `getClaims()` or `getUser()`, never trust `getSession()`.
+- Motion: `gsap`, `@gsap/react`, ScrollTrigger, SplitText, Flip, `lenis`.
+- Forms and UI: react-hook-form, zod, Radix UI primitives, TanStack Table, lucide-react, sonner, date-fns.
+- Documents and files: pdf-lib (signed receipts, exports), signature_pad, file-type (signature checks), sharp (image derivatives).
+- Email: nodemailer over authenticated domain SMTP. Server only.
+
+Environment variables (read from Secrets, never hardcode): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `NEXT_PUBLIC_SITE_URL`, `APP_ENV`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `CRON_SECRET`. The secret key is used only in server-only modules. If a variable is missing, show a clear configuration error in the relevant admin area. Never crash and never pretend an email was sent.
+
+## 2. Business facts
+
+- Company: 52 Logistics, Inc., an independent contracted service provider supporting FedEx linehaul operations.
+- Only operating base: FedEx – Harrisburg, Terminal 170.
+- Owner-supplied address: 510 Industrial Dr., Harrisburg, PA 17339. It is **pending verification**: store it in settings with a `verified` flag, never alter the city or ZIP, and block the production launch checklist until verified. The map pin appears only after verification.
+- **Metuchen and Fairless Hills must never appear** anywhere: pages, jobs, options, routing, SEO, schema, maps, seed data.
+- Recruiting: recruiting@52logisticsinc.com. Office: office@52logisticsinc.com. Domain: 52logisticsinc.com.
+- Never publish or imply an exact fleet count, or use wording that makes the company appear small.
+- Footer and About must state: "52 Logistics, Inc. is an independent contracted service provider. FedEx names and marks remain the property of their respective owner." Mark the wording pending owner/legal approval in admin.
+- Never present the site as an official FedEx system and never use FedEx logos as site branding.
+
+## 3. Design direction (premium, specific to this company)
+
+Concept: **"Linehaul Precision"**. Built from the logo's forward-leaning numerals and sweeping orbit.
+
+- Colours (sample exact values from the logo): signal orange about `#F26408`, deep indigo about `#1E0A76`, night asphalt `#0E0B1F`, trailer white `#F7F6F2`, steel `#8A8799`. Check every pairing for WCAG 2.2 AA; do not put small white text on orange if it fails.
+- Type: Saira Condensed (700/800, italic for display), IBM Plex Sans (body and UI), IBM Plex Mono (reference numbers, unit numbers, schedules). Load with `next/font`. No Inter, Poppins, Roboto or Montserrat.
+- Motifs: the orbit arc as section masks and transitions; lane-marking dividers; highway-signage wayfinding; a dispatch-board schedule layout for openings; sharp edges and angled cuts matching the italic logo.
+- **Not allowed:** generic rounded card grids, floating pill navbar, hero with text left and image right, purple gradient blobs, glassmorphism, emoji icons, stock trucks, AI-generated trucks.
+- Home hero: one dominant full-bleed authentic company photo with strong negative space, large editorial headline, separate desktop and mobile focal crops.
+- Header: full-width architectural bar with angled logo bay, persistent Home control, clear Apply Now and Driver Portal actions, full-screen indexed menu on mobile.
+- Footer: large orbit composition, both emails, address, legal links, qualifier, and admin-managed social and Indeed links.
+- Each public page has its own composition. Do not repeat one section template.
+
+### Motion (public pages)
+- Lenis synced to the GSAP ticker and ScrollTrigger.
+- Page-switch transition using an orange/indigo orbit-shaped clip-path wipe.
+- SplitText headline reveals, clip-path image reveals, layered parallax.
+- Pinned horizontal "Application to Road" journey on desktop; vertical stack on mobile.
+- Vertical timeline for onboarding, marquee of the four trust points (with pause control), magnetic buttons on fine pointers only, subtle velocity skew on imagery.
+- Honour `prefers-reduced-motion`: disable smooth scroll, pinning, skew, marquee movement and transitions. Content must be visible without JavaScript animation. Clean up with `useGSAP`; refresh ScrollTrigger after route changes and image loads. No autoplay media.
+
+### Application and authenticated areas
+Task-first, calm and fast: **no Lenis, pinning, skew, parallax or magnetic effects** in Apply, Recruiter, Driver Portal or Admin. Use brief feedback transitions only, native scrolling, dense readable tables with mobile layouts, and the same brand tokens. Use equipment imagery sparingly.
+
+## 4. Routes
+
+**Public:** `/`, `/about`, `/careers`, `/driver-resources`, `/contact`, `/faq`, `/privacy`, `/applicant-notice`, `/terms`, `/accessibility`
+Careers is **one page** with all openings. Do not create separate job-detail or extra service pages.
+
+**Applicant:** `/apply`, `/apply/resume/[token]`, `/apply/missing/[token]`, `/apply/confirmation`
+
+**Auth:** `/auth` (sign in), `/auth/setup`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/mfa`. No public sign-up.
+
+**Recruiter:** `/recruiter`, `/recruiter/applications`, `/recruiter/applications/[id]`, `/recruiter/exports`
+
+**Driver Portal:** `/portal`, `/portal/profile`, `/portal/academy`, `/portal/academy/[module]`, `/portal/systems`, `/portal/handbook`, `/portal/safety`, `/portal/safety/[id]`, `/portal/announcements`, `/portal/meetings`, `/portal/acknowledgements`, `/portal/contacts`, logout
+
+**Admin Console:** `/admin` plus pages, jobs, applications, drivers, users, academy, systems, handbook, safety, meetings, announcements, acknowledgements, forms, reports, media, email-templates, social-links, settings, audit-log, launch-checklist
+
+**Global Home rule:** a visible Home control on every screen, in mobile navigation and in keyboard focus order. Public and applicant screens go to `/`; Driver Portal screens go to `/portal`; recruiter and admin screens show a Dashboard control to `/recruiter` or `/admin`. Include custom 404, error, forbidden and loading states with a Home control.
+
+## 5. Public content (use this copy exactly; store it as admin-editable content)
+
+### Home
+- Headline: "Move Your Career Forward with 52 Logistics."
+- Supporting: "Join a professional Harrisburg-based linehaul team built around safety, accountability, reliable equipment, and respect for the people behind every mile."
+- CTAs: "View Open Positions", "Apply Now"
+- Trust points: Harrisburg Terminal 170 • Professional Fleet • Structured Onboarding • Safety-First Operations
+- Section: "At 52 Logistics, drivers are not treated like numbers. We provide clear expectations, organized onboarding, direct access to required resources, and a professional support system designed to help qualified drivers succeed from application through day-to-day operations."
+- Closing: "Ready for your next opportunity? Review the current Harrisburg openings and submit one secure application today."
+
+### About
+1. "52 Logistics, Inc. is a Harrisburg-based transportation company and contracted service provider supporting FedEx linehaul operations from Terminal 170. We are focused on dependable service, safe operating practices, well-maintained equipment, and the disciplined communication required to move freight consistently."
+2. "Our company was built on the belief that strong transportation performance starts with strong people. We set clear expectations, provide structured onboarding, centralize the tools and information drivers need, and maintain direct communication between drivers and management. From the application process through ongoing training and company announcements, our goal is to make every step organized, professional, and easy to follow."
+3. "52 Logistics currently operates from the Harrisburg terminal with a professionally maintained fleet. Our drivers support linehaul, pickup and delivery, hybrid, and spare coverage according to the needs of the operation. We value safety, accountability, punctuality, care of equipment, accurate documentation, and respect—for customers, terminal partners, the public, and one another."
+4. "We are continuing to strengthen our company through better systems, better training access, and a driver-centered digital experience. Qualified professionals who take pride in doing the job correctly are invited to explore our current opportunities."
+
+### Why Drive with 52 Logistics
+- Harrisburg-based operation with clearly published schedules.
+- Professional fleet presentation and organized operating standards.
+- Structured application, screening handoff, onboarding, and Driver Academy.
+- Direct access to required apps, procedures, safety resources, and company contacts.
+- Clear acknowledgement and communication records so drivers know what is required.
+- A safety-first culture built on accountability, communication, and respect.
+
+### Contact
+"For recruiting questions, application assistance, or information about current openings, contact recruiting@52logisticsinc.com. For general company matters, contact office@52logisticsinc.com. Do not email Social Security numbers, driver’s-license images, background-check documents, drug-testing records, medical details, passwords, or gate-access information."
+
+### FAQ
+- Where is 52 Logistics based? — "Our current operation is based at FedEx – Harrisburg, Terminal 170. The owner-supplied address will be verified before launch."
+- How do I apply? — "Choose an opening on the Careers page and complete the secure application. You may save and return using your private resume link."
+- Does applying guarantee employment? — "No. Submission begins the review process and does not create an employment agreement or guarantee an interview, screening invitation, or position."
+- What happens after I apply? — "Recruiting reviews your application. If you advance, 52 Logistics may initiate a separate screening process through First Advantage, which will contact you through its secure candidate experience."
+- Should I send sensitive documents by email? — "No. Use only the secure method provided by recruiting or the approved third-party provider."
+- Can I apply from my phone? — "Yes. The complete application, signature, save/resume, and approved uploads must work on current iPhone and Android browsers." (Publish as customer-facing wording only after owner approval.)
+
+### Driver Resources preview
+Public preview of the Academy module titles, Safety Center topics and system names only. No restricted instructions. Portal accounts are invitation only.
+
+### Legal pages
+Privacy, Applicant Notice, Terms and Accessibility: complete, readable drafts, each visibly labelled "Draft — pending legal approval", editable and versioned in admin.
+
+### Social media and Indeed
+One admin settings area: add, remove, rename, reorder, activate, deactivate; any future platform. Show in footer, Contact and Careers. Only owner-approved verified URLs are public; seed with none. Accessible name, visible focus, `rel="noopener noreferrer"` for new windows, admin link test with last-checked date. Job listings on the site remain authoritative over Indeed. No tokens or credentials stored in content.
+
+## 6. Careers: exactly these six openings
+
+| Position | Days | Schedule |
+|---|---|---|
+| Linehaul URR | Sunday–Thursday | 9:30 AM until finished |
+| Linehaul URR | Tuesday–Saturday | 9:30 AM until finished |
+| P&D URR | Monday–Friday | 9:30 AM until finished |
+| Hybrid URR | Monday–Friday | 2:00 PM–1:00 AM |
+| Hybrid URR | Monday–Friday | 4:00 PM–11:00 PM |
+| Spare URR | Friday–Monday | Times TBD |
+
+Each opening shows: "Based at the Harrisburg operation. Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time." and an **Apply for This Position** button that preselects it in the application. The applicant may change it before submitting. Pay, benefits, route, equipment and qualifications fields are hidden until entered and owner-approved.
+
+## 7. Employment application (mobile first, no account required)
+
+Steps:
+1. **Position and identity:** opening, legal name, preferred name, email, mobile phone, city/state/ZIP, preferred contact method, age-18 confirmation.
+2. **Eligibility and CDL:** authorized-to-work attestation, CDL status/class/state, endorsements, commercial driving experience, tractor-trailer experience, linehaul/P&D experience.
+3. **Safety and availability:** schedule availability, start availability, ability to meet job functions with or without reasonable accommodation, current DOT medical-card status and expiration month/year, willingness to comply with safety, attendance, drug/alcohol and qualification requirements.
+4. **Employment history:** current/most recent employer, role, dates, commercial-driving relevance, reason for leaving, permission to contact, additional employers.
+5. **Documents:** optional resume; DOT medical card upload only when admin enables it as approved and necessary.
+6. **Certification:** full review, privacy/applicant notice, consent to electronic records, truthful-information certification, typed legal name, signature date/time, submit.
+
+Certification text (editable, pending legal approval): "I certify that the information I have provided is true and complete to the best of my knowledge. I understand that submitting this application does not guarantee employment and that false, misleading, or omitted information may affect consideration or employment, subject to applicable law. I consent to electronic records and communications regarding this application. If I advance, I understand that additional qualifications and screening may be handled separately through approved providers, including First Advantage, and that provider terms and notices will apply."
+
+**Never collect:** SSN, date of birth, driver's-license image or number, MVR, Clearinghouse, drug or background results.
+
+Behaviour:
+- Progress indicator, Previous/Next, save-and-continue, inline validation with zod on client and server, large touch targets, no data loss on errors.
+- Resume link: 32+ random bytes, only the hash stored, configurable expiry, emailed to the applicant, revocable. Never expose database IDs. Rate limit requests.
+- Uploads: allowed types and size limits, content-signature check, private bucket, random filenames, pluggable malware-scan step, preserved across resume or clear re-upload instruction.
+- Submit: unique non-guessable reference number, timestamp, **immutable original response**, separate editable internal status, applicant confirmation and email, recruiter alert. Prevent double submission.
+- Never auto-hire or auto-reject. Qualification gaps are flags for human review.
+- Optional voluntary demographic form: separate step and table, never visible to recruiters, excluded from every export and handoff, administrator-restricted, disabled until legal approves its wording.
+
+## 8. Recruiter workspace
+
+Statuses in order: New; Incomplete; Ready for Review; Ready to Invite to First Advantage; First Advantage Invitation Sent; Candidate Completing First Advantage; Screening Complete – Management Review; Hired; Rejected; Archived.
+
+- Dashboard with counts, queues, next check dates and missing-item flags.
+- Search and filter by name, reference, opening, status, date, assigned recruiter, missing-item flag; pagination.
+- Detail: answers, approved files (short-lived signed URLs), qualification summary, internal timestamped attributable notes (never applicant-visible), status history, notification history, First Advantage checklist, DocuSign tracking, exports.
+- "Request missing item": choose items, send a secure expiring action link.
+- Every status change records user and time; restricted transitions enforced in the database. Hired/Rejected is a human decision by a user with the management-decision permission.
+- CSV and PDF export of approved fields only, logged in the audit trail.
+- **Hired never creates a portal account.** "Send Driver Portal invitation" is a separate authorized action.
+
+### First Advantage (manual handoff only)
+Guided checklist: review and mark Ready to Invite; open the employer portal externally (admin-configured URL); invite there; record invitation date, recruiter, external case/reference ID, next check date, last check, notes; update statuses manually; management records the final decision. Store **no** credentials, license images, OCR/AI inference, candidate screens, progress detail or results. No screening reminders from this platform. PDF/CSV minimum-data template stays disabled until the employer account confirms it is needed. No API or embed.
+
+### DocuSign (tracking only)
+Per document: type, sent date, sender, envelope/reference ID, completion date, status, notes, approved link or upload. No API or embedded signing.
+
+## 9. Driver Portal
+
+- Dashboard: outstanding actions, Academy progress, newest announcements, safety meetings, quick links, company contacts.
+- Profile: controlled editing of basic contact and account data; never shows recruiter notes or screening data.
+- Account states: Invited, Active, Inactive/Disabled. Invitation is a single-use expiring setup link generated server side. Disabling blocks access **immediately** (RLS checks active status on every query and sessions are revoked) while all records remain reportable.
+
+## 10. Driver Academy
+
+| Module | Content | Completion rule |
+|---|---|---|
+| 1. Welcome to 52 Logistics | Company, Harrisburg operation, expectations, contacts, portal tour | Read required content; short knowledge check; affirmative acknowledgement |
+| 2. Handbook | Current handbook, key policies, questions route | Scroll/view or timed review; electronic signature; download unlock |
+| 3. Required Apps & Systems | Motive, Whip Around, MyFleetAI/Linehaul Central, Trip Buddy, AVR, gate procedure | Open official link; review setup; confirm installation/access; knowledge check |
+| 4. Safety Fundamentals | HOS, DVIR, fatigue, backing, weather, pull-off, defensive driving, drug/alcohol expectations | Required media/content; quiz threshold; acknowledgement |
+| 5. Terminal & Operating Procedures | Arrival, gate, AVR, Trip Buddy, communications, equipment care, escalation | Restricted instructions; scenario questions; acknowledgement |
+| 6. Completion & Management Verification | Summary, outstanding offline steps, certification | Driver certification plus authorized management verification |
+
+Engine: content versions, audience, due date, prerequisite, completion method, passing score, reattempt rules. Completion is calculated **on the server**; quiz answers are never sent to the browser. Opening a module or link never completes it. Use video events only where reliable, otherwise require a knowledge check. Acknowledgements store user, content and version, exact statement, signature/affirmation, timestamp and source metadata. Progress persists across devices. Admin reset requires a reason and is audited. Modules with unapproved content show Pending and cannot be completed.
+
+## 11. Required apps and systems
+
+- Motive Driver iOS: https://apps.apple.com/us/app/motive-driver/id706401738
+- Motive Driver Android: https://play.google.com/store/apps/details?id=com.keeptruckin.android
+- Whip Around iOS: https://apps.apple.com/us/app/whip-around-dvir/id1030219989
+- Whip Around Android: https://play.google.com/store/apps/details?id=nz.co.whiparound.app&hl=en_US&gl=US
+- MyFleetAI / Linehaul Central (web): https://myfleetai.com/linehaul-central
+- Motive help: https://helpcenter.gomotive.com/hc/en-us/articles/6160873196573-Sign-Up-and-Login
+- Whip Around help: https://help.whiparound.com/en/articles/5250071-download-log-in-to-the-whip-around-mobile-app-drivers
+- First Advantage: https://fadv.com/ and https://fadv.com/candidates/
+- FMCSA medical guidance: https://www.fmcsa.dot.gov/registration/commercial-drivers-license/medical
+- Trip Buddy: **pending**. Publish no link until approved.
+
+Each system record: purpose, who creates the account, device buttons, first-login steps, company configuration, support contact, privacy warning, last reviewed date, admin-editable links, link test.
+
+- **Trip Buddy:** admin fields for iOS, Android, web/login, YouTube, MyFleetAI or FedEx training links; page covers purpose, account source, trip creation/assignment, common mistakes, support, knowledge check; written instructions and transcript if video is unavailable. It becomes required only after the owner approves a source. An outage never marks completion.
+- **FedEx AVR:** a telephone procedure, not an app. Number (888) 867-1142 with a tap-to-call button. Steps, allowed use, escalation and PIN handling are restricted admin content. Do not invent what AVR stands for or how it works.
+- **Gate access:** driver-only, noindex, versioned, acknowledged. Sections: when to use, safe stopping/positioning, approved phone or code workflow, troubleshooting, emergency escalation, do-not-share reminder. No code in source code, seed data, email, analytics or logs; it is entered later through the secured admin area.
+
+## 12. Handbook and electronic signature
+
+Driver opens current version (title, version, effective date, change summary, required status) → reviews web content or accessible PDF → checks explicit statement and types/signs legal name → system records user, version, statement, signature, timestamp, source metadata → **only then** Download unlocks (enforced server side) → generate immutable company record and driver PDF receipt/copy. A material revision creates a new required acknowledgement; history stays reportable. No handbook is approved yet, so label it **Draft/Pending Approval** and do not let a draft count as final policy.
+
+## 13. Safety Center, meetings, announcements
+
+**Safety topics:** Hours of Service and ELD (Motive use, duty status, inspections, roadside display; company policy controls); DVIR and vehicle condition (pre/post-trip, Whip Around, defect escalation, do-not-operate criteria); Fatigue and fitness for duty (rest, warning signs, stop-work/escalation, no-retaliation language subject to approval); Backing and yard safety (GOAL, spotters, speed, visibility, pedestrians and equipment); Weather and winter operations (planning, following distance, traction, snow/ice removal, dispatch escalation); Safe pull-off and breakdown (location, hazards, visibility, triangles, notifications, emergency response); Defensive driving (space, scanning, speed, distraction, seat belts, following distance); Drug and alcohol expectations (summary and approved reporting/support path, legal/HR review); Terminal, gate, AVR and Trip Buddy (restricted, linked to Academy).
+
+Each item: source, owner, version, review date, audience, status (Draft, Under Review, Approved, Retired), acknowledgement requirement. Only Approved items bind drivers; draft or pending material shown to drivers is clearly labelled as such, and official external references are shown as links. Admin previews exact full text, source and media links, statement, quiz, audience and effective date. Summarize and link external material; never copy manuals or imply legal advice.
+
+**Safety meetings:** title, date/time, audience, delivery mode, agenda, materials/video, attendance method, statement, due date, owner. Portal task and minimal email. Manager marks in-person attendance; remote review uses content plus knowledge check where appropriate; then signature. Show **separate** states: assigned, viewed, attended, acknowledged, overdue, excused, not applicable. Remind, export, print and audit by driver, meeting, date, terminal, status.
+
+**Announcements and FedEx communications:** categories Company, Safety, Terminal/FedEx Communication, Operations, Training, Urgent. Fields: audience, priority, publish/expire, summary, content, attachments/media, acknowledgement requirement, deadline, version, source and date. Critical notices appear on the dashboard and may require signature. Material edits create a new version. Reminders and reports. Email holds only a summary and secure link.
+
+## 14. Roles and permissions
+
+| Role | Permitted | Prohibited |
+|---|---|---|
+| Public | Public pages, jobs, application start | Portal, applicant records, restricted files |
+| Applicant | Own save/resume and confirmation | Other applicants, notes, portal |
+| Recruiter | Applications, notes, statuses, handoffs, approved exports | Site settings; driver-only restricted content unless assigned |
+| Driver | Own tasks, resources, acknowledgements, profile | Other drivers; recruiter/admin screens |
+| Content Manager | Approved public/portal content and assignments | Sensitive applicant records, roles, security settings |
+| Administrator | Full authorized configuration and reporting | Shared credentials, bypassing audit |
+| Temporary Developer | Time-limited least privilege with automatic expiry | Production secrets or data beyond task |
+
+Add a grantable permission for "authorized management" (hiring decisions, Academy verification, attendance). Enforce every rule three times: route protection, server actions/handlers, and Postgres RLS. Users can never change their own role. Require TOTP MFA (AAL2) for administrators and recruiters. Provide a one-time SQL snippet to promote the first administrator.
+
+## 15. Supabase data model and security
+
+Provide ordered, re-runnable SQL migrations in `/supabase/migrations` with tables, enums, constraints, indexes, RLS on **every** table, helper functions, triggers, private storage buckets and policies, and safe seed data. Tell me exactly what to run.
+
+Core entities: profiles, roles/permissions, jobs (title, type, days, schedule, location, summary, requirements, status, order), applications (reference, fields, selected job, answers, status, recruiter, source, timestamps), application_submissions (immutable), resume_tokens, application_files, application_certifications, application_notes, status_history, fadv_handoffs, docusign_tracking, voluntary_demographics, drivers, modules, module_versions, quizzes, quiz_attempts, assignments, progress, system_resources, handbook_versions, safety_resources, safety_meetings, meeting_attendance, announcements, acknowledgements (user, object type, object id, version, statement, signature, timestamp, metadata, status), media_assets, pages/content_blocks, social_links, settings, email_templates, notification_log, audit_log.
+
+- Further fields: modules (objective, content, media, order); system_resources (device links, web/phone, setup, support, media, restricted flag, review date); handbook_versions (effective date, summary, content/PDF, approval state, current flag); fadv_handoffs (invitation date, recruiter, case ID, last check, next check, status, notes).
+- Applicants have no account: anonymous browsers get no direct table or storage access. Application, resume, upload and missing-item actions go through server handlers that verify the hashed token and then use the secret key.
+- Upload files with short-lived signed upload URLs so host request-size limits are not hit; validate type, size and signature on the server before accepting.
+- Store rate-limit counters in Postgres so they work on serverless hosting.
+- Portal setup and password links are verified only after the user presses a button on the landing page, so email link scanners cannot consume the single-use token. Send them through the platform SMTP service.
+- Staging must be access protected as well as noindexed, with its own Supabase project. Allow framing by the AI Studio preview only in staging.
+- Backups containing personal data use access control and encryption, with a tested restore.
+- No shared admin accounts; temporary support accounts expire and are removed after handoff.
+- Private files never appear in public storage, public APIs, sitemap, search, caches, analytics or email.
+- Acknowledgements, submissions and audit log are append-only.
+- Private files never publicly listable, cached, indexed or in sitemap; serve by short-lived signed URL after an authorization check.
+- HTTPS, secure cookies, security headers and CSP, rate limiting on auth, application, resume and upload endpoints, input sanitization, strong passwords.
+- Authenticated and token pages: dynamic, `no-store`, noindex.
+- No PII, gate data or private URLs in logs, analytics, email previews or source.
+- Configurable retention and deletion that removes or anonymizes data and files while keeping legally required audit records.
+- Synthetic test data only, clearly marked, removable before launch.
+
+## 16. Notifications (admin editable, authenticated SMTP, logged)
+
+| Event | Subject | Content |
+|---|---|---|
+| Application received | We received your 52 Logistics application | Thanks, position, reference, review and separate First Advantage contact, no employment promise |
+| Incomplete application | Complete your 52 Logistics application | Expiring resume link, general missing categories, do not forward |
+| Recruiter alert | New 52 Logistics application: [Reference] | Minimum identity/opening, dashboard link, no attachments |
+| Missing item | Additional information needed | Selected items, secure link |
+| Portal invitation | Your 52 Logistics Driver Portal access | Single-use link, expiry, support, credential warning |
+| Onboarding assigned | Your 52 Logistics onboarding tasks | Items, due date, portal link |
+| Acknowledgement assigned | Action required: [Item] | Version, deadline, secure link, support |
+| Safety meeting | Safety meeting assigned: [Title] | Date/mode, deadline, secure link, no restricted details |
+| Completion | 52 Logistics onboarding completed | Verified summary, remaining offline steps |
+| Email failure | Website email delivery issue | Type, recipient reference, error context, retry action |
+
+Include delivery log, retry, test-send in staging that can never reach real applicants or drivers, and a `CRON_SECRET`-protected route for reminders, overdue states, announcement publish/expiry, token cleanup and link checks.
+
+## 17. Admin Console
+
+Management must update everything without code: pages and public copy, openings, app links, videos, instructions, handbook, safety content, meetings, announcements, audiences, acknowledgements, contacts, email templates, social/Indeed links, photo metadata, users and roles, settings. Include confirmation before destructive actions, required-field validation, unique slugs, sanitized uploads, content versioning with draft/approve/publish, audit history, operational count dashboard with shortcuts that hides sensitive detail from unauthorized roles, reports with CSV/PDF export (completed mobile applications, recruiter processing time, First Advantage handoff accuracy, Academy completion, overdue acknowledgements), and a **Launch Checklist** screen that tracks every approval gate: logo variants, photos, public copy and trademark wording, address, openings, legal text (certification, privacy notice, retention, background-screening disclosures, authorization, EEO, adverse action), secure file method, each opening's pay, benefits, qualifications and status, First Advantage method and required fields, handbook, safety content, app link tests, Trip Buddy, AVR steps, gate instructions, social accounts, Indeed, owner UAT sign-off.
+
+## 18. Media
+
+- Use only attached authentic company photos. Never generate, composite or fake trucks, unit numbers, USDOT data or terminals. Photo retouching is done outside this app.
+- Until a photo is supplied, show a clearly labelled branded placeholder in staging only; production checklist blocks on it.
+- Placement: Home one wide fleet/road/terminal image; About authentic branded truck and detail; Careers driver-side three-quarter tractor; Application subtle crop or texture; Portal interior/equipment sparingly; Academy/Safety relevant detail; Fleet gallery (a section on About, not a new page): the approved edited set; all unique approved assets may appear, without near-duplicates, a roster or a counter.
+- Source register: seed the media register with these originals as Pending. Do not force every image into public layouts.
+  - Logo: `52 Logistics Logo(3).png`
+  - Set A, existing fleet, FedEx terminal and road (8): 1000263926, 1000263925, 1000263898, 1000263897, 1000263927, 1000245084, 1000245083, 1000244557
+  - Set B, Peterbilt exterior, interior, company ID (10): 1000272919, 1000272913, 1000272911, 1000272910, 1000272909, 1000272908, 1000272906, 1000272902, 1000272903, 1000272904
+  - Set C, Freightliner 529064 winter (10): 1000222399, 1000222400, 1000222402, 1000222403, 1000222404, 1000222401, 1000222410, 1000222408, 1000222409, 1000222413
+  - Set D, new Freightliner 338917 (7): 1000273115, 1000273116, 1000273117, 1000273118, 1000273119, 1000273120, 1000273121
+- Edit instructions to store per asset (done by a photo editor): add 338917 in black on the hood/fender side of visible Set D side views, matching the other Freightliners; remove the Set D green windshield sticker; remove snow on selected Set C warm-weather derivatives while keeping geometry, shadows, reflections and wheel contact; remove screenshot bars and phone UI; clean dirt, chalk marks, glare and clutter; correct exposure conservatively. Never erase regulatory or company identification, change USDOT facts, change visible unit numbers, invent equipment or composite locations without explicit approval.
+- Door lettering in some Set B photos shows a city other than Harrisburg. Mark those images "Hold: owner confirmation required" and do not publish them.
+- Approval workflow: preserve and checksum original; create a separate master; compare side by side at full resolution; verify unit, markings, background, geometry, reflections, shadows, wheels, pavement and glass; generate derivatives and crops without clipping unit number, grille, mirror, wheel or logo; record data; publish only after company approval. Rejected versions never enter the public library.
+- Approved unit identifiers (529062, 529063, 529064, 529065, 338917) appear naturally in imagery, never as a numbered fleet list.
+- Media register: original filename, set, unit, orientation, restrictions, checksum, edit instructions, edited filename, page use, alt text, approval state, approver, date, reuse limits. Originals preserved privately; only approved derivatives are public.
+- Filename: `52logistics_[unit]_[view]_[status]_[width].ext`. Hero 2400 master with 1920/1600/1200/768; supporting 1600/1200/768; thumbnails 640/320. WebP/AVIF, responsive `next/image`, lazy loading below the fold, mobile focal point, meaningful alt text, empty alt for decoration.
+- Logo: preserve proportions; make transparent, header, dark-background and favicon variants without redrawing it.
+
+## 19. Accessibility, performance, SEO, compatibility
+
+WCAG 2.2 AA: keyboard operation, visible focus, skip link, semantic headings, labelled fields and errors, contrast, non-colour cues, captions/transcripts, accessible dialogs and tables. No horizontal scroll at 320px (data tables need an accessible mobile alternative); large touch targets; accessible PDFs. Optimize Core Web Vitals; load animation code only where used; degrade gracefully when third parties fail. Unique titles and descriptions, canonical URLs, public-only sitemap, redirects, Organization and JobPosting schema only from accurate approved data, noindex for staging, login, portal, tokens and private files (`APP_ENV=staging` noindexes everything). Analytics, if enabled, receives no PII. Support iPhone Safari, Android Chrome, desktop Chrome, Safari, Edge, Firefox.
+
+**Excluded:** direct First Advantage, DocuSign, FedEx, MyFleetAI, Motive, Whip Around or Trip Buddy APIs; screening, ELD, telematics, location or inspection data storage; payroll, dispatch, routing, maintenance, SMS, native apps, automated hiring.
+
+## 20. Build phases
+
+1. **Foundation:** project structure, design tokens, logo, layouts, Supabase clients, session proxy, all SQL migrations with RLS and seed data, auth, MFA, role guards, Home control, error states.
+2. **Public website:** all public pages, Careers, motion system, social/Indeed settings output, legal drafts, SEO.
+3. **Recruiting:** application, save/resume, uploads, certification, confirmation, recruiter workspace, First Advantage and DocuSign tracking, exports, application emails.
+4. **Driver Portal:** invitations, dashboard, profile, Academy, systems, handbook, Safety Center, meetings, announcements, acknowledgements.
+5. **Admin Console:** all management screens, media register, templates, reports, audit log, launch checklist, scheduled route.
+6. **QA and handoff:** run section 21, fix every failure, write documentation. Release order: baseline backup, content load of owner-approved material, system QA, owner UAT with synthetic accounts, launch readiness (approvals, legal, licences, backups, DNS/email, analytics, privacy, security, support, rollback), owner-authorized release, smoke test, monitoring, training.
+
+## 21. Acceptance tests (report Pass/Fail with evidence; never claim a test you did not run)
+
+1. Public pages work on mobile and desktop with approved copy and no obsolete location.
+2. Exactly six openings; selection carries into the application.
+3. Mobile application with upload and signature creates a reference and recruiter record.
+4. Resume works on another device with data and files preserved, or explicit re-upload notice.
+5. Qualification gaps flag for review, never auto-reject.
+6. Logged-out and wrong-role users cannot reach private files or records by URL or API; private files are absent from public storage, sitemap, search, cache, analytics and email.
+7. First Advantage handoff audits correctly with no excluded data.
+8. Each role sees only permitted screens and rows.
+9. Home control works on every screen.
+10. Links never auto-complete training; quiz, signature, prerequisite, reset and persistence work.
+11. Store buttons open correct listings; pending Trip Buddy links stay unpublished.
+12. Handbook download is blocked until signed; records, receipt and versioning work.
+13. Meeting states stay distinct; reminder, export and audit work.
+14. Announcement audience, priority, expiry, attachment, acknowledgement, reminder, history work.
+15. Disabled driver loses access immediately; records remain.
+16. Authenticated email delivers every template with no restricted data or attachments.
+17. Media register, derivatives, crops and alt text comply.
+18. Keyboard, focus, errors, contrast, headings and mobile checks pass.
+19. Core works when external links or video fail.
+20. Backup and restore documented and demonstrated in staging; private content is not publicly cached.
+21. Admin updates opening, module, link, handbook, safety item, meeting, announcement, email and photo metadata without code.
+22. No Metuchen or Fairless Hills anywhere.
+23. Social and Indeed links: only verified, editable, accessible, correct.
+24. Every navigation item, CTA, form, upload, download, email and admin control works with no dead end or data loss.
+25. First-time users can complete key tasks on mobile and desktop.
+
+Documentation deliverables: setup and environment guide, deployment, staging-to-production and rollback, role matrix, data dictionary, app-link register, acknowledgement statements, First Advantage/DocuSign checklists, reporting guide, admin and recruiter training guides, Driver Portal quick guide, backup/restore, maintenance and renewal register, handoff and rollback plan, test plan and results, accessibility review, security and private-file evidence, email evidence, backup evidence, owner UAT sign-off sheet, media register with edited masters, secure transfer of client-owned credentials and licences.
+
+**Start now with Phase 1 only.**
+
+---
+
+# PHASE PROMPTS (paste one at a time)
+
+**Phase 2**
+Phase 1 is tested. Build Phase 2 from the master prompt and SRS v4.1 (sections 3, 5, 6, 7, 22, 26). Use the exact copy and six openings. Every public page needs its own composition and the full motion system with reduced-motion support. Check 320px, 768px and desktop. Do not break Phase 1. Report and stop.
+
+**Phase 3**
+Build Phase 3 (SRS sections 8–11, 21, 25). Real Supabase persistence, hashed resume tokens, private uploads, immutable submission, all ten statuses and server-enforced permissions. No sensitive screening data. List any new SQL. Report and stop.
+
+**Phase 4**
+Build Phase 4 (SRS sections 12–19). Completion, signature gating and download locks must be enforced on the server and in RLS. Unapproved content stays Pending. List any new SQL. Report and stop.
+
+**Phase 5**
+Build Phase 5 (SRS sections 20–23, 27, 29). Management must be able to change every listed item without code. List any new SQL. Report and stop.
+
+**Phase 6**
+Audit the whole project against SRS v4.1 section by section. Give a table: requirement, implemented file or screen, Pass/Fail/Blocked, evidence. Fix every failure. Search for placeholders, dead links, TODOs, mock data, client-side secret use, tables without RLS and forbidden location names. Run the 25 acceptance tests, mark the ones needing manual testing with exact steps, and write the documentation.
+
+**Fix prompt (use whenever something is incomplete)**
+This feature is incomplete: [describe]. Per SRS section [number], make it work end to end with real data, server validation, RLS, audit record, notification and clear error states. Change only what is needed, then tell me how to verify it.

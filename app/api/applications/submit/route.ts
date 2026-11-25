@@ -1,0 +1,367 @@
+import crypto from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { hashToken, signConfirmationRef } from '@/lib/security/tokens';
+import { getSiteUrl } from '@/lib/env';
+import { recordAuditEvent } from '@/lib/audit';
+import { renderAndSendTemplateEmail, SMTP_NOT_CONFIGURED_REASON } from '@/lib/email/mailer';
+import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
+import {
+  assertNoProhibitedPayloadKeys,
+  DEFAULT_APPLICATION_CERTIFICATION_TEXT,
+  evaluateQualificationFlags,
+  SUBMIT_APPLICATION_SCHEMA,
+} from '@/lib/recruiting/validation';
+import { generateApplicationReference } from '@/lib/recruiting/files';
+
+export async function POST(request: NextRequest) {
+  try {
+    const admin = createSupabaseAdminClient();
+    if (!admin) {
+      return NextResponse.json({ error: 'Application service unavailable.' }, { status: 503 });
+    }
+
+    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+    const { data: allowed } = await admin.rpc('check_rate_limit', {
+      p_key: `app_submit:${ip}`,
+      p_max: 20,
+      p_window_seconds: 3600,
+    });
+    if (allowed === false) {
+      return NextResponse.json(
+        { error: 'Too many application submission attempts. Please wait and try again.' },
+        { status: 429 }
+      );
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+    }
+
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+    }
+
+    const {
+      resumeToken,
+      answers: rawAnswers,
+      voluntaryDemographics,
+    } = rawBody as {
+      resumeToken?: unknown;
+      answers?: unknown;
+      voluntaryDemographics?: Record<string, unknown>;
+    };
+
+    const prohibited = assertNoProhibitedPayloadKeys(rawAnswers);
+    if (prohibited.length > 0) {
+      return NextResponse.json(
+        { error: 'Prohibited identity or screening fields cannot be submitted here.' },
+        { status: 400 }
+      );
+    }
+
+    const parsed = SUBMIT_APPLICATION_SCHEMA.safeParse(rawAnswers);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      return NextResponse.json(
+        {
+          error: firstIssue?.message || 'Complete all required fields before submitting.',
+          field: firstIssue?.path?.[0] ? String(firstIssue.path[0]) : undefined,
+        },
+        { status: 400 }
+      );
+    }
+
+    const data = parsed.data;
+    const qualificationFlags = evaluateQualificationFlags(data);
+
+    // Resolve published job
+    const { data: jobRow } = await admin
+      .from('jobs')
+      .select('id, title, days_schedule, hours_schedule')
+      .eq('slug', data.jobSlug)
+      .eq('status', 'published')
+      .maybeSingle();
+
+    if (!jobRow) {
+      return NextResponse.json(
+        { error: 'Selected position is unavailable. Choose one of the current Harrisburg openings.' },
+        { status: 400 }
+      );
+    }
+
+    const jobTitleSnapshot = `${jobRow.title} (${jobRow.days_schedule} · ${jobRow.hours_schedule})`;
+    const nowIso = new Date().toISOString();
+    const ipHash = crypto.createHash('sha256').update(ip).digest('hex').slice(0, 16);
+    const userAgent = (request.headers.get('user-agent') || '').slice(0, 240);
+
+    let applicationId: string | null = null;
+    let referenceNumber: string | null = null;
+
+    if (typeof resumeToken === 'string' && resumeToken.length >= 32) {
+      const tokenHash = hashToken(resumeToken);
+      const { data: tokenRow } = await admin
+        .from('resume_tokens')
+        .select('id, application_id, expires_at, revoked_at')
+        .eq('token_hash', tokenHash)
+        .eq('purpose', 'resume')
+        .maybeSingle();
+
+      if (tokenRow) {
+        const { data: existingApp } = await admin
+          .from('applications')
+          .select('id, reference_number, status')
+          .eq('id', tokenRow.application_id)
+          .maybeSingle();
+
+        if (existingApp) {
+          // Double-submit idempotency: if already submitted, return confirmation without duplicating!
+          if (existingApp.status !== 'incomplete') {
+            const sig = signConfirmationRef(existingApp.reference_number);
+            return NextResponse.json({
+              ok: true,
+              alreadySubmitted: true,
+              referenceNumber: existingApp.reference_number,
+              confirmationUrl: `/apply/confirmation?ref=${encodeURIComponent(
+                existingApp.reference_number
+              )}&sig=${encodeURIComponent(sig)}`,
+            });
+          }
+          applicationId = existingApp.id;
+          referenceNumber = existingApp.reference_number;
+        }
+      }
+    }
+
+    if (applicationId && referenceNumber) {
+      const { error: updateErr } = await admin
+        .from('applications')
+        .update({
+          job_id: jobRow.id,
+          applicant_name: data.legalName,
+          preferred_name: data.preferredName,
+          email: data.email.toLowerCase(),
+          mobile_phone: data.mobilePhone,
+          city: data.city,
+          state: data.state.toUpperCase(),
+          zip: data.zip,
+          preferred_contact: data.preferredContact,
+          age_18_confirmed: data.age18Confirmed,
+          answers: data,
+          qualification_flags: qualificationFlags,
+          has_missing_items: false,
+          status: 'new',
+          submitted_at: nowIso,
+        })
+        .eq('id', applicationId)
+        .eq('status', 'incomplete');
+
+      if (updateErr) {
+        return NextResponse.json({ error: 'Unable to finalize submission.' }, { status: 500 });
+      }
+    } else {
+      referenceNumber = generateApplicationReference();
+      const { data: insertedApp, error: insertErr } = await admin
+        .from('applications')
+        .insert({
+          reference_number: referenceNumber,
+          job_id: jobRow.id,
+          applicant_name: data.legalName,
+          preferred_name: data.preferredName,
+          email: data.email.toLowerCase(),
+          mobile_phone: data.mobilePhone,
+          city: data.city,
+          state: data.state.toUpperCase(),
+          zip: data.zip,
+          preferred_contact: data.preferredContact,
+          age_18_confirmed: data.age18Confirmed,
+          answers: data,
+          qualification_flags: qualificationFlags,
+          has_missing_items: false,
+          status: 'new',
+          source: 'website',
+          submitted_at: nowIso,
+        })
+        .select('id, reference_number')
+        .single();
+
+      if (insertErr || !insertedApp) {
+        return NextResponse.json(
+          { error: insertErr?.message || 'Unable to submit application.' },
+          { status: 500 }
+        );
+      }
+
+      applicationId = insertedApp.id;
+      referenceNumber = insertedApp.reference_number;
+    }
+
+    // Read editable certification text if customized by admin
+    const { data: certBlock } = await admin
+      .from('content_blocks')
+      .select('body')
+      .eq('page_slug', 'apply')
+      .eq('block_key', 'certification_text')
+      .maybeSingle();
+    const certificationText = certBlock?.body || DEFAULT_APPLICATION_CERTIFICATION_TEXT;
+
+    const finalReferenceNumber = referenceNumber ?? generateApplicationReference();
+    // 1. Immutable application submission snapshot (append-only)
+    const { error: subErr } = await admin.from('application_submissions').insert({
+      application_id: applicationId,
+      reference_number: finalReferenceNumber,
+      job_id: jobRow.id,
+      job_title_snapshot: jobTitleSnapshot,
+      snapshot: data,
+      certification_text: certificationText,
+      typed_signature: data.typedSignature.trim(),
+      signed_at: nowIso,
+      ip_hash: ipHash,
+      user_agent: userAgent,
+    });
+
+    if (subErr) {
+      // Handle race condition double-submit cleanly
+      if (subErr.code === '23505') {
+        const sig = signConfirmationRef(finalReferenceNumber);
+        return NextResponse.json({
+          ok: true,
+          alreadySubmitted: true,
+          referenceNumber: finalReferenceNumber,
+          confirmationUrl: `/apply/confirmation?ref=${encodeURIComponent(
+            finalReferenceNumber
+          )}&sig=${encodeURIComponent(sig)}`,
+        });
+      }
+      return NextResponse.json(
+        { error: 'Unable to record immutable certification receipt.' },
+        { status: 500 }
+      );
+    }
+
+    // 2. Append status_history & revoke resume tokens so submitted application cannot be edited
+    await Promise.all([
+      admin.from('status_history').insert({
+        application_id: applicationId,
+        from_status: null,
+        to_status: 'new',
+        reason: 'Applicant submitted certified application.',
+      }),
+      admin
+        .from('resume_tokens')
+        .update({ revoked_at: nowIso })
+        .eq('application_id', applicationId)
+        .eq('purpose', 'resume')
+        .is('revoked_at', null),
+      admin.from('fadv_handoffs').upsert(
+        {
+          application_id: applicationId,
+          handoff_status: 'not_started',
+        },
+        { onConflict: 'application_id' }
+      ),
+    ]);
+
+    // 3. Segregated voluntary demographics ONLY when legal-approved & enabled
+    if (voluntaryDemographics && typeof voluntaryDemographics === 'object') {
+      const { data: demoSetting } = await admin
+        .from('settings')
+        .select('value, verified')
+        .eq('key', 'voluntary_demographics_enabled')
+        .maybeSingle();
+      const demoEnabled = Boolean(
+        demoSetting?.value &&
+          (demoSetting.value as Record<string, unknown>).enabled === true &&
+          demoSetting.verified
+      );
+      if (demoEnabled) {
+        await admin.from('voluntary_demographics').upsert(
+          {
+            application_id: applicationId,
+            responses: voluntaryDemographics,
+          },
+          { onConflict: 'application_id' }
+        );
+      }
+    }
+
+    // 4. Audit trail
+    await recordAuditEvent({
+      actorEmail: data.email.toLowerCase(),
+      action: 'application_submitted',
+      entityType: 'applications',
+      entityId: applicationId,
+      metadata: {
+        referenceNumber,
+        jobSlug: data.jobSlug,
+        qualificationFlagCount: qualificationFlags.length,
+      },
+      ip,
+    });
+
+    // 5. Email notifications (gracefully deferred if SMTP unconfigured)
+    const siteUrl = getSiteUrl();
+    const applicantTpl = EMAIL_TEMPLATE_CATALOG.find((t) => t.event_key === 'application_received')!;
+    const recruiterTpl = EMAIL_TEMPLATE_CATALOG.find((t) => t.event_key === 'recruiter_alert')!;
+
+    const { data: contactsSetting } = await admin
+      .from('settings')
+      .select('value')
+      .eq('key', 'contact_emails')
+      .maybeSingle();
+    const recruitingEmail = String(
+      (contactsSetting?.value as Record<string, unknown> | undefined)?.recruiting ||
+        'recruiting@52logisticsinc.com'
+    );
+
+    const [applicantMail] = await Promise.all([
+      renderAndSendTemplateEmail({
+        eventKey: 'application_received',
+        to: data.email.toLowerCase(),
+        recipientRef: applicationId ?? undefined,
+        fallbackSubject: applicantTpl.defaultSubject,
+        fallbackBody: applicantTpl.defaultBody,
+        variables: {
+          position_title: jobTitleSnapshot,
+          reference_number: finalReferenceNumber,
+        },
+      }),
+      renderAndSendTemplateEmail({
+        eventKey: 'recruiter_alert',
+        to: recruitingEmail,
+        recipientRef: applicationId ?? undefined,
+        fallbackSubject: recruiterTpl.defaultSubject,
+        fallbackBody: recruiterTpl.defaultBody,
+        variables: {
+          reference_number: finalReferenceNumber,
+          position_title: jobTitleSnapshot,
+          applicant_name: data.legalName,
+          dashboard_url: `${siteUrl}/recruiter/applications/${applicationId}`,
+        },
+        isStagingTestRecipient: true,
+      }),
+    ]);
+
+    const sig = signConfirmationRef(finalReferenceNumber);
+    return NextResponse.json({
+      ok: true,
+      referenceNumber: finalReferenceNumber,
+      confirmationUrl: `/apply/confirmation?ref=${encodeURIComponent(
+        finalReferenceNumber
+      )}&sig=${encodeURIComponent(sig)}`,
+      emailDelivered: applicantMail.ok,
+      emailNotice: applicantMail.ok
+        ? 'Confirmation email delivered.'
+        : applicantMail.error || SMTP_NOT_CONFIGURED_REASON,
+    });
+  } catch (err) {
+    console.error('Error submitting application:', err);
+    return NextResponse.json(
+      { error: 'Unexpected error while submitting your application.' },
+      { status: 500 }
+    );
+  }
+}
