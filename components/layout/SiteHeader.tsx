@@ -25,27 +25,47 @@ export function SiteHeader({ isStaging = false }: { isStaging?: boolean }) {
 
   useEffect(() => {
     if (!menuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpenPath(null);
     };
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const onMediaChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setOpenPath(null);
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    mql.addEventListener('change', onMediaChange);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+      mql.removeEventListener('change', onMediaChange);
+    };
   }, [menuOpen]);
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-[#2C2747] bg-[#0E0B1F] text-[#F7F6F2]">
+    <header
+      className={`w-full border-b border-[#2C2747] bg-[#0E0B1F] text-[#F7F6F2] ${
+        menuOpen
+          ? 'fixed inset-0 z-50 flex flex-col lg:sticky lg:inset-auto lg:top-0 lg:z-40 lg:block'
+          : 'sticky top-0 z-40'
+      }`}
+    >
       {isStaging && (
-        <div className="border-b border-[#F4640C]/40 bg-[#17132E] px-4 py-1 text-center text-xs text-[#F7F6F2]">
+        <div className="shrink-0 border-b border-[#F4640C]/40 bg-[#17132E] px-4 py-1 text-center text-xs text-[#F7F6F2]">
           Staging environment · Non-indexed preview
         </div>
       )}
 
-      <div className="mx-auto flex h-16 max-w-[1440px] items-stretch justify-between pr-4 sm:pr-6 lg:pr-8">
+      <div className="mx-auto flex h-16 w-full max-w-[1440px] shrink-0 items-stretch justify-between pr-3 sm:pr-6 lg:pr-8">
         {/* Angled architectural logo bay */}
         <Link
           href="/"
+          onClick={closeMenu}
           aria-label="52 Logistics, Inc. Home"
-          className="cut-bay-right flex shrink-0 items-center bg-[#F7F6F2] pl-4 pr-9 transition-opacity hover:opacity-95 sm:pl-6 sm:pr-11"
+          className="cut-bay-right flex shrink-0 items-center bg-[#F7F6F2] pl-3 pr-7 transition-opacity hover:opacity-95 sm:pl-6 sm:pr-11"
         >
           <Image
             src="/brand/logo-header.png"
@@ -53,7 +73,7 @@ export function SiteHeader({ isStaging = false }: { isStaging?: boolean }) {
             width={118}
             height={92}
             priority
-            className="h-11 w-auto object-contain sm:h-12"
+            className="h-10 w-auto object-contain sm:h-12"
           />
         </Link>
 
@@ -82,7 +102,7 @@ export function SiteHeader({ isStaging = false }: { isStaging?: boolean }) {
         </nav>
 
         {/* Desktop actions + Mobile menu toggle */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <Link
             href="/auth"
             className="hidden min-h-[40px] items-center whitespace-nowrap shrink-0 border border-[#F7F6F2]/30 px-3.5 py-2 text-xs font-semibold tracking-wide text-[#F7F6F2] transition-colors hover:border-[#F4640C] hover:text-[#F4640C] sm:inline-flex"
@@ -92,7 +112,8 @@ export function SiteHeader({ isStaging = false }: { isStaging?: boolean }) {
 
           <Link
             href="/apply"
-            className="cut-corner-br inline-flex min-h-[40px] items-center whitespace-nowrap shrink-0 bg-[#F4640C] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] transition-colors hover:bg-[#FF7824]"
+            onClick={closeMenu}
+            className="cut-corner-br inline-flex min-h-[40px] items-center whitespace-nowrap shrink-0 bg-[#F4640C] px-3 py-2 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] transition-colors hover:bg-[#FF7824] sm:px-4"
           >
             Apply Now
           </Link>
@@ -114,10 +135,7 @@ export function SiteHeader({ isStaging = false }: { isStaging?: boolean }) {
       {menuOpen && (
         <div
           id="mobile-nav-drawer"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Mobile navigation"
-          className="fixed inset-0 top-16 z-50 flex flex-col justify-between overflow-y-auto bg-[#0E0B1F] px-5 py-6 text-[#F7F6F2] lg:hidden"
+          className="flex flex-1 flex-col justify-between overflow-y-auto overscroll-contain border-t border-[#2C2747] bg-[#0E0B1F] px-5 py-6 text-[#F7F6F2] lg:hidden"
         >
           <nav aria-label="Mobile links" className="flex flex-col divide-y divide-[#2C2747]">
             {PUBLIC_NAV_ITEMS.map((item) => {

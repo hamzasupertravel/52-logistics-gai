@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
@@ -60,6 +60,28 @@ export function WorkspaceShell({
     }
   }
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const onMediaChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMobileOpen(false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    mql.addEventListener('change', onMediaChange);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+      mql.removeEventListener('change', onMediaChange);
+    };
+  }, [mobileOpen]);
+
   const areaTitle =
     area === 'portal'
       ? 'Driver Portal'
@@ -88,20 +110,27 @@ export function WorkspaceShell({
   return (
     <div className="min-h-screen bg-[#F7F6F2] text-[#0E0B1F]">
       {/* Calm, task-first top bar */}
-      <header className="sticky top-0 z-30 border-b border-[#DDD9CF] bg-[#0E0B1F] text-[#F7F6F2]">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+      <header
+        className={`border-b border-[#DDD9CF] bg-[#0E0B1F] text-[#F7F6F2] ${
+          mobileOpen
+            ? 'fixed inset-0 z-40 flex flex-col lg:sticky lg:inset-auto lg:top-0 lg:z-30 lg:block'
+            : 'sticky top-0 z-30'
+        }`}
+      >
+        <div className="mx-auto flex h-14 w-full max-w-[1440px] shrink-0 items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {/* Persistent Home/Dashboard control first in keyboard focus order */}
             <Link
               href={homeHref}
-              className="inline-flex min-h-[40px] items-center gap-2 whitespace-nowrap shrink-0 bg-[#F4640C] px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] transition-colors hover:bg-[#FF7824]"
+              onClick={() => setMobileOpen(false)}
+              className="inline-flex min-h-[40px] max-w-full items-center gap-1.5 whitespace-nowrap shrink-0 bg-[#F4640C] px-2.5 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] transition-colors hover:bg-[#FF7824] sm:gap-2 sm:px-3"
             >
               {area === 'portal' ? (
                 <Home className="h-4 w-4 shrink-0" aria-hidden="true" />
               ) : (
                 <LayoutDashboard className="h-4 w-4 shrink-0" aria-hidden="true" />
               )}
-              <span>{homeLabel}</span>
+              <span className="truncate">{homeLabel}</span>
             </Link>
 
             <div className="hidden items-center gap-2.5 sm:flex min-w-0">
@@ -162,10 +191,11 @@ export function WorkspaceShell({
               type="button"
               onClick={handleLogout}
               disabled={signingOut}
-              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#2C2747] px-3 py-1.5 text-xs font-medium text-[#F7F6F2] transition-colors hover:border-[#F4640C] hover:text-[#F4640C] disabled:opacity-60"
+              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#2C2747] px-2.5 py-1.5 text-xs font-medium text-[#F7F6F2] transition-colors hover:border-[#F4640C] hover:text-[#F4640C] disabled:opacity-60 sm:px-3"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{signingOut ? 'Signing out...' : 'Sign Out'}</span>
+              <span className="hidden sm:inline">{signingOut ? 'Signing out...' : 'Sign Out'}</span>
+              <span className="sr-only sm:hidden">Sign Out</span>
             </button>
 
             <button
@@ -179,42 +209,10 @@ export function WorkspaceShell({
             </button>
           </div>
         </div>
-      </header>
-
-      <div className="mx-auto flex max-w-[1440px] flex-col lg:flex-row">
-        {/* Sidebar navigation (desktop) */}
-        <aside className="hidden w-64 shrink-0 border-r border-[#DDD9CF] bg-[#FFFFFF] lg:block">
-          <nav aria-label={`${areaTitle} navigation`} className="sticky top-14 space-y-1 p-4">
-            {navItems.map((item) => {
-              const active = pathname === item.href;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`flex min-h-[40px] items-center px-3 py-2 text-sm font-medium transition-colors ${
-                    active
-                      ? 'bg-[#200C78] text-[#F7F6F2]'
-                      : 'text-[#0E0B1F] hover:bg-[#F7F6F2] hover:text-[#200C78]'
-                  }`}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
-
-            <div className="mt-6 border-t border-[#DDD9CF] pt-4 text-xs text-[#5C586E]">
-              <p className="flex items-center gap-1.5 font-medium text-[#0E0B1F]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
-                <span>Harrisburg Terminal 170</span>
-              </p>
-              <p className="mt-1">Server-verified session</p>
-            </div>
-          </nav>
-        </aside>
 
         {/* Mobile drawer */}
         {mobileOpen && (
-          <div className="border-b border-[#DDD9CF] bg-[#FFFFFF] p-4 lg:hidden">
+          <div className="flex-1 overflow-y-auto overscroll-contain border-t border-[#2C2747] bg-[#FFFFFF] p-4 text-[#0E0B1F] lg:hidden">
             <nav aria-label={`Mobile ${areaTitle} navigation`} className="space-y-1">
               {accessibleWorkspaces.length > 1 ? (
                 <div className="mb-3 border-b border-[#DDD9CF] pb-3">
@@ -277,6 +275,38 @@ export function WorkspaceShell({
             </nav>
           </div>
         )}
+      </header>
+
+      <div className="mx-auto flex max-w-[1440px] flex-col lg:flex-row">
+        {/* Sidebar navigation (desktop) */}
+        <aside className="hidden w-64 shrink-0 border-r border-[#DDD9CF] bg-[#FFFFFF] lg:block">
+          <nav aria-label={`${areaTitle} navigation`} className="sticky top-14 space-y-1 p-4">
+            {navItems.map((item) => {
+              const active = pathname === item.href;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`flex min-h-[40px] items-center px-3 py-2 text-sm font-medium transition-colors ${
+                    active
+                      ? 'bg-[#200C78] text-[#F7F6F2]'
+                      : 'text-[#0E0B1F] hover:bg-[#F7F6F2] hover:text-[#200C78]'
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+
+            <div className="mt-6 border-t border-[#DDD9CF] pt-4 text-xs text-[#5C586E]">
+              <p className="flex items-center gap-1.5 font-medium text-[#0E0B1F]">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
+                <span>Harrisburg Terminal 170</span>
+              </p>
+              <p className="mt-1">Server-verified session</p>
+            </div>
+          </nav>
+        </aside>
 
         {/* Main workspace viewport */}
         <main id="main-content" className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
