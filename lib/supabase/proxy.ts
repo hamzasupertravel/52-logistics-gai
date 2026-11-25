@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server.js';
 import {
   getSupabasePublishableKey,
   getSupabaseUrl,
@@ -187,7 +187,14 @@ function getPreferredStorageKey(supabaseUrl: string): string | null {
   }
 }
 
-export async function updateSession(request: NextRequest) {
+export async function updateSession(rawRequest: NextRequest | Request) {
+  const request =
+    'nextUrl' in rawRequest &&
+    'cookies' in rawRequest &&
+    typeof rawRequest.cookies?.getAll === 'function'
+      ? rawRequest
+      : new NextRequest(rawRequest);
+
   let response = NextResponse.next();
 
   const pathname = request.nextUrl.pathname;

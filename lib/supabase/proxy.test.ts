@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NextRequest } from 'next/server';
+import { NextRequest } from 'next/server.js';
 import { getSiteUrl, getSupabasePublishableKey, getSupabaseUrl, hasSupabaseConfig } from '@/lib/env';
 import { updateSession } from './proxy';
 
