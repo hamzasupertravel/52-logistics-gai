@@ -195,3 +195,61 @@ test('updateSession clears stale cookies on 401 and swallows network errors grac
     globalThis.fetch = origFetch;
   }
 });
+
+test('root middleware handles plain Web Request with x-middleware-next and zero external dependencies', async () => {
+  const { middleware } = await import('../../middleware');
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    return new Response(
+      JSON.stringify({
+        access_token: 'refreshed.access.token',
+        refresh_token: 'refreshed-refresh-token',
+        expires_in: 3600,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    await withEnv(
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+        APP_ENV: 'production',
+      },
+      async () => {
+        const anonRes = await middleware(new Request('https://52logistics.vercel.app/'));
+        assert.equal(anonRes.status, 200);
+        assert.equal(anonRes.headers.get('x-middleware-next'), '1');
+        assert.equal(anonRes.headers.get('X-Robots-Tag'), null);
+
+        const expiredCookie =
+          'base64-' +
+          Buffer.from(
+            JSON.stringify({
+              access_token: 'old',
+              refresh_token: 'old-refresh',
+              expires_at: 100,
+            }),
+            'utf8'
+          ).toString('base64url');
+        const refreshRes = await middleware(
+          new Request('https://52logistics.vercel.app/portal', {
+            headers: { cookie: `sb-projref-auth-token=${expiredCookie}` },
+          })
+        );
+        assert.equal(refreshRes.status, 200);
+        assert.equal(refreshRes.headers.get('x-middleware-next'), '1');
+        assert.equal(
+          refreshRes.headers.get('Cache-Control'),
+          'no-store, no-cache, must-revalidate, private'
+        );
+        const setCookie = refreshRes.headers.get('set-cookie') || '';
+        assert.ok(setCookie.includes('sb-projref-auth-token=base64-'));
+      }
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
