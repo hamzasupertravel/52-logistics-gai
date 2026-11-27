@@ -8,7 +8,7 @@ import {
   adminUserUpdateSchema,
 } from '@/lib/admin/validation';
 import { generateSecureToken, hashToken } from '@/lib/security/tokens';
-import { getSiteUrl, hasSmtpConfig, isStaging } from '@/lib/env';
+import { getRequestSiteUrl, hasSmtpConfig, isStaging } from '@/lib/env';
 import { renderAndSendTemplateEmail, SMTP_NOT_CONFIGURED_REASON } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 
@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const siteUrl = getSiteUrl();
+  const siteUrl = getRequestSiteUrl(request);
   const setupUrl = `${siteUrl}/auth/setup?token=${rawToken}`;
   const tpl = EMAIL_TEMPLATE_CATALOG.find((t) => t.event_key === 'portal_invitation')!;
 

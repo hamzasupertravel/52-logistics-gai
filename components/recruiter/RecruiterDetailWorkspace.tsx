@@ -135,6 +135,8 @@ interface RecruiterDetailWorkspaceProps {
   canMakeHiringDecisions: boolean;
   isStaging: boolean;
   smtpConfigured: boolean;
+  backHref?: string;
+  backLabel?: string;
 }
 
 const MISSING_PRESETS = [
@@ -176,6 +178,8 @@ export function RecruiterDetailWorkspace({
   canMakeHiringDecisions,
   isStaging,
   smtpConfigured,
+  backHref = '/recruiter/applications',
+  backLabel = 'Back to Applications Pipeline',
 }: RecruiterDetailWorkspaceProps) {
   const router = useRouter();
 
@@ -510,11 +514,11 @@ export function RecruiterDetailWorkspace({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DDD9CF] pb-4">
         <div>
           <Link
-            href="/recruiter/applications"
+            href={backHref}
             className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-[#200C78] hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Back to Applications Pipeline</span>
+            <span>{backLabel}</span>
           </Link>
           <h1 className="font-display-italic mt-1 text-3xl uppercase leading-none text-[#0E0B1F]">
             {application.applicant_name || 'Incomplete Draft'}{' '}

@@ -246,6 +246,18 @@ test('root middleware handles plain Web Request with x-middleware-next and zero 
         );
         const setCookie = refreshRes.headers.get('set-cookie') || '';
         assert.ok(setCookie.includes('sb-projref-auth-token=base64-'));
+
+        const setupRes = await middleware(
+          new Request('https://52logistics.vercel.app/auth/setup?token=singleusetesttoken123456', {
+            headers: { cookie: `sb-projref-auth-token=${expiredCookie}` },
+          })
+        );
+        assert.equal(setupRes.status, 200);
+        assert.equal(setupRes.headers.get('x-middleware-next'), '1');
+        assert.equal(
+          setupRes.headers.get('Cache-Control'),
+          'no-store, no-cache, must-revalidate, private'
+        );
       }
     );
   } finally {

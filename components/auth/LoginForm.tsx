@@ -89,6 +89,13 @@ export function LoginForm({
     e.preventDefault();
     setErrorMessage(null);
 
+    if (!supabaseConfigured) {
+      setErrorMessage(
+        'Supabase authentication is not configured yet. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY in Secrets to enable sign-in.'
+      );
+      return;
+    }
+
     if (!email.trim() || !password) {
       setErrorMessage('Enter both your email address and password.');
       return;
@@ -109,11 +116,11 @@ export function LoginForm({
         body: JSON.stringify({ email: email.trim(), password }),
       });
     } catch (err) {
-      console.error('Sign-in network error, trying direct auth:', err);
+      console.warn('Sign-in network error, trying direct auth:', err);
       const handled = await tryDirectSupabaseSignIn();
       if (!handled) {
         setErrorMessage(
-          'Unable to reach the sign-in service. Check your connection or refresh the page and try again.'
+          'Unable to reach the sign-in service. Check your connection or Supabase configuration.'
         );
         setSubmitting(false);
       }

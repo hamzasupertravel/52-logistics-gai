@@ -83,3 +83,37 @@ export function getSiteUrl(): string {
 
   return 'http://localhost:3000';
 }
+
+export function getRequestSiteUrl(request: Pick<Request, 'headers' | 'url'>): string {
+  const explicitSite = normalizeHttpUrl(process.env.NEXT_PUBLIC_SITE_URL || '', 'https');
+  if (!isStaging() && explicitSite) {
+    return explicitSite;
+  }
+
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const hostHeader = forwardedHost || request.headers.get('host')?.split(',')[0]?.trim() || '';
+  if (hostHeader) {
+    const forwardedProto = request.headers
+      .get('x-forwarded-proto')
+      ?.split(',')[0]
+      ?.trim()
+      .toLowerCase();
+    const isLocal =
+      hostHeader.startsWith('localhost') ||
+      hostHeader.startsWith('127.0.0.1') ||
+      hostHeader.startsWith('[::1]');
+    const proto = forwardedProto === 'http' || forwardedProto === 'https' ? forwardedProto : isLocal ? 'http' : 'https';
+    const resolved = normalizeHttpUrl(`${proto}://${hostHeader}`, proto);
+    if (resolved) return resolved;
+  }
+
+  try {
+    const urlOrigin = new URL(request.url).origin;
+    const normalized = normalizeHttpUrl(urlOrigin, 'https');
+    if (normalized) return normalized;
+  } catch {
+    // Fall back to configured site URL
+  }
+
+  return getSiteUrl();
+}

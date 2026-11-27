@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { getSiteUrl, hasSmtpConfig, isStaging } from '@/lib/env';
+import { getRequestSiteUrl, hasSmtpConfig, isStaging } from '@/lib/env';
 import { generateSecureToken, hashToken } from '@/lib/security/tokens';
 import { recordAuditEvent } from '@/lib/audit';
 import {
@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
   }
 
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-  const siteUrl = getSiteUrl();
+  const siteUrl = getRequestSiteUrl(request);
 
   if (parsed.data.action === 'portal_invite') {
     const email = parsed.data.email.toLowerCase();

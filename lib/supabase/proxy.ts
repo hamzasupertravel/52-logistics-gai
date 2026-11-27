@@ -212,8 +212,15 @@ export async function updateSession(rawRequest: NextRequest | Request) {
 
   applySecurityHeaders(response);
 
-  // Skip middleware auth refresh for auth API endpoints or unconfigured environments
-  if (!hasSupabaseConfig() || pathname.startsWith('/api/auth/')) {
+  // Skip middleware auth refresh for auth API endpoints, token activation/reset routes, or unconfigured environments
+  const skipAuthRefresh =
+    !hasSupabaseConfig() ||
+    pathname.startsWith('/api/auth/') ||
+    pathname.startsWith('/auth/setup') ||
+    pathname.startsWith('/auth/forgot-password') ||
+    pathname.startsWith('/auth/reset-password');
+
+  if (skipAuthRefresh) {
     return response;
   }
 
