@@ -157,7 +157,7 @@ export default async function AdminApplicationsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <Link
-                        href={`/recruiter/applications/${app.id}`}
+                        href={`/admin/applications/${app.id}`}
                         className="font-semibold text-[#200C78] hover:underline"
                       >
                         Review &rarr;
