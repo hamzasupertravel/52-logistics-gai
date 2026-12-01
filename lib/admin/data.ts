@@ -11,6 +11,11 @@ import {
   firstQueryErrorMessage,
   MISSING_SUPABASE_SECRET_ERROR,
 } from '@/lib/supabase/admin-errors';
+import {
+  APPLICATION_STATUS_LABELS,
+  isManagementOnlyStatus,
+  type ApplicationStatus,
+} from '@/lib/domain/rules';
 
 export async function getLaunchChecklistEvaluation() {
   const admin = createSupabaseAdminClient();
@@ -299,15 +304,15 @@ export async function generateAdminReport(
           job?.title || 'General Opening',
           term?.name || 'Multi / Unassigned',
           a.source || 'website',
-          a.status,
-          a.submitted_at ? new Date(a.submitted_at).toISOString().slice(0, 10) : 'Incomplete',
+          APPLICATION_STATUS_LABELS[a.status as ApplicationStatus] || a.status,
+          a.submitted_at ? new Date(a.submitted_at).toISOString().slice(0, 10) : 'Not Submitted',
         ];
       }),
       highlights: [
         { label: 'Scope', value: terminalFilterLabel },
         { label: 'Total Records', value: String(list.length) },
         { label: 'Completed Submissions', value: String(submittedCount) },
-        { label: 'Hired', value: String(hiredCount) },
+        { label: APPLICATION_STATUS_LABELS.hired, value: String(hiredCount) },
       ],
     };
   }
@@ -355,7 +360,7 @@ export async function generateAdminReport(
       if (!firstReviewByApp.has(h.application_id) && h.to_status !== 'new' && h.to_status !== 'incomplete') {
         firstReviewByApp.set(h.application_id, h.created_at);
       }
-      if (h.to_status === 'hired' || h.to_status === 'rejected') {
+      if (isManagementOnlyStatus(h.to_status as ApplicationStatus)) {
         decisionByApp.set(h.application_id, h.created_at);
       }
     }
@@ -385,7 +390,7 @@ export async function generateAdminReport(
       rows.push([
         app.reference_number,
         app.applicant_name || 'Applicant',
-        app.status,
+        APPLICATION_STATUS_LABELS[app.status as ApplicationStatus] || app.status,
         app.submitted_at ? new Date(app.submitted_at).toISOString().slice(0, 10) : '',
         firstDays === '' ? 'Pending' : `${firstDays} d`,
         decisionDays === '' ? 'Open' : `${decisionDays} d`,

@@ -5,7 +5,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
-import { APPLICATION_STATUS_LABELS, type ApplicationStatus } from '@/lib/domain/rules';
+import {
+  APPLICATION_STATUS_BADGE_CLASSES,
+  APPLICATION_STATUS_LABELS,
+  type ApplicationStatus,
+} from '@/lib/domain/rules';
 import { FLEX_DAYS } from '@/lib/recruiting/validation';
 
 export interface FlexPoolRow {
@@ -191,11 +195,15 @@ export function FlexPoolClient({
                   )}
                 </div>
 
-                <p className="text-xs text-[#5C586E]">
-                  {row.email} {row.mobile_phone ? `· ${row.mobile_phone}` : ''} · Pipeline:{' '}
-                  <strong className="text-[#0E0B1F]">
+                <p className="flex flex-wrap items-center gap-1.5 text-xs text-[#5C586E]">
+                  <span>
+                    {row.email} {row.mobile_phone ? `· ${row.mobile_phone}` : ''} · Pipeline:
+                  </span>
+                  <span
+                    className={`inline-block border px-2 py-0.5 text-[11px] font-semibold ${APPLICATION_STATUS_BADGE_CLASSES[row.status] || 'border-[#DDD9CF] bg-[#F7F6F2] text-[#0E0B1F]'}`}
+                  >
                     {APPLICATION_STATUS_LABELS[row.status] || row.status}
-                  </strong>
+                  </span>
                 </p>
 
                 <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-[#0E0B1F]">

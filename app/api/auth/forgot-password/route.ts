@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { getSiteUrl, hasSmtpConfig, hasSupabaseAdminConfig } from '@/lib/env';
+import { getRequestSiteUrl, hasSmtpConfig, hasSupabaseAdminConfig } from '@/lib/env';
 import { sendPlatformEmail, SMTP_NOT_CONFIGURED_REASON } from '@/lib/email/mailer';
 import { recordAuditEvent } from '@/lib/audit';
 
@@ -81,18 +81,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const siteUrl = getRequestSiteUrl(request);
   if (profile && profile.account_status === 'active') {
     const { data: linkData } = await admin.auth.admin.generateLink({
       type: 'recovery',
       email,
       options: {
-        redirectTo: `${getSiteUrl()}/auth/reset-password`,
+        redirectTo: `${siteUrl}/auth/reset-password`,
       },
     });
 
     const tokenHash = linkData?.properties?.hashed_token;
     if (tokenHash) {
-      const resetUrl = `${getSiteUrl()}/auth/reset-password?token_hash=${encodeURIComponent(
+      const resetUrl = `${siteUrl}/auth/reset-password?token_hash=${encodeURIComponent(
         tokenHash
       )}&type=recovery`;
 

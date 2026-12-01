@@ -24,7 +24,10 @@ import {
 } from 'lucide-react';
 import {
   APPLICATION_STATUSES,
+  APPLICATION_STATUS_BADGE_CLASSES,
   APPLICATION_STATUS_LABELS,
+  MANAGEMENT_ONLY_STATUSES,
+  isManagementOnlyStatus,
   type ApplicationStatus,
 } from '@/lib/domain/rules';
 import type { ApplicationFormPayload, QualificationFlag } from '@/lib/recruiting/validation';
@@ -159,21 +162,30 @@ const MISSING_PRESETS = [
 
 const FADV_STATUSES = [
   { value: 'not_started', label: 'Not Started' },
-  { value: 'ready_to_invite', label: 'Ready to Invite to First Advantage' },
-  { value: 'invitation_sent', label: 'First Advantage Invitation Sent' },
-  { value: 'candidate_completing', label: 'Candidate Completing First Advantage' },
-  { value: 'screening_complete_review', label: 'Screening Complete – Management Review' },
+  { value: 'ready_to_invite', label: APPLICATION_STATUS_LABELS.ready_to_invite_fadv },
+  { value: 'invitation_sent', label: APPLICATION_STATUS_LABELS.fadv_invitation_sent },
+  { value: 'candidate_completing', label: APPLICATION_STATUS_LABELS.candidate_completing_fadv },
+  {
+    value: 'screening_complete_review',
+    label: APPLICATION_STATUS_LABELS.screening_complete_management_review,
+  },
   { value: 'closed', label: 'Closed' },
 ];
 
 const FADV_CHECKLIST_ITEMS = [
   { key: 'applicationReviewed', label: '1. Certified application & flags reviewed' },
   { key: 'qualificationFlagsChecked', label: '2. CDL / tractor-trailer / schedule fit checked' },
-  { key: 'readyNoticeSent', label: '3. Status moved to Ready to Invite to First Advantage' },
+  {
+    key: 'readyNoticeSent',
+    label: `3. Status moved to ${APPLICATION_STATUS_LABELS.ready_to_invite_fadv}`,
+  },
   { key: 'fadvPortalInvitationSentManually', label: '4. Candidate invited manually inside First Advantage portal' },
   { key: 'candidateReminderSentIfNeeded', label: '5. Candidate reminded to complete First Advantage authorization' },
   { key: 'screeningCompleteConfirmedInFadv', label: '6. Screening completion confirmed in First Advantage portal' },
-  { key: 'managementReviewRecorded', label: '7. Escalated to authorized management for Hire/Reject decision' },
+  {
+    key: 'managementReviewRecorded',
+    label: '7. Escalated to authorized management for hiring decision',
+  },
 ] as const;
 
 export function RecruiterDetailWorkspace({
@@ -566,18 +578,24 @@ export function RecruiterDetailWorkspace({
             <span>{backLabel}</span>
           </Link>
           <h1 className="font-display-italic mt-1 text-3xl uppercase leading-none text-[#0E0B1F]">
-            {application.applicant_name || 'Incomplete Draft'}{' '}
+            {application.applicant_name || 'Saved Draft'}{' '}
             <span className="font-mono text-lg not-italic text-[#5C586E] tabular-nums">
               ({application.reference_number})
             </span>
           </h1>
-          <p className="mt-1 text-xs text-[#5C586E]">
-            Opening: <strong className="text-[#0E0B1F]">{application.jobTitle}</strong> · Terminal:{' '}
-            <strong className="text-[#0E0B1F]">
-              {application.terminalLabel || 'Multi-Terminal / Flex'}
-            </strong>{' '}
-            · Current Status:{' '}
-            <strong className="text-[#200C78]">{APPLICATION_STATUS_LABELS[currentStatus]}</strong>
+          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#5C586E]">
+            <span>
+              Opening: <strong className="text-[#0E0B1F]">{application.jobTitle}</strong> · Terminal:{' '}
+              <strong className="text-[#0E0B1F]">
+                {application.terminalLabel || 'Multi-Terminal / Flex'}
+              </strong>{' '}
+              · Current Status:
+            </span>
+            <span
+              className={`inline-block border px-2 py-0.5 text-[11px] font-bold ${APPLICATION_STATUS_BADGE_CLASSES[currentStatus]}`}
+            >
+              {APPLICATION_STATUS_LABELS[currentStatus]}
+            </span>
             {application.has_missing_items ? ' · Missing Items Flagged' : ''}
           </p>
         </div>
@@ -1153,8 +1171,9 @@ export function RecruiterDetailWorkspace({
               <div className="flex items-start gap-2 border border-[#B45309]/40 bg-[#F7F6F2] p-3 text-xs text-[#0E0B1F]">
                 <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" aria-hidden="true" />
                 <span>
-                  Hired and Rejected transitions require Authorized Management or Administrator
-                  privileges.
+                  Authorized management only:{' '}
+                  {MANAGEMENT_ONLY_STATUSES.map((st) => APPLICATION_STATUS_LABELS[st]).join(', ')}{' '}
+                  require Authorized Management or Administrator privileges.
                 </span>
               </div>
             )}
@@ -1183,16 +1202,20 @@ export function RecruiterDetailWorkspace({
                   className={inputClass}
                 >
                   {APPLICATION_STATUSES.map((st) => {
-                    const locked =
-                      (st === 'hired' || st === 'rejected') && !canMakeHiringDecisions;
+                    const locked = isManagementOnlyStatus(st) && !canMakeHiringDecisions;
                     return (
                       <option key={st} value={st} disabled={locked}>
                         {APPLICATION_STATUS_LABELS[st]}
-                        {locked ? ' (Management Only)' : ''}
+                        {locked ? ' (Authorized management only)' : ''}
                       </option>
                     );
                   })}
                 </select>
+                {!canMakeHiringDecisions && (
+                  <p className="mt-1 text-[11px] text-[#5C586E]">
+                    Authorized management only for {MANAGEMENT_ONLY_STATUSES.map((st) => APPLICATION_STATUS_LABELS[st]).join(', ')}.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1204,7 +1227,7 @@ export function RecruiterDetailWorkspace({
                   type="text"
                   value={statusReason}
                   onChange={(e) => setStatusReason(e.target.value)}
-                  placeholder="Required for Hired or Rejected"
+                  placeholder="Required for management hiring decisions"
                   className={inputClass}
                 />
               </div>
@@ -1220,7 +1243,7 @@ export function RecruiterDetailWorkspace({
             </form>
 
             <p className="border-t border-[#DDD9CF] pt-3 text-[11px] text-[#5C586E]">
-              Note: Marking an applicant <strong>Hired</strong> never creates a Driver Portal login
+              Note: Marking an applicant <strong>{APPLICATION_STATUS_LABELS.hired}</strong> never creates a Driver Portal login
               automatically. Authorized administrators issue portal invitations separately.
             </p>
           </section>

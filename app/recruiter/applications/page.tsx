@@ -4,6 +4,7 @@ import { requireRole } from '@/lib/auth/guards';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import {
   APPLICATION_STATUSES,
+  APPLICATION_STATUS_BADGE_CLASSES,
   APPLICATION_STATUS_LABELS,
   type ApplicationStatus,
 } from '@/lib/domain/rules';
@@ -207,7 +208,7 @@ export default async function RecruiterApplicationsPipelinePage({
                 defaultValue={statusFilter}
                 className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#FFFFFF] px-2.5 text-xs"
               >
-                <option value="">All 10 Statuses</option>
+                <option value="">All 14 Statuses</option>
                 {APPLICATION_STATUSES.map((st) => (
                   <option key={st} value={st}>
                     {APPLICATION_STATUS_LABELS[st]}
@@ -365,8 +366,10 @@ export default async function RecruiterApplicationsPipelinePage({
                           {termText && <p className="text-[11px] text-[#5C586E]">{termText}</p>}
                         </td>
                         <td className="px-4 py-3">
-                          <span className="font-medium text-[#200C78]">
-                            {APPLICATION_STATUS_LABELS[app.status]}
+                          <span
+                            className={`inline-block border px-2 py-0.5 text-[11px] font-semibold ${APPLICATION_STATUS_BADGE_CLASSES[app.status] || 'border-[#DDD9CF] bg-[#F7F6F2] text-[#0E0B1F]'}`}
+                          >
+                            {APPLICATION_STATUS_LABELS[app.status] || app.status}
                           </span>
                           {app.has_missing_items && (
                             <span className="block text-[11px] font-semibold text-[#B45309]">
@@ -419,12 +422,14 @@ export default async function RecruiterApplicationsPipelinePage({
                       <span className="font-mono text-xs font-bold text-[#200C78] tabular-nums">
                         {app.reference_number}
                       </span>
-                      <span className="text-[11px] font-semibold text-[#B34100]">
-                        {APPLICATION_STATUS_LABELS[app.status]}
+                      <span
+                        className={`inline-block border px-2 py-0.5 text-[11px] font-semibold ${APPLICATION_STATUS_BADGE_CLASSES[app.status] || 'border-[#DDD9CF] bg-[#F7F6F2] text-[#0E0B1F]'}`}
+                      >
+                        {APPLICATION_STATUS_LABELS[app.status] || app.status}
                       </span>
                     </div>
                     <p className="text-sm font-bold text-[#0E0B1F]">
-                      {app.applicant_name || 'Incomplete Draft'}
+                      {app.applicant_name || 'Saved Draft'}
                     </p>
                     <p className="text-xs text-[#5C586E]">
                       {jobObj?.title ? `${jobObj.title} (${jobObj.days_schedule || ''})` : 'Unassigned'}

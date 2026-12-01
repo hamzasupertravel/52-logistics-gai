@@ -2,7 +2,11 @@ import Link from 'next/link';
 import { ExternalLink, ShieldCheck } from 'lucide-react';
 import { requireRole } from '@/lib/auth/guards';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { APPLICATION_STATUS_LABELS, type ApplicationStatus } from '@/lib/domain/rules';
+import {
+  APPLICATION_STATUS_BADGE_CLASSES,
+  APPLICATION_STATUS_LABELS,
+  type ApplicationStatus,
+} from '@/lib/domain/rules';
 import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
 import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
@@ -240,12 +244,16 @@ export default async function AdminApplicationsPage({
                         </td>
                         <td className="px-4 py-3 text-[#5C586E]">{app.terminalLabel}</td>
                         <td className="px-4 py-3 font-medium">
-                          {APPLICATION_STATUS_LABELS[app.status] || app.status}
+                          <span
+                            className={`inline-block border px-2 py-0.5 text-[11px] font-semibold ${APPLICATION_STATUS_BADGE_CLASSES[app.status] || 'border-[#DDD9CF] bg-[#F7F6F2] text-[#0E0B1F]'}`}
+                          >
+                            {APPLICATION_STATUS_LABELS[app.status] || app.status}
+                          </span>
                         </td>
                         <td className="px-4 py-3 font-mono tabular-nums">
                           {app.submitted_at
                             ? new Date(app.submitted_at).toLocaleDateString()
-                            : 'Incomplete'}
+                            : 'Not submitted'}
                         </td>
                         <td className="px-4 py-3">
                           <Link

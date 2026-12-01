@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  APPLICATION_STATUSES,
+  APPLICATION_STATUS_LABELS,
+  MANAGEMENT_ONLY_STATUSES,
   canAccessArea,
   canMakeHiringDecision,
   canTransitionApplicationStatus,
@@ -67,7 +70,49 @@ test('MFA is mandatory for admins and recruiters', () => {
   assert.equal(isMfaRequiredForRole('driver'), false);
 });
 
-test('hiring decisions require authorized_management or admin', () => {
+test('SRS v4.5 defines all 14 application statuses and exact labels', () => {
+  assert.equal(APPLICATION_STATUSES.length, 14);
+  assert.deepEqual([...APPLICATION_STATUSES], [
+    'new',
+    'ready_for_review',
+    'ready_to_invite_fadv',
+    'fadv_invitation_sent',
+    'candidate_completing_fadv',
+    'screening_complete_management_review',
+    'ready_for_hiring',
+    'hired',
+    'incomplete',
+    'additional_info_required',
+    'rejected',
+    'fadv_not_cleared',
+    'withdrawn',
+    'archived',
+  ]);
+  assert.deepEqual(APPLICATION_STATUS_LABELS, {
+    new: 'Application Submitted',
+    ready_for_review: 'Recruiter Review',
+    ready_to_invite_fadv: 'Qualified for First Advantage',
+    fadv_invitation_sent: 'First Advantage Initiated',
+    candidate_completing_fadv: 'First Advantage In Progress',
+    screening_complete_management_review: 'First Advantage Completed / FedEx Approval Confirmed',
+    ready_for_hiring: 'Ready for Hiring',
+    hired: 'Hired / Driver Onboarding',
+    incomplete: 'Incomplete Application',
+    additional_info_required: 'Additional Information Required',
+    rejected: 'Does Not Meet Qualifications',
+    fadv_not_cleared: 'First Advantage Not Cleared',
+    withdrawn: 'Application Withdrawn',
+    archived: 'Archived',
+  });
+  assert.deepEqual([...MANAGEMENT_ONLY_STATUSES], [
+    'ready_for_hiring',
+    'hired',
+    'rejected',
+    'fadv_not_cleared',
+  ]);
+});
+
+test('management-only hiring decisions require authorized_management or admin across all 4 decision statuses', () => {
   const recruiterWithoutDecision = {
     role: 'recruiter' as const,
     accountStatus: 'active' as const,
@@ -75,20 +120,47 @@ test('hiring decisions require authorized_management or admin', () => {
     expiresAt: null,
   };
   assert.equal(canMakeHiringDecision(recruiterWithoutDecision), false);
-  assert.equal(
-    canTransitionApplicationStatus(recruiterWithoutDecision, 'screening_complete_management_review', 'hired').allowed,
-    false
-  );
-  assert.equal(
-    canTransitionApplicationStatus(recruiterWithoutDecision, 'new', 'ready_for_review').allowed,
-    true
-  );
+
+  for (const status of MANAGEMENT_ONLY_STATUSES) {
+    const res = canTransitionApplicationStatus(
+      recruiterWithoutDecision,
+      'screening_complete_management_review',
+      status
+    );
+    assert.equal(res.allowed, false, `Expected ${status} to be blocked without authorization`);
+    assert.equal(res.reason, 'Only authorized management may record this hiring decision.');
+  }
+
+  for (const status of ['ready_for_review', 'additional_info_required', 'withdrawn', 'archived'] as const) {
+    assert.equal(
+      canTransitionApplicationStatus(recruiterWithoutDecision, 'new', status).allowed,
+      true,
+      `Expected ${status} to be allowed for standard recruiters`
+    );
+  }
 
   const authorizedRecruiter = { ...recruiterWithoutDecision, authorizedManagement: true };
-  assert.equal(
-    canTransitionApplicationStatus(authorizedRecruiter, 'screening_complete_management_review', 'hired').allowed,
-    true
-  );
+  for (const status of APPLICATION_STATUSES) {
+    assert.equal(
+      canTransitionApplicationStatus(authorizedRecruiter, 'new', status).allowed,
+      true,
+      `Expected ${status} to be allowed for authorized management`
+    );
+  }
+
+  const adminUser = {
+    role: 'admin' as const,
+    accountStatus: 'active' as const,
+    authorizedManagement: false,
+    expiresAt: null,
+  };
+  for (const status of APPLICATION_STATUSES) {
+    assert.equal(
+      canTransitionApplicationStatus(adminUser, 'new', status).allowed,
+      true,
+      `Expected ${status} to be allowed for admin`
+    );
+  }
 });
 
 test('location integrity rejects Metuchen and Fairless Hills', () => {

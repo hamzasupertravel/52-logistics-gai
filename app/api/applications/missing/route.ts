@@ -2,11 +2,19 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { hashToken } from '@/lib/security/tokens';
-import { getSiteUrl } from '@/lib/env';
+import { getRequestSiteUrl } from '@/lib/env';
 import { recordAuditEvent } from '@/lib/audit';
 import { renderAndSendTemplateEmail } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 import { assertNoProhibitedPayloadKeys } from '@/lib/recruiting/validation';
+import type { ApplicationStatus } from '@/lib/domain/rules';
+
+const TERMINAL_NO_MISSING_ITEM_STATUSES = new Set<ApplicationStatus>([
+  'hired',
+  'rejected',
+  'withdrawn',
+  'archived',
+]);
 
 const missingResponseSchema = z.object({
   token: z.string().min(32),
@@ -85,6 +93,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Application record not found.' }, { status: 404 });
     }
 
+    const currentStatus = app.status as ApplicationStatus;
+    if (TERMINAL_NO_MISSING_ITEM_STATUSES.has(currentStatus)) {
+      return NextResponse.json(
+        {
+          error:
+            'This application has already reached a final status and can no longer be updated.',
+        },
+        { status: 409 }
+      );
+    }
+
     const nowIso = new Date().toISOString();
     const existingAnswers = (app.answers as Record<string, unknown>) || {};
     const updatedAnswers = {
@@ -93,7 +112,7 @@ export async function POST(request: NextRequest) {
       missingItemApplicantNote: parsed.data.applicantNote,
     };
 
-    const nextStatus = app.status === 'incomplete' ? 'ready_for_review' : app.status;
+    const nextStatus: ApplicationStatus = 'ready_for_review';
 
     await admin
       .from('applications')
@@ -104,10 +123,10 @@ export async function POST(request: NextRequest) {
       })
       .eq('id', app.id);
 
-    if (app.status !== nextStatus) {
+    if (currentStatus !== nextStatus) {
       await admin.from('status_history').insert({
         application_id: app.id,
-        from_status: app.status,
+        from_status: currentStatus,
         to_status: nextStatus,
         reason: 'Applicant submitted requested missing items.',
       });
@@ -130,7 +149,7 @@ export async function POST(request: NextRequest) {
       ip,
     });
 
-    const siteUrl = getSiteUrl();
+    const siteUrl = getRequestSiteUrl(request);
     const recruiterTpl = EMAIL_TEMPLATE_CATALOG.find((t) => t.event_key === 'recruiter_alert')!;
     const { data: contactsSetting } = await admin
       .from('settings')

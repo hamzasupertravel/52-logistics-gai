@@ -11,30 +11,68 @@ export type AccountStatus = 'invited' | 'active' | 'inactive_disabled';
 
 export const APPLICATION_STATUSES = [
   'new',
-  'incomplete',
   'ready_for_review',
   'ready_to_invite_fadv',
   'fadv_invitation_sent',
   'candidate_completing_fadv',
   'screening_complete_management_review',
+  'ready_for_hiring',
   'hired',
+  'incomplete',
+  'additional_info_required',
   'rejected',
+  'fadv_not_cleared',
+  'withdrawn',
   'archived',
 ] as const;
 
 export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 
 export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
-  new: 'New',
-  incomplete: 'Incomplete',
-  ready_for_review: 'Ready for Review',
-  ready_to_invite_fadv: 'Ready to Invite to First Advantage',
-  fadv_invitation_sent: 'First Advantage Invitation Sent',
-  candidate_completing_fadv: 'Candidate Completing First Advantage',
-  screening_complete_management_review: 'Screening Complete – Management Review',
-  hired: 'Hired',
-  rejected: 'Rejected',
+  new: 'Application Submitted',
+  ready_for_review: 'Recruiter Review',
+  ready_to_invite_fadv: 'Qualified for First Advantage',
+  fadv_invitation_sent: 'First Advantage Initiated',
+  candidate_completing_fadv: 'First Advantage In Progress',
+  screening_complete_management_review: 'First Advantage Completed / FedEx Approval Confirmed',
+  ready_for_hiring: 'Ready for Hiring',
+  hired: 'Hired / Driver Onboarding',
+  incomplete: 'Incomplete Application',
+  additional_info_required: 'Additional Information Required',
+  rejected: 'Does Not Meet Qualifications',
+  fadv_not_cleared: 'First Advantage Not Cleared',
+  withdrawn: 'Application Withdrawn',
   archived: 'Archived',
+};
+
+export const MANAGEMENT_ONLY_STATUSES = [
+  'ready_for_hiring',
+  'hired',
+  'rejected',
+  'fadv_not_cleared',
+] as const;
+
+export type ManagementOnlyStatus = (typeof MANAGEMENT_ONLY_STATUSES)[number];
+
+export function isManagementOnlyStatus(status: ApplicationStatus): boolean {
+  return (MANAGEMENT_ONLY_STATUSES as readonly string[]).includes(status);
+}
+
+export const APPLICATION_STATUS_BADGE_CLASSES: Record<ApplicationStatus, string> = {
+  new: 'border-[#200C78]/30 bg-[#EEF2FF] text-[#200C78]',
+  ready_for_review: 'border-[#200C78]/40 bg-[#E0E7FF] text-[#200C78]',
+  ready_to_invite_fadv: 'border-[#0369A1]/40 bg-[#E0F2FE] text-[#075985]',
+  fadv_invitation_sent: 'border-[#0284C7]/40 bg-[#F0F9FF] text-[#0369A1]',
+  candidate_completing_fadv: 'border-[#B45309]/40 bg-[#FEF3C7] text-[#92400E]',
+  screening_complete_management_review: 'border-[#7C3AED]/40 bg-[#F3E8FF] text-[#5B21B6]',
+  ready_for_hiring: 'border-[#047857]/40 bg-[#D1FAE5] text-[#065F46]',
+  hired: 'border-[#15803D]/40 bg-[#DCFCE7] text-[#14532D]',
+  incomplete: 'border-[#DDD9CF] bg-[#F7F6F2] text-[#5C586E]',
+  additional_info_required: 'border-[#B34100]/40 bg-[#FFEDD5] text-[#9A3412]',
+  rejected: 'border-[#B91C1C]/40 bg-[#FEE2E2] text-[#7F1D1D]',
+  fadv_not_cleared: 'border-[#DC2626]/40 bg-[#FEE2E2] text-[#991B1B]',
+  withdrawn: 'border-[#5C586E]/40 bg-[#E5E7EB] text-[#374151]',
+  archived: 'border-[#DDD9CF] bg-[#F3F4F6] text-[#5C586E]',
 };
 
 export interface ProfileAccessSubject {
@@ -142,10 +180,10 @@ export function canTransitionApplicationStatus(
   if (fromStatus === toStatus) {
     return { allowed: true };
   }
-  if ((toStatus === 'hired' || toStatus === 'rejected') && !canMakeHiringDecision(profile, now)) {
+  if (isManagementOnlyStatus(toStatus) && !canMakeHiringDecision(profile, now)) {
     return {
       allowed: false,
-      reason: 'Only authorized management may record a Hired or Rejected decision.',
+      reason: 'Only authorized management may record this hiring decision.',
     };
   }
   return { allowed: true };

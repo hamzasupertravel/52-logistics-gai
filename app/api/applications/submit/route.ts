@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { hashToken, signConfirmationRef } from '@/lib/security/tokens';
-import { getSiteUrl } from '@/lib/env';
+import { getRequestSiteUrl } from '@/lib/env';
 import { recordAuditEvent } from '@/lib/audit';
 import { renderAndSendTemplateEmail, SMTP_NOT_CONFIGURED_REASON } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
@@ -402,7 +402,7 @@ export async function POST(request: NextRequest) {
     });
 
     // 5. Email notifications (gracefully deferred if SMTP unconfigured)
-    const siteUrl = getSiteUrl();
+    const siteUrl = getRequestSiteUrl(request);
     const applicantTpl = EMAIL_TEMPLATE_CATALOG.find((t) => t.event_key === 'application_received')!;
     const recruiterTpl = EMAIL_TEMPLATE_CATALOG.find((t) => t.event_key === 'recruiter_alert')!;
 

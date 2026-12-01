@@ -3,10 +3,18 @@ import { z } from 'zod';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { generateSecureToken, hashToken } from '@/lib/security/tokens';
-import { getSiteUrl, hasSmtpConfig, isStaging } from '@/lib/env';
+import { getRequestSiteUrl, hasSmtpConfig, isStaging } from '@/lib/env';
 import { recordAuditEvent } from '@/lib/audit';
+import { APPLICATION_STATUS_LABELS, type ApplicationStatus } from '@/lib/domain/rules';
 import { renderAndSendTemplateEmail, SMTP_NOT_CONFIGURED_REASON } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
+
+const TERMINAL_NO_MISSING_ITEM_STATUSES = new Set<ApplicationStatus>([
+  'hired',
+  'rejected',
+  'withdrawn',
+  'archived',
+]);
 
 const missingItemSchema = z.object({
   requestedItems: z
@@ -51,12 +59,22 @@ export async function POST(
 
   const { data: app } = await admin
     .from('applications')
-    .select('id, reference_number, email, applicant_name')
+    .select('id, reference_number, email, applicant_name, status')
     .eq('id', id)
     .maybeSingle();
 
   if (!app) {
     return NextResponse.json({ error: 'Application not found.' }, { status: 404 });
+  }
+
+  const fromStatus = app.status as ApplicationStatus;
+  if (TERMINAL_NO_MISSING_ITEM_STATUSES.has(fromStatus)) {
+    return NextResponse.json(
+      {
+        error: `Cannot request missing items for an application with status "${APPLICATION_STATUS_LABELS[fromStatus] || fromStatus}".`,
+      },
+      { status: 409 }
+    );
   }
 
   const rawToken = generateSecureToken(32);
@@ -84,15 +102,28 @@ export async function POST(
     );
   }
 
+  const nextStatus: ApplicationStatus = 'additional_info_required';
+
   await admin
     .from('applications')
     .update({
       has_missing_items: true,
       missing_items: parsed.data.requestedItems,
+      status: nextStatus,
     })
     .eq('id', id);
 
-  const actionUrl = `${getSiteUrl()}/apply/missing/${rawToken}`;
+  if (fromStatus !== nextStatus) {
+    await admin.from('status_history').insert({
+      application_id: id,
+      from_status: fromStatus,
+      to_status: nextStatus,
+      changed_by: session.userId,
+      reason: `Requested additional information: ${parsed.data.requestedItems.join('; ')}`.slice(0, 500),
+    });
+  }
+
+  const actionUrl = `${getRequestSiteUrl(request)}/apply/missing/${rawToken}`;
 
   // Audit log records generation metadata ONLY — NEVER store raw token or actionUrl!
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';

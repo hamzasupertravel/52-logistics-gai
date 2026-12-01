@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { generateSecureToken, hashToken } from '@/lib/security/tokens';
-import { getSiteUrl, hasSmtpConfig, isStaging } from '@/lib/env';
+import { getRequestSiteUrl, hasSmtpConfig, isStaging } from '@/lib/env';
 import { recordAuditEvent } from '@/lib/audit';
 import { renderAndSendTemplateEmail, SMTP_NOT_CONFIGURED_REASON } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
@@ -300,7 +300,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const siteUrl = getSiteUrl();
+    const siteUrl = getRequestSiteUrl(request);
     const resumeUrl = `${siteUrl}/apply/resume/${activeResumeToken}`;
 
     let emailDelivered = false;

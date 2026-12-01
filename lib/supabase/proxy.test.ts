@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NextRequest } from 'next/server.js';
-import { getSiteUrl, getSupabasePublishableKey, getSupabaseUrl, hasSupabaseConfig } from '@/lib/env';
+import { NextRequest } from 'next/server';
+import {
+  getRequestSiteUrl,
+  getSiteUrl,
+  getSupabasePublishableKey,
+  getSupabaseUrl,
+  hasSupabaseConfig,
+} from '@/lib/env';
 import { updateSession } from './proxy';
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void> | void) {
@@ -46,6 +52,22 @@ test('lib/env sanitizes whitespace, quotes, and missing schemes cleanly', () => 
       assert.equal(hasSupabaseConfig(), true);
       assert.equal(getSiteUrl(), 'https://52-logistics.vercel.app');
       assert.doesNotThrow(() => new URL(getSiteUrl()));
+    }
+  );
+
+  withEnv(
+    {
+      NEXT_PUBLIC_SITE_URL: 'https://broken-prod.vercel.app',
+      APP_ENV: 'staging',
+    },
+    () => {
+      const req = new Request('https://preview-branch.vercel.app/api/recruiter/applications/1/missing-item', {
+        headers: {
+          'x-forwarded-host': 'preview-branch.vercel.app',
+          'x-forwarded-proto': 'https',
+        },
+      });
+      assert.equal(getRequestSiteUrl(req), 'https://preview-branch.vercel.app');
     }
   );
 });
@@ -256,6 +278,18 @@ test('root middleware handles plain Web Request with x-middleware-next and zero 
         assert.equal(setupRes.headers.get('x-middleware-next'), '1');
         assert.equal(
           setupRes.headers.get('Cache-Control'),
+          'no-store, no-cache, must-revalidate, private'
+        );
+
+        const missingRes = await middleware(
+          new Request('https://52logistics.vercel.app/apply/missing/singleusetoken1234567890abcdef123456', {
+            headers: { cookie: `sb-projref-auth-token=${expiredCookie}` },
+          })
+        );
+        assert.equal(missingRes.status, 200);
+        assert.equal(missingRes.headers.get('x-middleware-next'), '1');
+        assert.equal(
+          missingRes.headers.get('Cache-Control'),
           'no-store, no-cache, must-revalidate, private'
         );
       }

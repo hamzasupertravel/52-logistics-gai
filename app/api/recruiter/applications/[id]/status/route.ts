@@ -3,14 +3,20 @@ import { z } from 'zod';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import {
-  APPLICATION_STATUSES,
+  APPLICATION_STATUS_LABELS,
   canTransitionApplicationStatus,
+  isManagementOnlyStatus,
   type ApplicationStatus,
 } from '@/lib/domain/rules';
+import { isValidApplicationStatus } from '@/lib/recruiting/validation';
 import { recordAuditEvent } from '@/lib/audit';
 
 const statusUpdateSchema = z.object({
-  toStatus: z.enum(APPLICATION_STATUSES),
+  toStatus: z
+    .string()
+    .refine((val): val is ApplicationStatus => isValidApplicationStatus(val), {
+      message: 'Unsupported application status.',
+    }),
   reason: z.string().trim().max(500).default(''),
 });
 
@@ -78,9 +84,9 @@ export async function PATCH(
     );
   }
 
-  if ((toStatus === 'hired' || toStatus === 'rejected') && reason.length < 3) {
+  if (isManagementOnlyStatus(toStatus) && reason.length < 3) {
     return NextResponse.json(
-      { error: 'Enter a brief management reason when recording a Hired or Rejected decision.' },
+      { error: 'Enter a brief management reason when recording this hiring decision.' },
       { status: 400 }
     );
   }
@@ -97,12 +103,15 @@ export async function PATCH(
     );
   }
 
+  const toLabel = APPLICATION_STATUS_LABELS[toStatus];
+  const fromLabel = APPLICATION_STATUS_LABELS[fromStatus] || fromStatus;
+
   await admin.from('status_history').insert({
     application_id: id,
     from_status: fromStatus,
     to_status: toStatus,
     changed_by: session.userId,
-    reason: reason || `Status updated from ${fromStatus} to ${toStatus}.`,
+    reason: reason || `Status updated from ${fromLabel} to ${toLabel}.`,
   });
 
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
@@ -118,6 +127,7 @@ export async function PATCH(
       referenceNumber: app.reference_number,
       fromStatus,
       toStatus,
+      toLabel,
       portalAccountAutoCreated: false,
     },
     ip,
@@ -126,10 +136,12 @@ export async function PATCH(
   return NextResponse.json({
     ok: true,
     status: toStatus,
+    label: toLabel,
     fromStatus,
+    fromLabel,
     portalAccountNotice:
       toStatus === 'hired'
-        ? 'Marked Hired. Driver Portal access is NOT automatically provisioned; an authorized administrator must issue a portal invitation separately.'
+        ? `Marked ${APPLICATION_STATUS_LABELS.hired}. Driver Portal access is NOT automatically provisioned; an authorized administrator must issue a portal invitation separately.`
         : undefined,
   });
 }

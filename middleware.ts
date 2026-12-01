@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server.js';
+import { NextRequest, NextResponse } from 'next/server';
 import { updateSession } from './lib/supabase/proxy';
 
 export async function middleware(request: NextRequest | Request) {

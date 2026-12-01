@@ -4,6 +4,7 @@ import { requireRole } from '@/lib/auth/guards';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import {
   APPLICATION_STATUSES,
+  APPLICATION_STATUS_BADGE_CLASSES,
   APPLICATION_STATUS_LABELS,
   type ApplicationStatus,
 } from '@/lib/domain/rules';
@@ -18,18 +19,9 @@ export default async function RecruiterDashboardPage() {
   const admin = createSupabaseAdminClient();
   const smtpConfigured = hasSmtpConfig();
 
-  const statusCounts: Record<ApplicationStatus, number> = {
-    new: 0,
-    incomplete: 0,
-    ready_for_review: 0,
-    ready_to_invite_fadv: 0,
-    fadv_invitation_sent: 0,
-    candidate_completing_fadv: 0,
-    screening_complete_management_review: 0,
-    hired: 0,
-    rejected: 0,
-    archived: 0,
-  };
+  const statusCounts = Object.fromEntries(
+    APPLICATION_STATUSES.map((st) => [st, 0])
+  ) as Record<ApplicationStatus, number>;
 
   interface DashAppRow {
     id: string;
@@ -157,10 +149,10 @@ export default async function RecruiterDashboardPage() {
         <DatabaseQueryErrorAlert title="Unable to load recruiter dashboard" message={queryError} />
       ) : (
         <>
-          {/* 10 Pipeline Status Counts */}
+          {/* 14 Pipeline Status Counts */}
           <section aria-label="Pipeline stage summary">
             <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-[#5C586E]">
-              10-Stage Recruiting Pipeline Counts
+              14-Stage Recruiting Pipeline Counts
             </h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
               {APPLICATION_STATUSES.map((st) => (
@@ -172,7 +164,9 @@ export default async function RecruiterDashboardPage() {
                   <span className="block font-mono text-2xl font-bold text-[#0E0B1F] tabular-nums">
                     {statusCounts[st]}
                   </span>
-                  <span className="mt-1 block text-xs font-medium text-[#5C586E]">
+                  <span
+                    className={`mt-1.5 inline-block border px-1.5 py-0.5 text-[11px] font-semibold ${APPLICATION_STATUS_BADGE_CLASSES[st]}`}
+                  >
                     {APPLICATION_STATUS_LABELS[st]}
                   </span>
                 </Link>
@@ -197,7 +191,13 @@ export default async function RecruiterDashboardPage() {
                         <p className="font-semibold text-[#0E0B1F]">
                           {app.applicant_name || 'Draft'} ({app.reference_number})
                         </p>
-                        <p className="text-[#5C586E]">{APPLICATION_STATUS_LABELS[app.status]}</p>
+                        <p className="mt-1">
+                          <span
+                            className={`inline-block border px-1.5 py-0.5 text-[11px] font-semibold ${APPLICATION_STATUS_BADGE_CLASSES[app.status] || 'border-[#DDD9CF] bg-[#F7F6F2] text-[#0E0B1F]'}`}
+                          >
+                            {APPLICATION_STATUS_LABELS[app.status] || app.status}
+                          </span>
+                        </p>
                       </div>
                       <Link
                         href={`/recruiter/applications/${app.id}`}
@@ -298,8 +298,12 @@ export default async function RecruiterDashboardPage() {
                               ? `${jobObj.title} (${jobObj.days_schedule || ''})`
                               : 'Unassigned'}
                           </td>
-                          <td className="py-2.5 pr-4 font-medium text-[#200C78]">
-                            {APPLICATION_STATUS_LABELS[app.status]}
+                          <td className="py-2.5 pr-4">
+                            <span
+                              className={`inline-block border px-2 py-0.5 text-[11px] font-semibold ${APPLICATION_STATUS_BADGE_CLASSES[app.status] || 'border-[#DDD9CF] bg-[#F7F6F2] text-[#0E0B1F]'}`}
+                            >
+                              {APPLICATION_STATUS_LABELS[app.status] || app.status}
+                            </span>
                           </td>
                           <td className="py-2.5 text-right">
                             <Link

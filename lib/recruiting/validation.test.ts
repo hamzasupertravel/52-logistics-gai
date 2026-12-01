@@ -5,11 +5,16 @@ import {
   EMPTY_APPLICATION_FORM,
   evaluateQualificationFlags,
   FLEX_JOB_SLUG,
+  isValidApplicationStatus,
   sanitizeCsvCell,
   SAVE_APPLICATION_SCHEMA,
   SUBMIT_APPLICATION_SCHEMA,
 } from './validation';
-import { canTransitionApplicationStatus } from '../domain/rules';
+import {
+  APPLICATION_STATUSES,
+  MANAGEMENT_ONLY_STATUSES,
+  canTransitionApplicationStatus,
+} from '../domain/rules';
 
 test('prohibited identity and screening fields are rejected from application payloads', () => {
   assert.deepEqual(
@@ -190,7 +195,16 @@ test('CSV cell sanitizer neutralizes spreadsheet formula injection', () => {
   assert.equal(sanitizeCsvCell('Lewisberry, PA'), `"Lewisberry, PA"`);
 });
 
-test('recruiter cannot mark hired or rejected without authorized_management or admin role', () => {
+test('isValidApplicationStatus accepts all 14 SRS v4.5 statuses and rejects unknown values', () => {
+  assert.equal(APPLICATION_STATUSES.length, 14);
+  for (const status of APPLICATION_STATUSES) {
+    assert.equal(isValidApplicationStatus(status), true);
+  }
+  assert.equal(isValidApplicationStatus('unknown_status'), false);
+  assert.equal(isValidApplicationStatus(''), false);
+});
+
+test('recruiter cannot set management-only statuses without authorized_management or admin role, but can set withdrawn or archived', () => {
   const regularRecruiter = {
     role: 'recruiter' as const,
     accountStatus: 'active' as const,
@@ -202,15 +216,34 @@ test('recruiter cannot mark hired or rejected without authorized_management or a
     true
   );
   assert.equal(
-    canTransitionApplicationStatus(regularRecruiter, 'screening_complete_management_review', 'hired').allowed,
-    false
-  );
-  assert.equal(
-    canTransitionApplicationStatus(
-      { ...regularRecruiter, authorizedManagement: true },
-      'screening_complete_management_review',
-      'hired'
-    ).allowed,
+    canTransitionApplicationStatus(regularRecruiter, 'ready_for_review', 'additional_info_required').allowed,
     true
   );
+  assert.equal(
+    canTransitionApplicationStatus(regularRecruiter, 'ready_for_review', 'withdrawn').allowed,
+    true
+  );
+  assert.equal(
+    canTransitionApplicationStatus(regularRecruiter, 'ready_for_review', 'archived').allowed,
+    true
+  );
+
+  for (const lockedStatus of MANAGEMENT_ONLY_STATUSES) {
+    const blocked = canTransitionApplicationStatus(
+      regularRecruiter,
+      'screening_complete_management_review',
+      lockedStatus
+    );
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.reason, 'Only authorized management may record this hiring decision.');
+
+    assert.equal(
+      canTransitionApplicationStatus(
+        { ...regularRecruiter, authorizedManagement: true },
+        'screening_complete_management_review',
+        lockedStatus
+      ).allowed,
+      true
+    );
+  }
 });
