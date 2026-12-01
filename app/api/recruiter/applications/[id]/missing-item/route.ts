@@ -16,6 +16,12 @@ const TERMINAL_NO_MISSING_ITEM_STATUSES = new Set<ApplicationStatus>([
   'archived',
 ]);
 
+const STATUSES_TRANSITIONING_TO_ADDITIONAL_INFO = new Set<ApplicationStatus>([
+  'new',
+  'incomplete',
+  'ready_for_review',
+]);
+
 const missingItemSchema = z.object({
   requestedItems: z
     .array(z.string().trim().min(2).max(200))
@@ -102,22 +108,27 @@ export async function POST(
     );
   }
 
-  const nextStatus: ApplicationStatus = 'additional_info_required';
+  const shouldTransitionStatus = STATUSES_TRANSITIONING_TO_ADDITIONAL_INFO.has(fromStatus);
+  const updatePayload: {
+    has_missing_items: boolean;
+    missing_items: string[];
+    status?: ApplicationStatus;
+  } = {
+    has_missing_items: true,
+    missing_items: parsed.data.requestedItems,
+  };
 
-  await admin
-    .from('applications')
-    .update({
-      has_missing_items: true,
-      missing_items: parsed.data.requestedItems,
-      status: nextStatus,
-    })
-    .eq('id', id);
+  if (shouldTransitionStatus) {
+    updatePayload.status = 'additional_info_required';
+  }
 
-  if (fromStatus !== nextStatus) {
+  await admin.from('applications').update(updatePayload).eq('id', id);
+
+  if (shouldTransitionStatus) {
     await admin.from('status_history').insert({
       application_id: id,
       from_status: fromStatus,
-      to_status: nextStatus,
+      to_status: 'additional_info_required',
       changed_by: session.userId,
       reason: `Requested additional information: ${parsed.data.requestedItems.join('; ')}`.slice(0, 500),
     });

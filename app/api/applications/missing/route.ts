@@ -7,7 +7,7 @@ import { recordAuditEvent } from '@/lib/audit';
 import { renderAndSendTemplateEmail } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 import { assertNoProhibitedPayloadKeys } from '@/lib/recruiting/validation';
-import type { ApplicationStatus } from '@/lib/domain/rules';
+import { APPLICATION_STATUSES, type ApplicationStatus } from '@/lib/domain/rules';
 
 const TERMINAL_NO_MISSING_ITEM_STATUSES = new Set<ApplicationStatus>([
   'hired',
@@ -112,22 +112,44 @@ export async function POST(request: NextRequest) {
       missingItemApplicantNote: parsed.data.applicantNote,
     };
 
-    const nextStatus: ApplicationStatus = 'ready_for_review';
+    const updatePayload: {
+      answers: Record<string, unknown>;
+      has_missing_items: boolean;
+      status?: ApplicationStatus;
+    } = {
+      answers: updatedAnswers,
+      has_missing_items: false,
+    };
 
-    await admin
-      .from('applications')
-      .update({
-        answers: updatedAnswers,
-        has_missing_items: false,
-        status: nextStatus,
-      })
-      .eq('id', app.id);
+    let restoredStatus: ApplicationStatus | null = null;
+    if (currentStatus === 'additional_info_required') {
+      const { data: priorTransition } = await admin
+        .from('status_history')
+        .select('from_status')
+        .eq('application_id', app.id)
+        .eq('to_status', 'additional_info_required')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
-    if (currentStatus !== nextStatus) {
+      const candidate = priorTransition?.from_status as ApplicationStatus | null | undefined;
+      restoredStatus =
+        candidate &&
+        candidate !== 'additional_info_required' &&
+        (APPLICATION_STATUSES as readonly string[]).includes(candidate)
+          ? candidate
+          : 'ready_for_review';
+
+      updatePayload.status = restoredStatus;
+    }
+
+    await admin.from('applications').update(updatePayload).eq('id', app.id);
+
+    if (currentStatus === 'additional_info_required' && restoredStatus) {
       await admin.from('status_history').insert({
         application_id: app.id,
-        from_status: currentStatus,
-        to_status: nextStatus,
+        from_status: 'additional_info_required',
+        to_status: restoredStatus,
         reason: 'Applicant submitted requested missing items.',
       });
     }
