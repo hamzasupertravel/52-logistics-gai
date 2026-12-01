@@ -15,7 +15,7 @@ export default async function PortalContactsPage() {
     <div className="space-y-6">
       <div className="border-b border-[#DDD9CF] pb-4">
         <p className="font-mono text-xs uppercase text-[#5C586E]">
-          Harrisburg Terminal 170 · Approved Channels
+          Terminals 170 &amp; 176 · Approved Channels
         </p>
         <h1 className="font-display-italic mt-1 text-3xl uppercase text-[#200C78]">
           Company Contacts &amp; Support
@@ -53,11 +53,12 @@ export default async function PortalContactsPage() {
           </h2>
           <dl className="mt-4 space-y-4 text-sm">
             <div>
-              <dt className="font-semibold text-[#0E0B1F]">Assigned Terminal</dt>
+              <dt className="font-semibold text-[#0E0B1F]">Operating Terminals</dt>
               <dd className="mt-0.5 text-sm text-[#0E0B1F]">{contacts.terminal}</dd>
               <dd className="mt-1 text-xs text-[#5C586E]">
-                {contacts.street}, {contacts.city}, {contacts.state} {contacts.zip}
-                {!contacts.addressVerified && ' (City/ZIP awaiting final owner verification)'}
+                Terminal 170: 510 Industrial Dr., Lewisberry, PA 17339 · Terminal 176: 111 Fulling
+                Mill Rd., Middletown, PA 17057
+                {!contacts.addressVerified && ' (Map pins unverified)'}
               </dd>
             </div>
             <div className="border-t border-[#DDD9CF] pt-4">

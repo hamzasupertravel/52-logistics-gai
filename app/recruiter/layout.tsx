@@ -6,6 +6,7 @@ export const dynamic = 'force-dynamic';
 const RECRUITER_NAV: WorkspaceNavItem[] = [
   { href: '/recruiter', label: 'Recruiter Dashboard' },
   { href: '/recruiter/applications', label: 'Applications Pipeline' },
+  { href: '/recruiter/flex', label: 'Flex Driver Pool' },
   { href: '/recruiter/exports', label: 'Approved Exports' },
 ];
 

@@ -61,6 +61,10 @@ async function saveSocialLink(body: unknown, request: NextRequest, isCreate: boo
     is_active: d.isActive,
     owner_approved: d.ownerApproved,
     sort_order: d.sortOrder,
+    verifier_name: d.verifierName || null,
+    verified_at: d.verifiedAt || (d.verifierName ? new Date().toISOString() : null),
+    placement: d.placement || 'footer',
+    campaign_code: d.campaignCode || null,
     updated_by: session.userId,
     updated_at: new Date().toISOString(),
   };
@@ -83,7 +87,14 @@ async function saveSocialLink(body: unknown, request: NextRequest, isCreate: boo
     action: isCreate ? 'admin_social_link_created' : 'admin_social_link_updated',
     entityType: 'social_links',
     entityId: saved.id,
-    metadata: { platform: saved.platform, isActive: saved.is_active, ownerApproved: saved.owner_approved },
+    metadata: {
+      platform: saved.platform,
+      isActive: saved.is_active,
+      ownerApproved: saved.owner_approved,
+      verifiedAt: saved.verified_at,
+      placement: saved.placement,
+      campaignCode: saved.campaign_code,
+    },
     ip,
   });
 

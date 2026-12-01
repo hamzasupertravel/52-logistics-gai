@@ -13,6 +13,11 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { hasSmtpConfig, hasSupabaseAdminConfig, hasSupabaseConfig, isStaging } from '@/lib/env';
 import { getLaunchChecklistEvaluation } from '@/lib/admin/data';
 import { StagingLinksPanel } from '@/components/admin/StagingLinksPanel';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import {
+  firstQueryErrorMessage,
+  MISSING_SUPABASE_SECRET_ERROR,
+} from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,43 +36,58 @@ export default async function AdminDashboardPage() {
     totalAcks: 0,
   };
 
+  let queryError: string | null = admin ? null : MISSING_SUPABASE_SECRET_ERROR;
+
   if (admin) {
     const [
-      { count: jobsCount },
-      { count: driversCount },
-      { count: appsCount },
-      { count: mediaPendingCount },
-      { count: failedNotifCount },
-      { count: acksCount },
+      jobsRes,
+      driversRes,
+      appsRes,
+      mediaPendingRes,
+      failedNotifRes,
+      acksRes,
     ] = await Promise.all([
       admin.from('jobs').select('id', { count: 'exact', head: true }).eq('status', 'published'),
       admin.from('drivers').select('id', { count: 'exact', head: true }).is('disabled_at', null),
       session.role === 'admin'
         ? admin.from('applications').select('id', { count: 'exact', head: true }).not('submitted_at', 'is', null)
-        : Promise.resolve({ count: 0 }),
+        : Promise.resolve({ count: 0, error: null }),
       admin
         .from('media_assets')
         .select('id', { count: 'exact', head: true })
         .in('approval_state', ['pending', 'hold_owner_confirmation']),
       session.role === 'admin'
         ? admin.from('notification_log').select('id', { count: 'exact', head: true }).eq('status', 'failed')
-        : Promise.resolve({ count: 0 }),
+        : Promise.resolve({ count: 0, error: null }),
       session.role === 'admin'
         ? admin.from('acknowledgements').select('id', { count: 'exact', head: true })
-        : Promise.resolve({ count: 0 }),
+        : Promise.resolve({ count: 0, error: null }),
     ]);
 
+    queryError = firstQueryErrorMessage(
+      [
+        jobsRes.error,
+        driversRes.error,
+        appsRes.error,
+        mediaPendingRes.error,
+        failedNotifRes.error,
+        acksRes.error,
+      ],
+      'Unable to load admin dashboard metrics'
+    );
+
     metrics = {
-      publishedJobs: jobsCount ?? 0,
-      activeDrivers: driversCount ?? 0,
-      submittedApps: appsCount ?? 0,
-      pendingMedia: mediaPendingCount ?? 0,
-      failedNotifications: failedNotifCount ?? 0,
-      totalAcks: acksCount ?? 0,
+      publishedJobs: jobsRes.count ?? 0,
+      activeDrivers: driversRes.count ?? 0,
+      submittedApps: appsRes.count ?? 0,
+      pendingMedia: mediaPendingRes.count ?? 0,
+      failedNotifications: failedNotifRes.count ?? 0,
+      totalAcks: acksRes.count ?? 0,
     };
   }
 
   const launchEval = await getLaunchChecklistEvaluation();
+  const effectiveError = queryError || launchEval.queryError;
 
   const envChecks = [
     {
@@ -122,51 +142,57 @@ export default async function AdminDashboardPage() {
         </div>
       )}
 
-      {/* Role-scoped KPI strip */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-            Published Openings
-          </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-[#0E0B1F] tabular-nums">
-            {metrics.publishedJobs}
-          </p>
-          <p className="mt-1 text-xs text-[#5C586E]">Harrisburg Terminal 170</p>
-        </div>
+      {effectiveError ? (
+        <DatabaseQueryErrorAlert
+          title="Unable to load admin metrics"
+          message={effectiveError}
+        />
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+              Published Openings
+            </p>
+            <p className="mt-2 font-mono text-2xl font-bold text-[#0E0B1F] tabular-nums">
+              {metrics.publishedJobs}
+            </p>
+            <p className="mt-1 text-xs text-[#5C586E]">Terminals 170, 176 &amp; Flex</p>
+          </div>
 
-        <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-            Active Drivers
-          </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-[#0E0B1F] tabular-nums">
-            {metrics.activeDrivers}
-          </p>
-          <p className="mt-1 text-xs text-[#5C586E]">Driver Portal roster</p>
-        </div>
+          <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+              Active Drivers
+            </p>
+            <p className="mt-2 font-mono text-2xl font-bold text-[#0E0B1F] tabular-nums">
+              {metrics.activeDrivers}
+            </p>
+            <p className="mt-1 text-xs text-[#5C586E]">Driver Portal roster</p>
+          </div>
 
-        <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-            Media Awaiting Approval
-          </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-[#B45309] tabular-nums">
-            {metrics.pendingMedia}
-          </p>
-          <p className="mt-1 text-xs text-[#5C586E]">Logo + Sets A–D register</p>
-        </div>
+          <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+              Media Awaiting Approval
+            </p>
+            <p className="mt-2 font-mono text-2xl font-bold text-[#B45309] tabular-nums">
+              {metrics.pendingMedia}
+            </p>
+            <p className="mt-1 text-xs text-[#5C586E]">Logo + Sets A–D register</p>
+          </div>
 
-        <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-            Launch Gates Passed
-          </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-[#200C78] tabular-nums">
-            {launchEval.evaluation.summary.pass}/{launchEval.evaluation.summary.total}
-          </p>
-          <p className="mt-1 text-xs text-[#5C586E]">
-            {launchEval.evaluation.summary.blocked} blocked · {launchEval.evaluation.summary.pending}{' '}
-            pending
-          </p>
+          <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+              Launch Gates Passed
+            </p>
+            <p className="mt-2 font-mono text-2xl font-bold text-[#200C78] tabular-nums">
+              {launchEval.evaluation.summary.pass}/{launchEval.evaluation.summary.total}
+            </p>
+            <p className="mt-1 text-xs text-[#5C586E]">
+              {launchEval.evaluation.summary.blocked} blocked · {launchEval.evaluation.summary.pending}{' '}
+              pending
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Primary shortcuts */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

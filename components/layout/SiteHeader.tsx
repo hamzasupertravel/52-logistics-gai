@@ -60,29 +60,46 @@ export function SiteHeader({ isStaging = false }: { isStaging?: boolean }) {
       )}
 
       <div className="mx-auto flex h-16 w-full max-w-[1440px] shrink-0 items-stretch justify-between pr-3 sm:pr-6 lg:pr-8">
-        {/* Angled architectural logo bay */}
-        <Link
-          href="/"
-          onClick={closeMenu}
-          aria-label="52 Logistics, Inc. Home"
-          className="cut-bay-right flex shrink-0 items-center bg-[#F7F6F2] pl-3 pr-7 transition-opacity hover:opacity-95 sm:pl-6 sm:pr-11"
-        >
-          <Image
-            src="/brand/logo-header.png"
-            alt="52 Logistics, Inc."
-            width={118}
-            height={92}
-            priority
-            className="h-10 w-auto object-contain sm:h-12"
-          />
-        </Link>
+        <div className="flex min-w-0 items-stretch gap-2 sm:gap-4">
+          {/* Persistent Home button first in keyboard focus order on all screen sizes */}
+          <Link
+            href="/"
+            onClick={closeMenu}
+            className={`my-auto ml-2 inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap border px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors sm:ml-4 ${
+              pathname === '/'
+                ? 'border-[#F4640C] bg-[#F4640C] text-[#0E0B1F]'
+                : 'border-[#F7F6F2]/30 bg-[#17132E] text-[#F7F6F2] hover:border-[#F4640C] hover:text-[#F4640C]'
+            }`}
+          >
+            <Home className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Home</span>
+          </Link>
+
+          {/* Angled architectural brand mark */}
+          <Link
+            href="/"
+            tabIndex={-1}
+            aria-hidden="true"
+            onClick={closeMenu}
+            className="cut-bay-right flex shrink-0 items-center bg-[#F7F6F2] pl-3 pr-7 transition-opacity hover:opacity-95 sm:pl-5 sm:pr-10"
+          >
+            <Image
+              src="/brand/logo-header.png"
+              alt="52 Logistics, Inc."
+              width={118}
+              height={92}
+              priority
+              className="h-10 w-auto object-contain sm:h-12"
+            />
+          </Link>
+        </div>
 
         {/* Desktop navigation */}
         <nav
           aria-label="Primary navigation"
           className="hidden items-center gap-6 lg:flex"
         >
-          {PUBLIC_NAV_ITEMS.map((item) => {
+          {PUBLIC_NAV_ITEMS.filter((item) => item.href !== '/').map((item) => {
             const active = pathname === item.href;
             return (
               <Link
@@ -94,7 +111,6 @@ export function SiteHeader({ isStaging = false }: { isStaging?: boolean }) {
                     : 'text-[#F7F6F2]/90 hover:text-[#F4640C]'
                 }`}
               >
-                {item.href === '/' && <Home className="h-4 w-4 shrink-0" aria-hidden="true" />}
                 <span>{item.label}</span>
               </Link>
             );

@@ -25,7 +25,7 @@ const TERMS_SECTIONS: LegalSection[] = [
   {
     heading: 'Independent Contracted Service Provider & Marks',
     paragraphs: [
-      '52 Logistics, Inc. is an independent contracted service provider supporting FedEx linehaul operations from Harrisburg Terminal 170. FedEx names and marks remain the property of their respective owner.',
+      '52 Logistics, Inc. is an independent contracted service provider supporting FedEx operations across Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA). FedEx names and marks remain the property of their respective owner.',
       'This website is operated solely by 52 Logistics, Inc. and is not an official FedEx corporate website or employment portal.',
     ],
   },

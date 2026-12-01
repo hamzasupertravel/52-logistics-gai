@@ -158,6 +158,42 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });
   }
 
+  const { data: existingProfile } = await admin
+    .from('profiles')
+    .select('id, role, account_status')
+    .eq('id', d.userId)
+    .maybeSingle();
+
+  if (!existingProfile) {
+    return NextResponse.json({ error: 'User profile not found.' }, { status: 404 });
+  }
+
+  // Enforce server-side auth block on disable and restore on re-enable
+  if (d.accountStatus === 'inactive_disabled') {
+    const { error: banErr } = await admin.auth.admin.updateUserById(d.userId, {
+      ban_duration: '876000h',
+    });
+    if (banErr) {
+      return NextResponse.json(
+        { error: `Failed to revoke user sessions: ${banErr.message}` },
+        { status: 500 }
+      );
+    }
+  } else if (
+    d.accountStatus === 'active' &&
+    existingProfile.account_status === 'inactive_disabled'
+  ) {
+    const { error: unbanErr } = await admin.auth.admin.updateUserById(d.userId, {
+      ban_duration: 'none',
+    });
+    if (unbanErr) {
+      return NextResponse.json(
+        { error: `Failed to restore user sign-in access: ${unbanErr.message}` },
+        { status: 500 }
+      );
+    }
+  }
+
   const { data: updated, error } = await admin
     .from('profiles')
     .update({
@@ -174,39 +210,75 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: error?.message || 'Unable to update user.' }, { status: 500 });
   }
 
-  // Ensure driver row exists if promoted/assigned driver role; revoke sessions immediately if disabled
+  // Ensure driver row exists if active driver; preserve terminal assignment on restore
   if (d.role === 'driver' && d.accountStatus === 'active') {
-    await admin
+    const { data: existingDriver } = await admin
       .from('drivers')
-      .upsert(
-        { id: d.userId, terminal: 'FedEx – Harrisburg, Terminal 170', disabled_at: null, disabled_reason: null },
-        { onConflict: 'id' }
-      );
-  }
+      .select('id')
+      .eq('id', d.userId)
+      .maybeSingle();
 
-  if (d.accountStatus === 'inactive_disabled') {
-    await admin
-      .from('drivers')
-      .update({ disabled_at: new Date().toISOString(), disabled_reason: d.reason })
-      .eq('id', d.userId);
-    try {
-      await admin.auth.admin.signOut(d.userId, 'global');
-    } catch {
-      // Guard & RLS enforce immediately
+    if (existingDriver) {
+      const { error: drvUpdErr } = await admin
+        .from('drivers')
+        .update({ disabled_at: null, disabled_reason: null })
+        .eq('id', d.userId);
+      if (drvUpdErr) {
+        return NextResponse.json({ error: drvUpdErr.message }, { status: 500 });
+      }
+    } else {
+      const { data: t170 } = await admin
+        .from('terminals')
+        .select('id, name, city, state')
+        .eq('code', '170')
+        .maybeSingle();
+      const { error: drvInsErr } = await admin.from('drivers').insert({
+        id: d.userId,
+        terminal_id: t170?.id ?? null,
+        terminal: t170 ? `${t170.name} – ${t170.city}, ${t170.state}` : 'Terminal 170 – Lewisberry, PA',
+        disabled_at: null,
+        disabled_reason: null,
+      });
+      if (drvInsErr) {
+        return NextResponse.json({ error: drvInsErr.message }, { status: 500 });
+      }
     }
   }
 
+  if (d.accountStatus === 'inactive_disabled') {
+    const { error: drvDisErr } = await admin
+      .from('drivers')
+      .update({ disabled_at: new Date().toISOString(), disabled_reason: d.reason })
+      .eq('id', d.userId);
+    if (drvDisErr) {
+      return NextResponse.json({ error: drvDisErr.message }, { status: 500 });
+    }
+  } else if (existingProfile.account_status === 'inactive_disabled' && d.accountStatus === 'active') {
+    await admin
+      .from('drivers')
+      .update({ disabled_at: null, disabled_reason: null })
+      .eq('id', d.userId);
+  }
+
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const auditAction =
+    d.accountStatus === 'inactive_disabled'
+      ? 'admin_user_access_disabled'
+      : existingProfile.account_status === 'inactive_disabled' && d.accountStatus === 'active'
+      ? 'admin_user_access_restored'
+      : 'admin_user_role_or_status_updated';
+
   await recordAuditEvent({
     actorId: session.userId,
     actorEmail: session.email,
     actorRole: session.role,
-    action: 'admin_user_role_or_status_updated',
+    action: auditAction,
     entityType: 'profiles',
     entityId: updated.id,
     reason: d.reason,
     metadata: {
       targetEmail: updated.email,
+      previousStatus: existingProfile.account_status,
       role: updated.role,
       accountStatus: updated.account_status,
       authorizedManagement: updated.authorized_management,

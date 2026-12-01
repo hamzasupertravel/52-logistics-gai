@@ -1,6 +1,8 @@
 import { requireRole } from '@/lib/auth/guards';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { Download, FileCheck2, Search } from 'lucide-react';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,9 +42,12 @@ export default async function AdminAcknowledgementsPage({
 
   const admin = createSupabaseAdminClient();
   let rows: AckRow[] = [];
+  let queryError: string | null = null;
   const titleMap = new Map<string, string>();
 
-  if (admin) {
+  if (!admin) {
+    queryError = MISSING_SUPABASE_SECRET_ERROR;
+  } else {
     let query = admin
       .from('acknowledgements')
       .select(
@@ -56,12 +61,12 @@ export default async function AdminAcknowledgementsPage({
     }
 
     const [
-      { data: ackData },
-      { data: handbooks },
-      { data: modVersions },
-      { data: safety },
-      { data: meetings },
-      { data: announcements },
+      { data: ackData, error: ackErr },
+      { data: handbooks, error: hbErr },
+      { data: modVersions, error: mvErr },
+      { data: safety, error: sfErr },
+      { data: meetings, error: mtErr },
+      { data: announcements, error: annErr },
     ] = await Promise.all([
       query,
       admin.from('handbook_versions').select('id, title'),
@@ -71,13 +76,20 @@ export default async function AdminAcknowledgementsPage({
       admin.from('announcements').select('id, title'),
     ]);
 
-    for (const h of handbooks ?? []) titleMap.set(`handbook_version:${h.id}`, h.title);
-    for (const m of modVersions ?? []) titleMap.set(`module_version:${m.id}`, m.title);
-    for (const s of safety ?? []) titleMap.set(`safety_resource:${s.id}`, s.topic);
-    for (const mt of meetings ?? []) titleMap.set(`safety_meeting:${mt.id}`, mt.title);
-    for (const a of announcements ?? []) titleMap.set(`announcement:${a.id}`, a.title);
+    queryError = firstQueryErrorMessage(
+      [ackErr, hbErr, mvErr, sfErr, mtErr, annErr],
+      'Failed to load acknowledgements ledger'
+    );
 
-    rows = (ackData as AckRow[] | null) ?? [];
+    if (!queryError) {
+      for (const h of handbooks ?? []) titleMap.set(`handbook_version:${h.id}`, h.title);
+      for (const m of modVersions ?? []) titleMap.set(`module_version:${m.id}`, m.title);
+      for (const s of safety ?? []) titleMap.set(`safety_resource:${s.id}`, s.topic);
+      for (const mt of meetings ?? []) titleMap.set(`safety_meeting:${mt.id}`, mt.title);
+      for (const a of announcements ?? []) titleMap.set(`announcement:${a.id}`, a.title);
+
+      rows = (ackData as AckRow[] | null) ?? [];
+    }
   }
 
   const enriched = rows
@@ -122,143 +134,152 @@ export default async function AdminAcknowledgementsPage({
         </p>
       </div>
 
-      <section className="grid gap-4 sm:grid-cols-3">
-        <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-            Matching Receipts
-          </p>
-          <p className="mt-1 font-mono text-2xl font-bold text-[#200C78] tabular-nums">
-            {enriched.length}
-          </p>
-        </div>
-        <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-            Handbook Signatures
-          </p>
-          <p className="mt-1 font-mono text-2xl font-bold text-[#200C78] tabular-nums">
-            {enriched.filter((r) => r.objectType === 'handbook_version').length}
-          </p>
-        </div>
-        <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-            Record Protection
-          </p>
-          <p className="mt-1 flex items-center gap-1.5 text-sm font-bold text-[#14532D]">
-            <FileCheck2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Append-Only (Immutable)</span>
-          </p>
-        </div>
-      </section>
+      {queryError ? (
+        <DatabaseQueryErrorAlert
+          title="Unable to load acknowledgements ledger"
+          message={queryError}
+        />
+      ) : (
+        <>
+          <section className="grid gap-4 sm:grid-cols-3">
+            <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+                Matching Receipts
+              </p>
+              <p className="mt-1 font-mono text-2xl font-bold text-[#200C78] tabular-nums">
+                {enriched.length}
+              </p>
+            </div>
+            <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+                Handbook Signatures
+              </p>
+              <p className="mt-1 font-mono text-2xl font-bold text-[#200C78] tabular-nums">
+                {enriched.filter((r) => r.objectType === 'handbook_version').length}
+              </p>
+            </div>
+            <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+                Record Protection
+              </p>
+              <p className="mt-1 flex items-center gap-1.5 text-sm font-bold text-[#14532D]">
+                <FileCheck2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Append-Only (Immutable)</span>
+              </p>
+            </div>
+          </section>
 
-      <form
-        method="GET"
-        className="flex flex-col gap-3 border border-[#DDD9CF] bg-[#FFFFFF] p-4 sm:flex-row sm:items-end"
-      >
-        <div className="flex-1">
-          <label
-            htmlFor="ack-search"
-            className="block text-xs font-semibold uppercase text-[#5C586E]"
+          <form
+            method="GET"
+            className="flex flex-col gap-3 border border-[#DDD9CF] bg-[#FFFFFF] p-4 sm:flex-row sm:items-end"
           >
-            Search Driver, Email, or Title
-          </label>
-          <div className="relative mt-1">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5C586E]"
-              aria-hidden="true"
-            />
-            <input
-              id="ack-search"
-              name="q"
-              type="text"
-              defaultValue={params.q || ''}
-              placeholder="Name, email, or document title..."
-              className="min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] pl-9 pr-3 py-2 text-sm text-[#0E0B1F]"
-            />
-          </div>
-        </div>
-        <div className="sm:w-60">
-          <label
-            htmlFor="ack-type"
-            className="block text-xs font-semibold uppercase text-[#5C586E]"
-          >
-            Record Type
-          </label>
-          <select
-            id="ack-type"
-            name="type"
-            defaultValue={typeFilter}
-            className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm text-[#0E0B1F]"
-          >
-            {OBJECT_TYPE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button
-          type="submit"
-          className="min-h-[40px] bg-[#200C78] px-5 py-2 text-xs font-bold uppercase tracking-wider text-[#F7F6F2] hover:bg-[#160755]"
-        >
-          Filter
-        </button>
-      </form>
+            <div className="flex-1">
+              <label
+                htmlFor="ack-search"
+                className="block text-xs font-semibold uppercase text-[#5C586E]"
+              >
+                Search Driver, Email, or Title
+              </label>
+              <div className="relative mt-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5C586E]"
+                  aria-hidden="true"
+                />
+                <input
+                  id="ack-search"
+                  name="q"
+                  type="text"
+                  defaultValue={params.q || ''}
+                  placeholder="Name, email, or document title..."
+                  className="min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] pl-9 pr-3 py-2 text-sm text-[#0E0B1F]"
+                />
+              </div>
+            </div>
+            <div className="sm:w-60">
+              <label
+                htmlFor="ack-type"
+                className="block text-xs font-semibold uppercase text-[#5C586E]"
+              >
+                Record Type
+              </label>
+              <select
+                id="ack-type"
+                name="type"
+                defaultValue={typeFilter}
+                className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm text-[#0E0B1F]"
+              >
+                {OBJECT_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="submit"
+              className="min-h-[40px] bg-[#200C78] px-5 py-2 text-xs font-bold uppercase tracking-wider text-[#F7F6F2] hover:bg-[#160755]"
+            >
+              Filter
+            </button>
+          </form>
 
-      <section className="overflow-x-auto border border-[#DDD9CF] bg-[#FFFFFF]">
-        {enriched.length === 0 ? (
-          <p className="p-6 text-sm text-[#5C586E]">
-            No acknowledgement receipts match the selected filters.
-          </p>
-        ) : (
-          <table className="min-w-full divide-y divide-[#DDD9CF] text-left text-xs">
-            <thead className="bg-[#F7F6F2] text-[#5C586E]">
-              <tr>
-                <th className="px-4 py-3 font-semibold uppercase">Driver</th>
-                <th className="px-4 py-3 font-semibold uppercase">Category</th>
-                <th className="px-4 py-3 font-semibold uppercase">Document / Item</th>
-                <th className="px-4 py-3 font-semibold uppercase">Version</th>
-                <th className="px-4 py-3 font-semibold uppercase">Signed Legal Name</th>
-                <th className="px-4 py-3 font-semibold uppercase">Signed At (UTC)</th>
-                <th className="px-4 py-3 font-semibold uppercase">Receipt PDF</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#DDD9CF]">
-              {enriched.map((item) => (
-                <tr key={item.id} className="hover:bg-[#F7F6F2]/60">
-                  <td className="px-4 py-3">
-                    <p className="font-semibold text-[#0E0B1F]">{item.driverName}</p>
-                    {item.driverEmail ? (
-                      <p className="font-mono text-[11px] text-[#5C586E]">{item.driverEmail}</p>
-                    ) : null}
-                  </td>
-                  <td className="px-4 py-3 uppercase text-[#5C586E]">
-                    {item.objectType.replace(/_/g, ' ')}
-                  </td>
-                  <td className="px-4 py-3 font-medium text-[#0E0B1F]">
-                    {item.objectTitle}
-                  </td>
-                  <td className="px-4 py-3 font-mono text-[#0E0B1F] tabular-nums">
-                    {item.objectVersion}
-                  </td>
-                  <td className="px-4 py-3 text-[#0E0B1F]">{item.signatureName}</td>
-                  <td className="px-4 py-3 font-mono text-[#5C586E] tabular-nums">
-                    {new Date(item.signedAt).toISOString().slice(0, 19).replace('T', ' ')}
-                  </td>
-                  <td className="px-4 py-3">
-                    <a
-                      href={`/api/admin/acknowledgements/${item.id}/receipt`}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 border border-[#200C78] px-3 py-1 text-[11px] font-bold uppercase text-[#200C78] hover:bg-[#200C78] hover:text-[#F7F6F2]"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>PDF</span>
-                    </a>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
+          <section className="overflow-x-auto border border-[#DDD9CF] bg-[#FFFFFF]">
+            {enriched.length === 0 ? (
+              <p className="p-6 text-sm text-[#5C586E]">
+                No acknowledgement receipts match the selected filters.
+              </p>
+            ) : (
+              <table className="min-w-full divide-y divide-[#DDD9CF] text-left text-xs">
+                <thead className="bg-[#F7F6F2] text-[#5C586E]">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold uppercase">Driver</th>
+                    <th className="px-4 py-3 font-semibold uppercase">Category</th>
+                    <th className="px-4 py-3 font-semibold uppercase">Document / Item</th>
+                    <th className="px-4 py-3 font-semibold uppercase">Version</th>
+                    <th className="px-4 py-3 font-semibold uppercase">Signed Legal Name</th>
+                    <th className="px-4 py-3 font-semibold uppercase">Signed At (UTC)</th>
+                    <th className="px-4 py-3 font-semibold uppercase">Receipt PDF</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DDD9CF]">
+                  {enriched.map((item) => (
+                    <tr key={item.id} className="hover:bg-[#F7F6F2]/60">
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-[#0E0B1F]">{item.driverName}</p>
+                        {item.driverEmail ? (
+                          <p className="font-mono text-[11px] text-[#5C586E]">{item.driverEmail}</p>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3 uppercase text-[#5C586E]">
+                        {item.objectType.replace(/_/g, ' ')}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-[#0E0B1F]">
+                        {item.objectTitle}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[#0E0B1F] tabular-nums">
+                        {item.objectVersion}
+                      </td>
+                      <td className="px-4 py-3 text-[#0E0B1F]">{item.signatureName}</td>
+                      <td className="px-4 py-3 font-mono text-[#5C586E] tabular-nums">
+                        {new Date(item.signedAt).toISOString().slice(0, 19).replace('T', ' ')}
+                      </td>
+                      <td className="px-4 py-3">
+                        <a
+                          href={`/api/admin/acknowledgements/${item.id}/receipt`}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 border border-[#200C78] px-3 py-1 text-[11px] font-bold uppercase text-[#200C78] hover:bg-[#200C78] hover:text-[#F7F6F2]"
+                        >
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>PDF</span>
+                        </a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }

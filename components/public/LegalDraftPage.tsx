@@ -63,7 +63,7 @@ export function LegalDraftPage({
 
       <header className="border-b border-[#DDD9CF] pb-8">
         <p className="text-xs font-medium uppercase tracking-widest text-[#B34100]">
-          52 Logistics, Inc. · Harrisburg Terminal 170 Compliance Draft
+          52 Logistics, Inc. · Operations &amp; Compliance Draft
         </p>
         <SplitHeadline
           as="h1"

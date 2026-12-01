@@ -5,7 +5,11 @@ import { SiteHeader } from '@/components/layout/SiteHeader';
 import { SiteFooter } from '@/components/layout/SiteFooter';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { verifyConfirmationRef } from '@/lib/security/tokens';
-import { getPublicSocialLinks } from '@/lib/public/content';
+import {
+  getPublicSiteSettings,
+  getPublicSocialLinks,
+  getPublicTerminals,
+} from '@/lib/public/content';
 import { hasSmtpConfig, isStaging } from '@/lib/env';
 
 export const dynamic = 'force-dynamic';
@@ -20,8 +24,10 @@ export default async function ApplicationConfirmationPage({
 }: {
   searchParams: Promise<{ ref?: string; sig?: string }>;
 }) {
-  const [{ ref = '', sig = '' }, socialLinks] = await Promise.all([
+  const [{ ref = '', sig = '' }, terminals, siteSettings, socialLinks] = await Promise.all([
     searchParams,
+    getPublicTerminals(),
+    getPublicSiteSettings(),
     getPublicSocialLinks(),
   ]);
 
@@ -32,16 +38,36 @@ export default async function ApplicationConfirmationPage({
     typed_signature: string;
     signed_at: string;
   } | null = null;
+  let terminalLabel = 'Terminal 170 (Lewisberry, PA) / Terminal 176 (Middletown, PA)';
 
   if (verified) {
     const admin = createSupabaseAdminClient();
     if (admin) {
-      const { data } = await admin
-        .from('application_submissions')
-        .select('reference_number, job_title_snapshot, typed_signature, signed_at')
-        .eq('reference_number', ref)
-        .maybeSingle();
-      receipt = data ?? null;
+      const [{ data: subData }, { data: appData }] = await Promise.all([
+        admin
+          .from('application_submissions')
+          .select('reference_number, job_title_snapshot, typed_signature, signed_at')
+          .eq('reference_number', ref)
+          .maybeSingle(),
+        admin
+          .from('applications')
+          .select('terminal_id, flex_preferred_terminal, terminals(code, name, city, state)')
+          .eq('reference_number', ref)
+          .maybeSingle(),
+      ]);
+      receipt = subData ?? null;
+      if (appData) {
+        const term = Array.isArray(appData.terminals) ? appData.terminals[0] : appData.terminals;
+        if (term) {
+          terminalLabel = `${term.name} (${term.city}, ${term.state})`;
+        } else if (appData.flex_preferred_terminal === '170') {
+          terminalLabel = 'Flex Driver — Preferred Terminal 170 (Lewisberry, PA)';
+        } else if (appData.flex_preferred_terminal === '176') {
+          terminalLabel = 'Flex Driver — Preferred Terminal 176 (Middletown, PA)';
+        } else if (appData.flex_preferred_terminal === 'either') {
+          terminalLabel = 'Flex Driver — Either Terminal 170 or 176';
+        }
+      }
     }
   }
 
@@ -96,7 +122,7 @@ export default async function ApplicationConfirmationPage({
                     Operation Location
                   </span>
                   <span className="mt-0.5 block font-semibold text-[#0E0B1F]">
-                    FedEx – Harrisburg, Terminal 170
+                    {terminalLabel}
                   </span>
                 </div>
                 <div>
@@ -121,8 +147,8 @@ export default async function ApplicationConfirmationPage({
               </div>
             ) : (
               <p className="text-sm text-[#5C586E]">
-                Your application submission was received for Harrisburg Terminal 170 recruiting
-                review.
+                Your application submission was received for recruiting review across Terminal 170
+                (Lewisberry) and Terminal 176 (Middletown).
               </p>
             )}
 
@@ -132,11 +158,11 @@ export default async function ApplicationConfirmationPage({
                 <span>What Happens Next</span>
               </h2>
               <p className="text-sm leading-relaxed text-[#5C586E]">
-                Our Harrisburg recruiting team reviews each submission manually. Submitting an
-                application does not guarantee employment or establish a fixed work schedule. If
-                your qualifications match an active need and you advance in the process, 52
-                Logistics may send a separate invitation to complete regulated screening through
-                First Advantage.
+                Our recruiting team reviews each submission manually. Submitting an application
+                does not guarantee employment or establish a fixed work schedule. If your
+                qualifications match an active need and you advance in the process, 52 Logistics
+                may send a separate invitation to complete regulated screening through First
+                Advantage.
               </p>
               <p className="flex items-start gap-2 pt-1 text-xs text-[#5C586E]">
                 <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#B34100]" aria-hidden="true" />
@@ -160,14 +186,19 @@ export default async function ApplicationConfirmationPage({
                 href="/careers"
                 className="inline-flex min-h-[44px] items-center gap-2 border border-[#0E0B1F] bg-[#FFFFFF] px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#F7F6F2]"
               >
-                <span>View Harrisburg Openings</span>
+                <span>View Open Positions</span>
               </Link>
             </div>
           </section>
         </div>
       </main>
 
-      <SiteFooter socialLinks={socialLinks} />
+      <SiteFooter
+        socialLinks={socialLinks}
+        terminals={terminals}
+        brandQualifierText={siteSettings.brandQualifier.text}
+        brandQualifierVerified={siteSettings.brandQualifier.verified}
+      />
     </div>
   );
 }

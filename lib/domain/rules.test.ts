@@ -92,7 +92,7 @@ test('hiring decisions require authorized_management or admin', () => {
 });
 
 test('location integrity rejects Metuchen and Fairless Hills', () => {
-  assert.equal(containsForbiddenLocation('Harrisburg Terminal 170'), false);
+  assert.equal(containsForbiddenLocation('Terminal 170 Lewisberry & Terminal 176 Middletown'), false);
   assert.equal(containsForbiddenLocation('Operations in Metuchen, NJ'), true);
   assert.equal(containsForbiddenLocation('Fairless   Hills Yard'), true);
 });

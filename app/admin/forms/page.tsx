@@ -1,6 +1,8 @@
 import { requireRole } from '@/lib/auth/guards';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { FormsRetentionClient } from '@/components/admin/FormsRetentionClient';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,8 +11,12 @@ export default async function AdminFormsPage() {
   const admin = createSupabaseAdminClient();
 
   const settingsMap: Record<string, { value: Record<string, unknown>; verified: boolean }> = {};
-  if (admin) {
-    const { data } = await admin
+  let queryError: string | null = null;
+
+  if (!admin) {
+    queryError = MISSING_SUPABASE_SECRET_ERROR;
+  } else {
+    const { data, error } = await admin
       .from('settings')
       .select('key, value, verified')
       .in('key', [
@@ -18,11 +24,14 @@ export default async function AdminFormsPage() {
         'voluntary_demographics_enabled',
         'retention_policy',
       ]);
-    for (const row of data ?? []) {
-      settingsMap[row.key] = {
-        value: (row.value as Record<string, unknown>) || {},
-        verified: Boolean(row.verified),
-      };
+    queryError = firstQueryErrorMessage([error], 'Failed to load form and retention settings');
+    if (!queryError) {
+      for (const row of data ?? []) {
+        settingsMap[row.key] = {
+          value: (row.value as Record<string, unknown>) || {},
+          verified: Boolean(row.verified),
+        };
+      }
     }
   }
 
@@ -42,38 +51,45 @@ export default async function AdminFormsPage() {
         </p>
       </div>
 
-      <FormsRetentionClient
-        dotMedical={{
-          enabled: Boolean(dotVal.enabled),
-          reason: String(
-            dotVal.reason ||
-              'Pending owner/HR approval before collecting DOT medical card uploads.'
-          ),
-          verified: settingsMap.dot_medical_upload_enabled?.verified ?? false,
-        }}
-        voluntaryDemographics={{
-          enabled: Boolean(demoVal.enabled),
-          reason: String(
-            demoVal.reason ||
-              'Disabled until legal approves EEO/voluntary demographic wording.'
-          ),
-          verified: settingsMap.voluntary_demographics_enabled?.verified ?? false,
-        }}
-        retention={{
-          incomplete_application_days: Number(retVal.incomplete_application_days ?? 30),
-          resume_token_expiry_days: Number(retVal.resume_token_expiry_days ?? 14),
-          missing_item_token_expiry_days: Number(retVal.missing_item_token_expiry_days ?? 7),
-          rejected_application_retention_days: Number(
-            retVal.rejected_application_retention_days ?? 1095
-          ),
-          audit_log_retention_days: Number(retVal.audit_log_retention_days ?? 2555),
-          pending_legal_approval:
-            typeof retVal.pending_legal_approval === 'boolean'
-              ? retVal.pending_legal_approval
-              : true,
-          verified: settingsMap.retention_policy?.verified ?? false,
-        }}
-      />
+      {queryError ? (
+        <DatabaseQueryErrorAlert
+          title="Unable to load forms and retention settings"
+          message={queryError}
+        />
+      ) : (
+        <FormsRetentionClient
+          dotMedical={{
+            enabled: Boolean(dotVal.enabled),
+            reason: String(
+              dotVal.reason ||
+                'Pending owner/HR approval before collecting DOT medical card uploads.'
+            ),
+            verified: settingsMap.dot_medical_upload_enabled?.verified ?? false,
+          }}
+          voluntaryDemographics={{
+            enabled: Boolean(demoVal.enabled),
+            reason: String(
+              demoVal.reason ||
+                'Disabled until legal approves EEO/voluntary demographic wording.'
+            ),
+            verified: settingsMap.voluntary_demographics_enabled?.verified ?? false,
+          }}
+          retention={{
+            incomplete_application_days: Number(retVal.incomplete_application_days ?? 30),
+            resume_token_expiry_days: Number(retVal.resume_token_expiry_days ?? 14),
+            missing_item_token_expiry_days: Number(retVal.missing_item_token_expiry_days ?? 7),
+            rejected_application_retention_days: Number(
+              retVal.rejected_application_retention_days ?? 1095
+            ),
+            audit_log_retention_days: Number(retVal.audit_log_retention_days ?? 2555),
+            pending_legal_approval:
+              typeof retVal.pending_legal_approval === 'boolean'
+                ? retVal.pending_legal_approval
+                : true,
+            verified: settingsMap.retention_policy?.verified ?? false,
+          }}
+        />
+      )}
     </div>
   );
 }

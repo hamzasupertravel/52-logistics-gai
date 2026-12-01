@@ -17,7 +17,7 @@ export default function NotFound() {
         </h1>
         <p className="mt-4 text-base text-[#5C586E]">
           The requested page does not exist or may have moved. Use the Home control or review open
-          positions in Harrisburg.
+          positions across Terminals 170 &amp; 176.
         </p>
 
         <div className="mt-8 flex flex-wrap gap-3">

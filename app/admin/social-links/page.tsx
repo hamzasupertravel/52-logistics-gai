@@ -1,5 +1,7 @@
 import { requireRole } from '@/lib/auth/guards';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
 import {
   SocialLinksManagerClient,
   type AdminSocialLinkRow,
@@ -12,12 +14,18 @@ export default async function AdminSocialLinksPage() {
   const admin = createSupabaseAdminClient();
 
   let links: AdminSocialLinkRow[] = [];
+  let queryError: string | null = admin ? null : MISSING_SUPABASE_SECRET_ERROR;
+
   if (admin) {
-    const { data } = await admin
+    const { data, error } = await admin
       .from('social_links')
       .select('*')
       .order('sort_order', { ascending: true });
-    links = (data as AdminSocialLinkRow[] | null) ?? [];
+    if (error) {
+      queryError = `Unable to load social and Indeed links: ${error.message}`;
+    } else {
+      links = (data as AdminSocialLinkRow[] | null) ?? [];
+    }
   }
 
   return (
@@ -27,12 +35,20 @@ export default async function AdminSocialLinksPage() {
           Social &amp; Indeed Links
         </h1>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Manage official HTTPS social profiles and Indeed links. Links appear publicly only after
-          being marked active, owner-approved, and passing a health probe.
+          Manage official HTTPS social profiles and Indeed links. No external profile URL may be
+          guessed; links appear publicly only after being marked active, owner-approved, assigned a
+          verifier name and timestamp, and passing a health probe.
         </p>
       </div>
 
-      <SocialLinksManagerClient links={links} isAdmin={session.role === 'admin'} />
+      {queryError ? (
+        <DatabaseQueryErrorAlert
+          title="Unable to load social and Indeed links"
+          message={queryError}
+        />
+      ) : (
+        <SocialLinksManagerClient links={links} isAdmin={session.role === 'admin'} />
+      )}
     </div>
   );
 }

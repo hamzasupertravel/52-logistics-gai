@@ -40,7 +40,7 @@ export async function PATCH(request: NextRequest) {
 
   const { data: driver } = await admin
     .from('drivers')
-    .select('id, employee_code, terminal, hire_date, disabled_at, profiles(email, full_name, role, account_status)')
+    .select('id, employee_code, terminal, terminal_id, hire_date, disabled_at, profiles(email, full_name, role, account_status)')
     .eq('id', d.driverId)
     .maybeSingle();
 
@@ -56,12 +56,33 @@ export async function PATCH(request: NextRequest) {
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
 
   if (d.action === 'update_details') {
+    let resolvedTerminalId = driver.terminal_id ?? null;
+    let resolvedTerminalName = d.terminal || driver.terminal;
+
+    if (d.terminalId !== undefined) {
+      if (d.terminalId === null) {
+        resolvedTerminalId = null;
+      } else {
+        const { data: termRow, error: termErr } = await admin
+          .from('terminals')
+          .select('id, name, city, state')
+          .eq('id', d.terminalId)
+          .maybeSingle();
+        if (termErr || !termRow) {
+          return NextResponse.json({ error: 'Selected terminal was not found.' }, { status: 400 });
+        }
+        resolvedTerminalId = termRow.id;
+        resolvedTerminalName = d.terminal || `${termRow.name} – ${termRow.city}, ${termRow.state}`;
+      }
+    }
+
     const { error } = await admin
       .from('drivers')
       .update({
         employee_code: d.employeeCode ?? null,
         hire_date: d.hireDate ?? null,
-        terminal: d.terminal || driver.terminal,
+        terminal_id: resolvedTerminalId,
+        terminal: resolvedTerminalName,
       })
       .eq('id', driver.id);
 
@@ -76,7 +97,12 @@ export async function PATCH(request: NextRequest) {
       action: 'admin_driver_details_updated',
       entityType: 'drivers',
       entityId: driver.id,
-      metadata: { employeeCode: d.employeeCode ?? null, hireDate: d.hireDate ?? null },
+      metadata: {
+        employeeCode: d.employeeCode ?? null,
+        hireDate: d.hireDate ?? null,
+        terminalId: resolvedTerminalId,
+        terminal: resolvedTerminalName,
+      },
       ip,
     });
 
@@ -91,8 +117,18 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    const { error: banErr } = await admin.auth.admin.updateUserById(driver.id, {
+      ban_duration: '876000h',
+    });
+    if (banErr) {
+      return NextResponse.json(
+        { error: `Failed to revoke driver authentication access: ${banErr.message}` },
+        { status: 500 }
+      );
+    }
+
     const nowIso = new Date().toISOString();
-    await Promise.all([
+    const [{ error: drvErr }, { error: profErr }] = await Promise.all([
       admin
         .from('drivers')
         .update({ disabled_at: nowIso, disabled_reason: d.reason.trim() })
@@ -103,11 +139,11 @@ export async function PATCH(request: NextRequest) {
         .eq('id', driver.id),
     ]);
 
-    // Revoke active Auth sessions immediately upon inactivation
-    try {
-      await admin.auth.admin.signOut(driver.id, 'global');
-    } catch {
-      // RLS & guards already block inactive_disabled accounts immediately
+    if (drvErr || profErr) {
+      return NextResponse.json(
+        { error: drvErr?.message || profErr?.message || 'Unable to update disabled status.' },
+        { status: 500 }
+      );
     }
 
     await recordAuditEvent({
@@ -125,7 +161,17 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (d.action === 'reactivate_access') {
-    await Promise.all([
+    const { error: unbanErr } = await admin.auth.admin.updateUserById(driver.id, {
+      ban_duration: 'none',
+    });
+    if (unbanErr) {
+      return NextResponse.json(
+        { error: `Failed to restore driver authentication access: ${unbanErr.message}` },
+        { status: 500 }
+      );
+    }
+
+    const [{ error: drvErr }, { error: profErr }] = await Promise.all([
       admin
         .from('drivers')
         .update({ disabled_at: null, disabled_reason: null })
@@ -135,6 +181,13 @@ export async function PATCH(request: NextRequest) {
         .update({ account_status: 'active' })
         .eq('id', driver.id),
     ]);
+
+    if (drvErr || profErr) {
+      return NextResponse.json(
+        { error: drvErr?.message || profErr?.message || 'Unable to restore active status.' },
+        { status: 500 }
+      );
+    }
 
     await recordAuditEvent({
       actorId: session.userId,

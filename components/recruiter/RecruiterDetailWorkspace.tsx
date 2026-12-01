@@ -41,6 +41,7 @@ export interface RecruiterDetailApplication {
   zip: string;
   preferred_contact: string;
   age_18_confirmed: boolean;
+  age_21_confirmed?: boolean | null;
   answers: Partial<ApplicationFormPayload> & Record<string, unknown>;
   qualification_flags: QualificationFlag[];
   missing_items: string[];
@@ -50,6 +51,16 @@ export interface RecruiterDetailApplication {
   submitted_at: string | null;
   created_at: string;
   jobTitle: string;
+  terminalLabel?: string;
+  isFlex?: boolean;
+  flexPreferredTerminal?: string | null;
+  flexDaysAvailable?: string[];
+  flexPreferredHours?: string | null;
+  flexRestrictions?: string | null;
+  flexNotes?: string | null;
+  fedexIdStatus?: string | null;
+  fedexIdNumber?: string | null;
+  flexApprovedAt?: string | null;
 }
 
 export interface RecruiterSubmissionSnapshot {
@@ -191,6 +202,12 @@ export function RecruiterDetailWorkspace({
   const [statusErr, setStatusErr] = useState<string | null>(null);
   const [savingStatus, setSavingStatus] = useState(false);
 
+  const [flexApprovedAt, setFlexApprovedAt] = useState<string | null>(
+    application.flexApprovedAt ?? null
+  );
+  const [savingFlexApprove, setSavingFlexApprove] = useState(false);
+  const [flexApproveErr, setFlexApproveErr] = useState<string | null>(null);
+
   const [assignedId, setAssignedId] = useState<string>(application.assigned_recruiter_id || '');
   const [savingAssign, setSavingAssign] = useState(false);
   const [assignMsg, setAssignMsg] = useState<string | null>(null);
@@ -278,6 +295,34 @@ export function RecruiterDetailWorkspace({
       setStatusErr('Network error while updating status.');
     } finally {
       setSavingStatus(false);
+    }
+  }
+
+  async function handleFlexApprove(approved: boolean) {
+    setFlexApproveErr(null);
+    setSavingFlexApprove(true);
+    try {
+      const res = await fetch(`/api/recruiter/applications/${application.id}/flex-approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          approved,
+          reason: approved
+            ? 'Approved for Flex Driver Pool eligibility.'
+            : 'Flex Driver Pool approval revoked.',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFlexApproveErr(data.error || 'Unable to update Flex Driver Pool approval.');
+        return;
+      }
+      setFlexApprovedAt(data.flexApprovedAt || null);
+      router.refresh();
+    } catch {
+      setFlexApproveErr('Network error updating Flex Driver Pool approval.');
+    } finally {
+      setSavingFlexApprove(false);
     }
   }
 
@@ -527,8 +572,11 @@ export function RecruiterDetailWorkspace({
             </span>
           </h1>
           <p className="mt-1 text-xs text-[#5C586E]">
-            Opening: <strong className="text-[#0E0B1F]">{application.jobTitle}</strong> · Current
-            Status:{' '}
+            Opening: <strong className="text-[#0E0B1F]">{application.jobTitle}</strong> · Terminal:{' '}
+            <strong className="text-[#0E0B1F]">
+              {application.terminalLabel || 'Multi-Terminal / Flex'}
+            </strong>{' '}
+            · Current Status:{' '}
             <strong className="text-[#200C78]">{APPLICATION_STATUS_LABELS[currentStatus]}</strong>
             {application.has_missing_items ? ' · Missing Items Flagged' : ''}
           </p>
@@ -593,6 +641,91 @@ export function RecruiterDetailWorkspace({
             )}
           </section>
 
+          {application.isFlex && (
+            <section className="border border-[#200C78]/40 bg-[#FFFFFF] p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DDD9CF] pb-3">
+                <div>
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-[#200C78]">
+                    Flex Driver Program Availability &amp; Approval
+                  </h2>
+                  <p className="text-xs text-[#5C586E]">
+                    {flexApprovedAt
+                      ? `Approved for Flex Pool on ${new Date(flexApprovedAt).toLocaleDateString('en-US')}`
+                      : 'Pending Management Approval for Flex Pool Roster'}
+                  </p>
+                </div>
+                {canMakeHiringDecisions && (
+                  <button
+                    type="button"
+                    disabled={savingFlexApprove}
+                    onClick={() => handleFlexApprove(!flexApprovedAt)}
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-2 text-xs font-bold uppercase text-[#FFFFFF] disabled:opacity-60 ${
+                      flexApprovedAt
+                        ? 'bg-[#5C586E] hover:bg-[#3F3B52]'
+                        : 'bg-[#200C78] hover:bg-[#160755]'
+                    }`}
+                  >
+                    {savingFlexApprove && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    )}
+                    <span>{flexApprovedAt ? 'Revoke Flex Approval' : 'Approve Flex Driver'}</span>
+                  </button>
+                )}
+              </div>
+              {flexApproveErr && <p className="text-xs text-[#B91C1C]">{flexApproveErr}</p>}
+              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                <div>
+                  <span className="block text-[#5C586E]">Preferred Terminal</span>
+                  <strong className="text-[#0E0B1F]">
+                    {application.flexPreferredTerminal === 'either'
+                      ? 'Either 170 or 176'
+                      : `Terminal ${application.flexPreferredTerminal || 'N/A'}`}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-[#5C586E]">FedEx ID Status</span>
+                  <strong className="text-[#0E0B1F]">
+                    {application.fedexIdStatus || 'Not specified'}
+                  </strong>
+                </div>
+                {application.fedexIdNumber && (
+                  <div className="sm:col-span-2">
+                    <span className="block text-[#5C586E]">FedEx ID Number (If Known)</span>
+                    <strong className="font-mono text-[#0E0B1F]">
+                      {application.fedexIdNumber}
+                    </strong>
+                  </div>
+                )}
+                <div className="sm:col-span-2">
+                  <span className="block text-[#5C586E]">Days Available (Sunday–Saturday)</span>
+                  <strong className="text-[#0E0B1F]">
+                    {application.flexDaysAvailable && application.flexDaysAvailable.length > 0
+                      ? application.flexDaysAvailable.join(', ')
+                      : 'None selected'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-[#5C586E]">Preferred Hours</span>
+                  <strong className="text-[#0E0B1F]">
+                    {application.flexPreferredHours || 'Not specified'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block text-[#5C586E]">Schedule Restrictions</span>
+                  <strong className="text-[#0E0B1F]">
+                    {application.flexRestrictions || 'None listed'}
+                  </strong>
+                </div>
+                {application.flexNotes && (
+                  <div className="sm:col-span-2">
+                    <span className="block text-[#5C586E]">Applicant Flex Notes</span>
+                    <p className="mt-0.5 text-[#0E0B1F]">{application.flexNotes}</p>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* Applicant Answers & Work History */}
           <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-5 space-y-5">
             <h2 className="border-b border-[#DDD9CF] pb-2.5 text-sm font-bold uppercase tracking-wider text-[#0E0B1F]">
@@ -620,10 +753,16 @@ export function RecruiterDetailWorkspace({
                 </strong>
               </div>
               <div>
-                <span className="block text-[#5C586E]">Work Authorization / 18+</span>
+                <span className="block text-[#5C586E]">Work Authorization / 21+</span>
                 <strong className="text-[#0E0B1F]">
-                  US Authorized: {String(answers.authorizedToWork || 'N/A').toUpperCase()} · Age 18+:{' '}
-                  {application.age_18_confirmed ? 'Confirmed' : 'Unconfirmed'}
+                  US Authorized: {String(answers.authorizedToWork || 'N/A').toUpperCase()} · Age 21+:{' '}
+                  {application.age_21_confirmed === true
+                    ? 'Confirmed'
+                    : application.age_21_confirmed === false
+                      ? 'Unconfirmed'
+                      : application.age_18_confirmed
+                        ? 'Legacy record (18+ confirmed)'
+                        : 'Unconfirmed'}
                 </strong>
               </div>
               <div>

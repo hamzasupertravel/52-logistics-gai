@@ -16,6 +16,8 @@ import {
   type RecruiterSubmissionSnapshot,
 } from '@/components/recruiter/RecruiterDetailWorkspace';
 import type { QualificationFlag } from '@/lib/recruiting/validation';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,28 +38,29 @@ export default async function AdminApplicationDetailPage({
   const admin = createSupabaseAdminClient();
   if (!admin) {
     return (
-      <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 text-sm text-[#B91C1C]">
-        Database admin service unavailable.
-      </div>
+      <DatabaseQueryErrorAlert
+        title="Unable to load application"
+        message={MISSING_SUPABASE_SECRET_ERROR}
+      />
     );
   }
 
   // Keep voluntary_demographics strictly segregated from individual application review views
   const [
-    { data: appRow },
-    { data: submissionRow },
-    { data: fileRows },
-    { data: noteRows },
-    { data: historyRows },
-    { data: fadvRow },
-    { data: docusignRows },
-    { data: recruiterProfiles },
-    { data: notificationRows },
+    { data: appRow, error: appErr },
+    { data: submissionRow, error: subErr },
+    { data: fileRows, error: fileErr },
+    { data: noteRows, error: noteErr },
+    { data: historyRows, error: histErr },
+    { data: fadvRow, error: fadvErr },
+    { data: docusignRows, error: dsErr },
+    { data: recruiterProfiles, error: recErr },
+    { data: notificationRows, error: notifErr },
   ] = await Promise.all([
     admin
       .from('applications')
       .select(
-        'id, reference_number, applicant_name, preferred_name, email, mobile_phone, city, state, zip, preferred_contact, age_18_confirmed, answers, qualification_flags, missing_items, has_missing_items, status, assigned_recruiter_id, submitted_at, created_at, jobs(title, days_schedule)'
+        'id, reference_number, applicant_name, preferred_name, email, mobile_phone, city, state, zip, preferred_contact, age_18_confirmed, age_21_confirmed, answers, qualification_flags, missing_items, has_missing_items, status, assigned_recruiter_id, submitted_at, created_at, is_flex, flex_preferred_terminal, flex_days_available, flex_preferred_hours, flex_restrictions, flex_notes, fedex_id_status, fedex_id_number, flex_approved_at, jobs(title, days_schedule, terminal_location), terminals(name, city, state)'
       )
       .eq('id', id)
       .maybeSingle(),
@@ -101,11 +104,20 @@ export default async function AdminApplicationDetailPage({
       .limit(15),
   ]);
 
+  const queryError = firstQueryErrorMessage(
+    [appErr, subErr, fileErr, noteErr, histErr, fadvErr, dsErr, recErr, notifErr],
+    'Failed to load application record'
+  );
+  if (queryError) {
+    return <DatabaseQueryErrorAlert title="Unable to load application" message={queryError} />;
+  }
+
   if (!appRow) {
     notFound();
   }
 
   const jobObj = Array.isArray(appRow.jobs) ? appRow.jobs[0] : appRow.jobs;
+  const termObj = Array.isArray(appRow.terminals) ? appRow.terminals[0] : appRow.terminals;
 
   const application: RecruiterDetailApplication = {
     id: appRow.id,
@@ -119,6 +131,8 @@ export default async function AdminApplicationDetailPage({
     zip: appRow.zip || '',
     preferred_contact: appRow.preferred_contact || 'email',
     age_18_confirmed: Boolean(appRow.age_18_confirmed),
+    age_21_confirmed:
+      typeof appRow.age_21_confirmed === 'boolean' ? appRow.age_21_confirmed : null,
     answers: (appRow.answers ?? {}) as RecruiterDetailApplication['answers'],
     qualification_flags: Array.isArray(appRow.qualification_flags)
       ? (appRow.qualification_flags as QualificationFlag[])
@@ -134,6 +148,20 @@ export default async function AdminApplicationDetailPage({
     jobTitle: jobObj?.title
       ? `${jobObj.title} (${jobObj.days_schedule || ''})`
       : 'Unassigned Opening',
+    terminalLabel: termObj?.name
+      ? `${termObj.name} (${termObj.city}, ${termObj.state})`
+      : jobObj?.terminal_location || 'Multi-Terminal / Flex',
+    isFlex: Boolean(appRow.is_flex),
+    flexPreferredTerminal: appRow.flex_preferred_terminal || null,
+    flexDaysAvailable: Array.isArray(appRow.flex_days_available)
+      ? appRow.flex_days_available.map(String)
+      : [],
+    flexPreferredHours: appRow.flex_preferred_hours || null,
+    flexRestrictions: appRow.flex_restrictions || null,
+    flexNotes: appRow.flex_notes || null,
+    fedexIdStatus: appRow.fedex_id_status || null,
+    fedexIdNumber: appRow.fedex_id_number || null,
+    flexApprovedAt: appRow.flex_approved_at || null,
   };
 
   const notes: RecruiterNoteRow[] = (noteRows ?? []).map((n) => {

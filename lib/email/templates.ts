@@ -16,7 +16,7 @@ export const EMAIL_TEMPLATE_CATALOG: EmailTemplateDefinition[] = [
     variables: ['position_title', 'reference_number'],
     defaultSubject: 'We received your 52 Logistics application',
     defaultBody:
-      'Thank you for applying for {{position_title}} with 52 Logistics, Inc. (Harrisburg Terminal 170). Your reference number is {{reference_number}}. Recruiting will review your submission. If you advance, 52 Logistics may initiate a separate screening process through First Advantage. Submission does not guarantee employment.',
+      'Thank you for applying for {{position_title}} with 52 Logistics, Inc. (Terminals 170 & 176). Your reference number is {{reference_number}}. Recruiting will review your submission. If you advance, 52 Logistics may initiate a separate screening process through First Advantage. Submission does not guarantee employment.',
     containsSingleUseOrExpiringLink: false,
   },
   {

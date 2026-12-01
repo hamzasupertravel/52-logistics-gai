@@ -177,6 +177,22 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  // Historical unit 338917 archive (Set D) must never be published as current fleet
+  if (
+    d.approvalState === 'approved' &&
+    (existing.asset_set === 'Set D' ||
+      String(existing.unit_number || '').includes('338917') ||
+      String(d.unitNumber || '').includes('338917'))
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          'Historical unit 338917 photos (Set D) are archive-only and cannot be published as current fleet. Unit 335358 stays in text only.',
+      },
+      { status: 400 }
+    );
+  }
+
   // Enforce hold confirmation rule for Set B non-Harrisburg door-lettering assets
   let effectiveRestrictions = d.restrictions;
   if (HELD_CITY_FILES.has(existing.original_filename) && d.approvalState === 'approved') {

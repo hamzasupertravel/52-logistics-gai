@@ -8,6 +8,7 @@ import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 import {
   assertNoProhibitedPayloadKeys,
   evaluateQualificationFlags,
+  FLEX_JOB_SLUG,
   SAVE_APPLICATION_SCHEMA,
 } from '@/lib/recruiting/validation';
 import { generateApplicationReference } from '@/lib/recruiting/files';
@@ -73,14 +74,95 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
-    const qualificationFlags = evaluateQualificationFlags(data);
 
-    // Resolve job_id safely from jobs table
+    // Resolve published job & active terminal safely from jobs table
     const { data: jobRow } = await admin
       .from('jobs')
-      .select('id, title')
+      .select('id, slug, title, status, terminal_id, terminals(id, is_active)')
       .eq('slug', data.jobSlug)
+      .eq('status', 'published')
       .maybeSingle();
+
+    if (!jobRow) {
+      return NextResponse.json(
+        { error: 'Selected position is closed or unavailable. Choose one of the active openings.' },
+        { status: 400 }
+      );
+    }
+
+    const linkedTerminal = Array.isArray(jobRow.terminals) ? jobRow.terminals[0] : jobRow.terminals;
+    if (jobRow.terminal_id && linkedTerminal && !linkedTerminal.is_active) {
+      return NextResponse.json(
+        { error: 'Selected terminal is currently inactive and not accepting applications.' },
+        { status: 400 }
+      );
+    }
+
+    // Derive Flex strictly from the selected job on the server (ignore client isFlex flag on other jobs)
+    const isFlexApplication = jobRow.slug === FLEX_JOB_SLUG;
+    let resolvedTerminalId: string | null = jobRow.terminal_id ?? null;
+
+    if (isFlexApplication && (data.flexPreferredTerminal === '170' || data.flexPreferredTerminal === '176')) {
+      const { data: prefTerm } = await admin
+        .from('terminals')
+        .select('id, is_active')
+        .eq('code', data.flexPreferredTerminal)
+        .maybeSingle();
+      if (!prefTerm || !prefTerm.is_active) {
+        return NextResponse.json(
+          { error: 'Selected preferred terminal is currently inactive and not accepting applications.' },
+          { status: 400 }
+        );
+      }
+      if (!resolvedTerminalId) {
+        resolvedTerminalId = prefTerm.id;
+      }
+    } else if (isFlexApplication && data.flexPreferredTerminal === 'either') {
+      const { data: activeTerms } = await admin
+        .from('terminals')
+        .select('id')
+        .in('code', ['170', '176'])
+        .eq('is_active', true);
+      if (!activeTerms || activeTerms.length === 0) {
+        return NextResponse.json(
+          { error: 'No active terminals are currently accepting Flex applications.' },
+          { status: 400 }
+        );
+      }
+    }
+
+    const allowFedexIdNumber =
+      isFlexApplication &&
+      (data.fedexIdStatus === 'active' || data.fedexIdStatus === 'expired_or_former');
+    const cleanFedexIdNumber =
+      allowFedexIdNumber && data.fedexIdNumber.trim().length > 0
+        ? data.fedexIdNumber.trim()
+        : null;
+
+    const flexColumns = {
+      terminal_id: resolvedTerminalId,
+      is_flex: isFlexApplication,
+      flex_preferred_terminal: isFlexApplication && data.flexPreferredTerminal ? data.flexPreferredTerminal : null,
+      flex_days_available: isFlexApplication ? data.flexDaysAvailable : [],
+      flex_preferred_hours: isFlexApplication && data.flexPreferredHours ? data.flexPreferredHours : null,
+      flex_restrictions: isFlexApplication && data.flexRestrictions ? data.flexRestrictions : null,
+      flex_notes: isFlexApplication && data.flexNotes ? data.flexNotes : null,
+      fedex_id_status: isFlexApplication && data.fedexIdStatus ? data.fedexIdStatus : null,
+      fedex_id_number: cleanFedexIdNumber,
+    };
+
+    const normalizedAnswers = {
+      ...data,
+      isFlex: isFlexApplication,
+      flexPreferredTerminal: isFlexApplication ? data.flexPreferredTerminal : '',
+      flexDaysAvailable: isFlexApplication ? data.flexDaysAvailable : [],
+      flexPreferredHours: isFlexApplication ? data.flexPreferredHours : '',
+      flexRestrictions: isFlexApplication ? data.flexRestrictions : '',
+      flexNotes: isFlexApplication ? data.flexNotes : '',
+      fedexIdStatus: isFlexApplication ? data.fedexIdStatus : '',
+      fedexIdNumber: cleanFedexIdNumber ?? '',
+    };
+    const qualificationFlags = evaluateQualificationFlags(normalizedAnswers);
 
     let applicationId: string | null = null;
     let referenceNumber: string | null = null;
@@ -128,7 +210,8 @@ export async function POST(request: NextRequest) {
       const { error: updateErr } = await admin
         .from('applications')
         .update({
-          job_id: jobRow?.id ?? null,
+          job_id: jobRow.id,
+          ...flexColumns,
           applicant_name: data.legalName,
           preferred_name: data.preferredName,
           email: data.email.toLowerCase(),
@@ -137,8 +220,9 @@ export async function POST(request: NextRequest) {
           state: data.state.toUpperCase(),
           zip: data.zip,
           preferred_contact: data.preferredContact,
-          age_18_confirmed: data.age18Confirmed,
-          answers: data,
+          age_18_confirmed: data.age21Confirmed,
+          age_21_confirmed: data.age21Confirmed,
+          answers: normalizedAnswers,
           qualification_flags: qualificationFlags,
         })
         .eq('id', applicationId);
@@ -157,7 +241,8 @@ export async function POST(request: NextRequest) {
         .from('applications')
         .insert({
           reference_number: referenceNumber,
-          job_id: jobRow?.id ?? null,
+          job_id: jobRow.id,
+          ...flexColumns,
           applicant_name: data.legalName,
           preferred_name: data.preferredName,
           email: data.email.toLowerCase(),
@@ -166,8 +251,9 @@ export async function POST(request: NextRequest) {
           state: data.state.toUpperCase(),
           zip: data.zip,
           preferred_contact: data.preferredContact,
-          age_18_confirmed: data.age18Confirmed,
-          answers: data,
+          age_18_confirmed: data.age21Confirmed,
+          age_21_confirmed: data.age21Confirmed,
+          answers: normalizedAnswers,
           qualification_flags: qualificationFlags,
           status: 'incomplete',
           source: 'website',

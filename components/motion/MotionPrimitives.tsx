@@ -363,7 +363,7 @@ export function ApplicationToRoadJourney({ stages }: { stages: JourneyStage[] })
         <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="font-mono text-xs uppercase tracking-widest text-[#F4640C]">
-              Harrisburg Terminal 170 Workflow
+              Terminals 170 &amp; 176 Workflow
             </p>
             <h2 className="font-display-italic mt-2 text-3xl uppercase leading-none text-[#F7F6F2] sm:text-5xl">
               From Application to Road

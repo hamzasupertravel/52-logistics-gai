@@ -10,6 +10,7 @@ const sairaCondensed = Saira_Condensed({
   style: ['normal'],
   variable: '--font-saira-condensed',
   display: 'swap',
+  preload: false,
 });
 
 const ibmPlexSans = IBM_Plex_Sans({
@@ -17,6 +18,7 @@ const ibmPlexSans = IBM_Plex_Sans({
   weight: ['400', '500', '600', '700'],
   variable: '--font-ibm-plex-sans',
   display: 'swap',
+  preload: false,
 });
 
 const ibmPlexMono = IBM_Plex_Mono({
@@ -24,6 +26,7 @@ const ibmPlexMono = IBM_Plex_Mono({
   weight: ['400', '500', '600'],
   variable: '--font-ibm-plex-mono',
   display: 'swap',
+  preload: false,
 });
 
 const siteUrl = getSiteUrl();
@@ -31,26 +34,26 @@ const siteUrl = getSiteUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: '52 Logistics, Inc. | Harrisburg Linehaul Careers & Driver Operations',
+    default: '52 Logistics, Inc. | Driving Careers & Driver Operations',
     template: '%s | 52 Logistics, Inc.',
   },
   description:
-    '52 Logistics, Inc. is an independent contracted service provider supporting FedEx linehaul operations from Harrisburg Terminal 170.',
+    '52 Logistics, Inc. is an independent contracted service provider supporting FedEx operations across Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA).',
   robots: isStaging()
     ? { index: false, follow: false }
     : { index: true, follow: true },
   openGraph: {
-    title: '52 Logistics, Inc. | Harrisburg Linehaul Careers & Driver Operations',
+    title: '52 Logistics, Inc. | Driving Careers & Driver Operations',
     description:
-      'Join a professional Harrisburg-based linehaul team built around safety, accountability, reliable equipment, and respect for the people behind every mile.',
+      'Join a professional Harrisburg-area transportation team supporting Linehaul URR, Hybrid and P&D URR, and Flex operations across Terminal 170 and Terminal 176.',
     type: 'website',
     siteName: '52 Logistics, Inc.',
   },
   twitter: {
     card: 'summary_large_image',
-    title: '52 Logistics, Inc. | Harrisburg Linehaul Careers & Driver Operations',
+    title: '52 Logistics, Inc. | Driving Careers & Driver Operations',
     description:
-      'Harrisburg Terminal 170 linehaul careers and driver operations platform.',
+      'Terminal 170 (Lewisberry) and Terminal 176 (Middletown) driving careers and driver operations platform.',
   },
   icons: {
     icon: '/brand/favicon-32.png',

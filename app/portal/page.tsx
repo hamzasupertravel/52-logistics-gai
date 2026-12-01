@@ -33,7 +33,7 @@ export default async function PortalHomePage() {
       <div className="flex flex-col gap-2 border-b border-[#DDD9CF] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="font-mono text-xs uppercase text-[#5C586E]">
-            Harrisburg Terminal 170 · Driver Operations Workspace
+            Terminals 170 &amp; 176 · Driver Operations Workspace
           </p>
           <h1 className="font-display-italic mt-1 text-3xl uppercase text-[#200C78]">
             Welcome, {session.preferredName || session.fullName || 'Driver'}

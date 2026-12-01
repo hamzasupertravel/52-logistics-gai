@@ -8,6 +8,8 @@ import {
   type ApplicationStatus,
 } from '@/lib/domain/rules';
 import { hasSmtpConfig } from '@/lib/env';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,38 +55,52 @@ export default async function RecruiterDashboardPage() {
   let recentApps: DashAppRow[] = [];
   let missingQueue: DashAppRow[] = [];
   let upcomingFadv: UpcomingFadvRow[] = [];
+  let queryError: string | null = null;
 
-  if (admin) {
-    const [{ data: allStatuses }, { data: recent }, { data: missing }, { data: fadvRows }] =
-      await Promise.all([
-        admin.from('applications').select('status'),
-        admin
-          .from('applications')
-          .select('id, reference_number, applicant_name, status, has_missing_items, submitted_at, created_at, jobs(title, days_schedule)')
-          .order('created_at', { ascending: false })
-          .limit(8),
-        admin
-          .from('applications')
-          .select('id, reference_number, applicant_name, status, has_missing_items, submitted_at, created_at, jobs(title, days_schedule)')
-          .eq('has_missing_items', true)
-          .order('updated_at', { ascending: false })
-          .limit(6),
-        admin
-          .from('fadv_handoffs')
-          .select('application_id, handoff_status, next_check_date, applications(reference_number, applicant_name)')
-          .not('next_check_date', 'is', null)
-          .neq('handoff_status', 'closed')
-          .order('next_check_date', { ascending: true })
-          .limit(6),
-      ]);
+  if (!admin) {
+    queryError = MISSING_SUPABASE_SECRET_ERROR;
+  } else {
+    const [
+      { data: allStatuses, error: statusErr },
+      { data: recent, error: recentErr },
+      { data: missing, error: missingErr },
+      { data: fadvRows, error: fadvErr },
+    ] = await Promise.all([
+      admin.from('applications').select('status'),
+      admin
+        .from('applications')
+        .select('id, reference_number, applicant_name, status, has_missing_items, submitted_at, created_at, jobs(title, days_schedule)')
+        .order('created_at', { ascending: false })
+        .limit(8),
+      admin
+        .from('applications')
+        .select('id, reference_number, applicant_name, status, has_missing_items, submitted_at, created_at, jobs(title, days_schedule)')
+        .eq('has_missing_items', true)
+        .order('updated_at', { ascending: false })
+        .limit(6),
+      admin
+        .from('fadv_handoffs')
+        .select('application_id, handoff_status, next_check_date, applications(reference_number, applicant_name)')
+        .not('next_check_date', 'is', null)
+        .neq('handoff_status', 'closed')
+        .order('next_check_date', { ascending: true })
+        .limit(6),
+    ]);
 
-    for (const row of allStatuses ?? []) {
-      const st = row.status as ApplicationStatus;
-      if (st in statusCounts) statusCounts[st] += 1;
+    queryError = firstQueryErrorMessage(
+      [statusErr, recentErr, missingErr, fadvErr],
+      'Failed to load recruiter dashboard'
+    );
+
+    if (!queryError) {
+      for (const row of allStatuses ?? []) {
+        const st = row.status as ApplicationStatus;
+        if (st in statusCounts) statusCounts[st] += 1;
+      }
+      recentApps = (recent ?? []) as unknown as DashAppRow[];
+      missingQueue = (missing ?? []) as unknown as DashAppRow[];
+      upcomingFadv = (fadvRows ?? []) as unknown as UpcomingFadvRow[];
     }
-    recentApps = (recent ?? []) as unknown as DashAppRow[];
-    missingQueue = (missing ?? []) as unknown as DashAppRow[];
-    upcomingFadv = (fadvRows ?? []) as unknown as UpcomingFadvRow[];
   }
 
   const totalCount = Object.values(statusCounts).reduce((a, b) => a + b, 0);
@@ -97,8 +113,8 @@ export default async function RecruiterDashboardPage() {
             Recruiter Dashboard
           </h1>
           <p className="mt-1 text-sm text-[#5C586E]">
-            Harrisburg Terminal 170 · Non-automated human recruiting review &amp; First Advantage
-            handoffs
+            Terminals 170 (Lewisberry) &amp; 176 (Middletown) · Non-automated human recruiting
+            review &amp; First Advantage handoffs
           </p>
         </div>
 
@@ -109,6 +125,12 @@ export default async function RecruiterDashboardPage() {
           >
             <ClipboardList className="h-4 w-4" aria-hidden="true" />
             <span>Open Pipeline ({totalCount})</span>
+          </Link>
+          <Link
+            href="/recruiter/flex"
+            className="inline-flex min-h-[40px] items-center gap-2 border border-[#200C78] bg-[#FFFFFF] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#200C78] hover:bg-[#F7F6F2]"
+          >
+            <span>Flex Driver Pool</span>
           </Link>
           <Link
             href="/recruiter/exports"
@@ -131,166 +153,172 @@ export default async function RecruiterDashboardPage() {
         </div>
       )}
 
-      {/* 10 Pipeline Status Counts */}
-      <section aria-label="Pipeline stage summary">
-        <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-[#5C586E]">
-          10-Stage Recruiting Pipeline Counts
-        </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {APPLICATION_STATUSES.map((st) => (
-            <Link
-              key={st}
-              href={`/recruiter/applications?status=${encodeURIComponent(st)}`}
-              className="border border-[#DDD9CF] bg-[#FFFFFF] p-4 transition-colors hover:border-[#F4640C]"
-            >
-              <span className="block font-mono text-2xl font-bold text-[#0E0B1F] tabular-nums">
-                {statusCounts[st]}
-              </span>
-              <span className="mt-1 block text-xs font-medium text-[#5C586E]">
-                {APPLICATION_STATUS_LABELS[st]}
-              </span>
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Missing Items & Immediate Action Queue */}
-        <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-5 space-y-3">
-          <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[#0E0B1F]">
-            <ShieldAlert className="h-4 w-4 text-[#B34100]" aria-hidden="true" />
-            <span>Missing Items Requested ({missingQueue.length})</span>
-          </h2>
-          {missingQueue.length === 0 ? (
-            <p className="text-xs text-[#5C586E]">No open missing-item requests pending.</p>
-          ) : (
-            <ul className="divide-y divide-[#DDD9CF] border border-[#DDD9CF]">
-              {missingQueue.map((app) => (
-                <li key={app.id} className="flex items-center justify-between gap-3 p-3 text-xs">
-                  <div>
-                    <p className="font-semibold text-[#0E0B1F]">
-                      {app.applicant_name || 'Draft'} ({app.reference_number})
-                    </p>
-                    <p className="text-[#5C586E]">{APPLICATION_STATUS_LABELS[app.status]}</p>
-                  </div>
-                  <Link
-                    href={`/recruiter/applications/${app.id}`}
-                    className="inline-flex items-center gap-1 font-semibold text-[#200C78] hover:underline"
-                  >
-                    <span>Review</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
-                </li>
+      {queryError ? (
+        <DatabaseQueryErrorAlert title="Unable to load recruiter dashboard" message={queryError} />
+      ) : (
+        <>
+          {/* 10 Pipeline Status Counts */}
+          <section aria-label="Pipeline stage summary">
+            <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-[#5C586E]">
+              10-Stage Recruiting Pipeline Counts
+            </h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              {APPLICATION_STATUSES.map((st) => (
+                <Link
+                  key={st}
+                  href={`/recruiter/applications?status=${encodeURIComponent(st)}`}
+                  className="border border-[#DDD9CF] bg-[#FFFFFF] p-4 transition-colors hover:border-[#F4640C]"
+                >
+                  <span className="block font-mono text-2xl font-bold text-[#0E0B1F] tabular-nums">
+                    {statusCounts[st]}
+                  </span>
+                  <span className="mt-1 block text-xs font-medium text-[#5C586E]">
+                    {APPLICATION_STATUS_LABELS[st]}
+                  </span>
+                </Link>
               ))}
-            </ul>
-          )}
-        </section>
+            </div>
+          </section>
 
-        {/* Upcoming First Advantage Next-Check Reminders */}
-        <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-5 space-y-3">
-          <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[#0E0B1F]">
-            <CalendarClock className="h-4 w-4 text-[#200C78]" aria-hidden="true" />
-            <span>First Advantage Next-Check Reminders</span>
-          </h2>
-          {upcomingFadv.length === 0 ? (
-            <p className="text-xs text-[#5C586E]">No scheduled First Advantage check dates.</p>
-          ) : (
-            <ul className="divide-y divide-[#DDD9CF] border border-[#DDD9CF]">
-              {upcomingFadv.map((item) => {
-                const appInfo = Array.isArray(item.applications)
-                  ? item.applications[0]
-                  : item.applications;
-                return (
-                  <li
-                    key={item.application_id}
-                    className="flex items-center justify-between gap-3 p-3 text-xs"
-                  >
-                    <div>
-                      <p className="font-semibold text-[#0E0B1F]">
-                        {appInfo?.applicant_name || 'Applicant'} ({appInfo?.reference_number || ''})
-                      </p>
-                      <p className="font-mono text-[#5C586E] tabular-nums">
-                        Check by: {item.next_check_date} · {item.handoff_status}
-                      </p>
-                    </div>
-                    <Link
-                      href={`/recruiter/applications/${item.application_id}`}
-                      className="inline-flex items-center gap-1 font-semibold text-[#200C78] hover:underline"
-                    >
-                      <span>Open</span>
-                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      </div>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Missing Items & Immediate Action Queue */}
+            <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-5 space-y-3">
+              <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[#0E0B1F]">
+                <ShieldAlert className="h-4 w-4 text-[#B34100]" aria-hidden="true" />
+                <span>Missing Items Requested ({missingQueue.length})</span>
+              </h2>
+              {missingQueue.length === 0 ? (
+                <p className="text-xs text-[#5C586E]">No open missing-item requests pending.</p>
+              ) : (
+                <ul className="divide-y divide-[#DDD9CF] border border-[#DDD9CF]">
+                  {missingQueue.map((app) => (
+                    <li key={app.id} className="flex items-center justify-between gap-3 p-3 text-xs">
+                      <div>
+                        <p className="font-semibold text-[#0E0B1F]">
+                          {app.applicant_name || 'Draft'} ({app.reference_number})
+                        </p>
+                        <p className="text-[#5C586E]">{APPLICATION_STATUS_LABELS[app.status]}</p>
+                      </div>
+                      <Link
+                        href={`/recruiter/applications/${app.id}`}
+                        className="inline-flex items-center gap-1 font-semibold text-[#200C78] hover:underline"
+                      >
+                        <span>Review</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
 
-      {/* Recent Applications */}
-      <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-[#0E0B1F]">
-            Recent Applications
-          </h2>
-          <Link
-            href="/recruiter/applications"
-            className="text-xs font-semibold text-[#200C78] hover:underline"
-          >
-            View All Applications
-          </Link>
-        </div>
-
-        {recentApps.length === 0 ? (
-          <p className="text-xs text-[#5C586E]">No applications recorded yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[#DDD9CF] text-[11px] uppercase tracking-wider text-[#5C586E]">
-                  <th className="py-2.5 pr-4">Reference</th>
-                  <th className="py-2.5 pr-4">Applicant</th>
-                  <th className="py-2.5 pr-4">Opening</th>
-                  <th className="py-2.5 pr-4">Status</th>
-                  <th className="py-2.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#DDD9CF]">
-                {recentApps.map((app) => {
-                  const jobObj = Array.isArray(app.jobs) ? app.jobs[0] : app.jobs;
-                  return (
-                    <tr key={app.id}>
-                      <td className="py-2.5 pr-4 font-mono font-semibold text-[#0E0B1F] tabular-nums">
-                        {app.reference_number}
-                      </td>
-                      <td className="py-2.5 pr-4 font-medium text-[#0E0B1F]">
-                        {app.applicant_name || 'Draft'}
-                      </td>
-                      <td className="py-2.5 pr-4 text-[#5C586E]">
-                        {jobObj?.title
-                          ? `${jobObj.title} (${jobObj.days_schedule || ''})`
-                          : 'Unassigned'}
-                      </td>
-                      <td className="py-2.5 pr-4 font-medium text-[#200C78]">
-                        {APPLICATION_STATUS_LABELS[app.status]}
-                      </td>
-                      <td className="py-2.5 text-right">
+            {/* Upcoming First Advantage Next-Check Reminders */}
+            <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-5 space-y-3">
+              <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[#0E0B1F]">
+                <CalendarClock className="h-4 w-4 text-[#200C78]" aria-hidden="true" />
+                <span>First Advantage Next-Check Reminders</span>
+              </h2>
+              {upcomingFadv.length === 0 ? (
+                <p className="text-xs text-[#5C586E]">No scheduled First Advantage check dates.</p>
+              ) : (
+                <ul className="divide-y divide-[#DDD9CF] border border-[#DDD9CF]">
+                  {upcomingFadv.map((item) => {
+                    const appInfo = Array.isArray(item.applications)
+                      ? item.applications[0]
+                      : item.applications;
+                    return (
+                      <li
+                        key={item.application_id}
+                        className="flex items-center justify-between gap-3 p-3 text-xs"
+                      >
+                        <div>
+                          <p className="font-semibold text-[#0E0B1F]">
+                            {appInfo?.applicant_name || 'Applicant'} ({appInfo?.reference_number || ''})
+                          </p>
+                          <p className="font-mono text-[#5C586E] tabular-nums">
+                            Check by: {item.next_check_date} · {item.handoff_status}
+                          </p>
+                        </div>
                         <Link
-                          href={`/recruiter/applications/${app.id}`}
-                          className="font-semibold text-[#200C78] hover:underline"
+                          href={`/recruiter/applications/${item.application_id}`}
+                          className="inline-flex items-center gap-1 font-semibold text-[#200C78] hover:underline"
                         >
-                          Review
+                          <span>Open</span>
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </Link>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
           </div>
-        )}
-      </section>
+
+          {/* Recent Applications */}
+          <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-[#0E0B1F]">
+                Recent Applications
+              </h2>
+              <Link
+                href="/recruiter/applications"
+                className="text-xs font-semibold text-[#200C78] hover:underline"
+              >
+                View All Applications
+              </Link>
+            </div>
+
+            {recentApps.length === 0 ? (
+              <p className="text-xs text-[#5C586E]">No applications recorded yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#DDD9CF] text-[11px] uppercase tracking-wider text-[#5C586E]">
+                      <th className="py-2.5 pr-4">Reference</th>
+                      <th className="py-2.5 pr-4">Applicant</th>
+                      <th className="py-2.5 pr-4">Opening</th>
+                      <th className="py-2.5 pr-4">Status</th>
+                      <th className="py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#DDD9CF]">
+                    {recentApps.map((app) => {
+                      const jobObj = Array.isArray(app.jobs) ? app.jobs[0] : app.jobs;
+                      return (
+                        <tr key={app.id}>
+                          <td className="py-2.5 pr-4 font-mono font-semibold text-[#0E0B1F] tabular-nums">
+                            {app.reference_number}
+                          </td>
+                          <td className="py-2.5 pr-4 font-medium text-[#0E0B1F]">
+                            {app.applicant_name || 'Draft'}
+                          </td>
+                          <td className="py-2.5 pr-4 text-[#5C586E]">
+                            {jobObj?.title
+                              ? `${jobObj.title} (${jobObj.days_schedule || ''})`
+                              : 'Unassigned'}
+                          </td>
+                          <td className="py-2.5 pr-4 font-medium text-[#200C78]">
+                            {APPLICATION_STATUS_LABELS[app.status]}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <Link
+                              href={`/recruiter/applications/${app.id}`}
+                              className="font-semibold text-[#200C78] hover:underline"
+                            >
+                              Review
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }

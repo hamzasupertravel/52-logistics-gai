@@ -37,13 +37,6 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: forbidden }, { status: 400 });
   }
 
-  if (d.key === 'company_address' && d.value.city.trim().toLowerCase() !== 'harrisburg') {
-    return NextResponse.json(
-      { error: 'Company address city must remain Harrisburg, PA.' },
-      { status: 400 }
-    );
-  }
-
   const admin = createSupabaseAdminClient();
   if (!admin) {
     return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });

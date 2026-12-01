@@ -5,6 +5,7 @@ export const dynamic = 'force-dynamic';
 
 const ADMIN_ONLY_ROUTES = new Set([
   '/admin/applications',
+  '/admin/terminals',
   '/admin/drivers',
   '/admin/users',
   '/admin/acknowledgements',
@@ -24,6 +25,7 @@ const TEMP_DEV_ROUTES = new Set([
 const FULL_ADMIN_NAV: WorkspaceNavItem[] = [
   { href: '/admin', label: 'Admin Dashboard' },
   { href: '/admin/pages', label: 'Pages & Public Copy' },
+  { href: '/admin/terminals', label: 'Terminals' },
   { href: '/admin/jobs', label: 'Openings & Jobs' },
   { href: '/admin/applications', label: 'Applications' },
   { href: '/admin/drivers', label: 'Drivers' },

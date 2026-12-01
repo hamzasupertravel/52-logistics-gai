@@ -1,23 +1,19 @@
 import { createSupabaseServerClient } from '@/lib/supabase/server';
-import { hasSupabaseConfig } from '@/lib/env';
+import { hasSupabaseConfig, isStaging } from '@/lib/env';
 import type { ApprovedSocialLink } from '@/components/layout/SiteFooter';
-
-export interface PublicJob {
-  id: string;
-  slug: string;
-  title: string;
-  position_type: string;
-  days_schedule: string;
-  hours_schedule: string;
-  terminal_location: string;
-  standard_copy: string;
-  summary: string;
-  details_owner_approved: boolean;
-  pay_info?: string | null;
-  benefits_info?: string | null;
-  qualifications_info?: string | null;
-  sort_order: number;
-}
+import type { PublicJob, PublicSiteSettings, PublicTerminal } from './visibility';
+import {
+  APPROVED_FLEX_QUALIFICATIONS,
+  APPROVED_SCHEDULED_QUALIFICATIONS,
+} from './approved-copy';
+export {
+  VERBATIM_FLEX_COPY,
+  shouldShowFlexCopy,
+  shouldShowJobCompensation,
+  type PublicJob,
+  type PublicSiteSettings,
+  type PublicTerminal,
+} from './visibility';
 
 export interface PublicPageRecord {
   slug: string;
@@ -78,111 +74,152 @@ export interface PublicApprovedMedia {
   derivatives: Record<string, string>;
 }
 
-export interface PublicSiteSettings {
-  address: {
-    street: string;
-    city: string;
-    state: string;
-    zip: string;
-    terminal: string;
-    map_pin_enabled: boolean;
-    verified: boolean;
-  };
-  brandQualifier: {
-    text: string;
-    verified: boolean;
-  };
-  contacts: {
-    recruiting: string;
-    office: string;
-  };
-}
 
-export const FALLBACK_JOBS: PublicJob[] = [
+export const FALLBACK_TERMINALS: PublicTerminal[] = [
   {
-    id: 'fallback-linehaul-sun-thu',
-    slug: 'linehaul-urr-sun-thu',
-    title: 'Linehaul URR',
-    position_type: 'Linehaul URR',
-    days_schedule: 'Sunday–Thursday',
-    hours_schedule: '9:30 AM until finished',
-    terminal_location: 'FedEx – Harrisburg, Terminal 170',
-    standard_copy:
-      'Based at the Harrisburg operation. Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
-    summary:
-      'Linehaul unassigned relief / regional schedule operating out of FedEx – Harrisburg, Terminal 170.',
-    details_owner_approved: false,
+    id: 'fallback-terminal-170',
+    code: '170',
+    name: 'Terminal 170',
+    street: '510 Industrial Dr.',
+    city: 'Lewisberry',
+    state: 'PA',
+    zip: '17339',
+    operation_types: 'Linehaul URR',
+    is_active: true,
+    address_verified: false,
+    map_pin_enabled: false,
     sort_order: 1,
   },
   {
-    id: 'fallback-linehaul-tue-sat',
-    slug: 'linehaul-urr-tue-sat',
-    title: 'Linehaul URR',
+    id: 'fallback-terminal-176',
+    code: '176',
+    name: 'Terminal 176',
+    street: '111 Fulling Mill Rd.',
+    city: 'Middletown',
+    state: 'PA',
+    zip: '17057',
+    operation_types: 'Hybrid and P&D URR',
+    is_active: true,
+    address_verified: false,
+    map_pin_enabled: false,
+    sort_order: 2,
+  },
+];
+
+export const FALLBACK_JOBS: PublicJob[] = [
+  {
+    id: 'fallback-t170-linehaul-sun-thu',
+    slug: 't170-linehaul-sun-thu',
+    title: 'Terminal 170 Linehaul URR',
+    position_type: 'Linehaul URR',
+    days_schedule: 'Sunday–Thursday',
+    hours_schedule: '9:30 AM until finished',
+    terminal_id: 'fallback-terminal-170',
+    terminal_location: 'Terminal 170 — 510 Industrial Dr., Lewisberry, PA 17339',
+    standard_copy:
+      'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
+    summary: 'Linehaul URR position based at Terminal 170 (510 Industrial Dr., Lewisberry, PA 17339). Home daily.',
+    pay_summary: 'Historical 1,600–2,000 miles/week, $0.65–$0.80 CPM, $150/day standby when no work is available. Home daily.',
+    benefits_summary: 'Home daily.',
+    qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
+    details_owner_approved: false,
+    status: 'published',
+    sort_order: 1,
+  },
+  {
+    id: 'fallback-t170-linehaul-tue-sat',
+    slug: 't170-linehaul-tue-sat',
+    title: 'Terminal 170 Linehaul URR',
     position_type: 'Linehaul URR',
     days_schedule: 'Tuesday–Saturday',
     hours_schedule: '9:30 AM until finished',
-    terminal_location: 'FedEx – Harrisburg, Terminal 170',
+    terminal_id: 'fallback-terminal-170',
+    terminal_location: 'Terminal 170 — 510 Industrial Dr., Lewisberry, PA 17339',
     standard_copy:
-      'Based at the Harrisburg operation. Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
-    summary:
-      'Linehaul unassigned relief / regional schedule operating out of FedEx – Harrisburg, Terminal 170.',
+      'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
+    summary: 'Linehaul URR position based at Terminal 170 (510 Industrial Dr., Lewisberry, PA 17339). Home daily.',
+    pay_summary: 'Historical 1,600–2,000 miles/week, $0.65–$0.80 CPM, $150/day standby when no work is available. Home daily.',
+    benefits_summary: 'Home daily.',
+    qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
     details_owner_approved: false,
+    status: 'published',
     sort_order: 2,
   },
   {
-    id: 'fallback-pd-mon-fri',
-    slug: 'pd-urr-mon-fri',
-    title: 'P&D URR',
-    position_type: 'P&D URR',
-    days_schedule: 'Monday–Friday',
-    hours_schedule: '9:30 AM until finished',
-    terminal_location: 'FedEx – Harrisburg, Terminal 170',
+    id: 'fallback-t176-urr-sun-fri',
+    slug: 't176-urr-sun-fri',
+    title: 'Terminal 176 URR',
+    position_type: 'Hybrid and P&D URR',
+    days_schedule: 'Sunday–Friday',
+    hours_schedule: '3:00 PM–2:00 AM',
+    terminal_id: 'fallback-terminal-176',
+    terminal_location: 'Terminal 176 — 111 Fulling Mill Rd., Middletown, PA 17057',
     standard_copy:
-      'Based at the Harrisburg operation. Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
-    summary: 'Pickup and delivery coverage operating out of FedEx – Harrisburg, Terminal 170.',
+      'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction.',
+    summary: 'Hybrid and P&D URR position based at Terminal 176 (111 Fulling Mill Rd., Middletown, PA 17057). Home daily.',
+    pay_summary: '$300/day, $1,500 gross for five days; no mileage pay or standby promise. Home daily.',
+    benefits_summary: 'Home daily.',
+    qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
     details_owner_approved: false,
+    status: 'published',
     sort_order: 3,
   },
   {
-    id: 'fallback-hybrid-1400',
-    slug: 'hybrid-urr-mon-fri-1400',
-    title: 'Hybrid URR',
-    position_type: 'Hybrid URR',
+    id: 'fallback-t176-urr-mon-fri-1500',
+    slug: 't176-urr-mon-fri-1500',
+    title: 'Terminal 176 URR',
+    position_type: 'Hybrid and P&D URR',
     days_schedule: 'Monday–Friday',
-    hours_schedule: '2:00 PM–1:00 AM',
-    terminal_location: 'FedEx – Harrisburg, Terminal 170',
+    hours_schedule: '3:00 PM–2:00 AM',
+    terminal_id: 'fallback-terminal-176',
+    terminal_location: 'Terminal 176 — 111 Fulling Mill Rd., Middletown, PA 17057',
     standard_copy:
-      'Based at the Harrisburg operation. Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
-    summary: 'Hybrid afternoon-to-night operation based at FedEx – Harrisburg, Terminal 170.',
+      'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction.',
+    summary: 'Hybrid and P&D URR position based at Terminal 176 (111 Fulling Mill Rd., Middletown, PA 17057). Home daily.',
+    pay_summary: '$300/day, $1,500 gross for five days; no mileage pay or standby promise. Home daily.',
+    benefits_summary: 'Home daily.',
+    qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
     details_owner_approved: false,
+    status: 'published',
     sort_order: 4,
   },
   {
-    id: 'fallback-hybrid-1600',
-    slug: 'hybrid-urr-mon-fri-1600',
-    title: 'Hybrid URR',
-    position_type: 'Hybrid URR',
+    id: 'fallback-t176-urr-mon-fri-1400',
+    slug: 't176-urr-mon-fri-1400',
+    title: 'Terminal 176 URR',
+    position_type: 'Hybrid and P&D URR',
     days_schedule: 'Monday–Friday',
-    hours_schedule: '4:00 PM–11:00 PM',
-    terminal_location: 'FedEx – Harrisburg, Terminal 170',
+    hours_schedule: '2:00 PM–1:00 AM',
+    terminal_id: 'fallback-terminal-176',
+    terminal_location: 'Terminal 176 — 111 Fulling Mill Rd., Middletown, PA 17057',
     standard_copy:
-      'Based at the Harrisburg operation. Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
-    summary: 'Hybrid evening operation based at FedEx – Harrisburg, Terminal 170.',
+      'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction.',
+    summary: 'Hybrid and P&D URR position based at Terminal 176 (111 Fulling Mill Rd., Middletown, PA 17057). Home daily.',
+    pay_summary: '$300/day, $1,500 gross for five days; no mileage pay or standby promise. Home daily.',
+    benefits_summary: 'Home daily.',
+    qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
     details_owner_approved: false,
+    status: 'published',
     sort_order: 5,
   },
   {
-    id: 'fallback-spare-fri-mon',
-    slug: 'spare-urr-fri-mon',
-    title: 'Spare URR',
-    position_type: 'Spare URR',
-    days_schedule: 'Friday–Monday',
-    hours_schedule: 'Times TBD',
-    terminal_location: 'FedEx – Harrisburg, Terminal 170',
+    id: 'fallback-flex-driver-program',
+    slug: 'flex-driver-program',
+    title: 'Flex Driver Program',
+    position_type: 'Flex Driver',
+    days_schedule: 'Availability 1–7 days',
+    hours_schedule: 'As needed; no recurring commitment',
+    terminal_id: null,
+    terminal_location: 'Terminal 170 (Lewisberry, PA) & Terminal 176 (Middletown, PA)',
     standard_copy:
-      'Based at the Harrisburg operation. Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
-    summary: 'Weekend spare coverage based at FedEx – Harrisburg, Terminal 170.',
+      'We operate seven days per week. Work is not guaranteed and there is no obligation to accept an offered assignment.',
+    summary:
+      'Flexible coverage pool across Terminals 170 (Lewisberry, PA) and 176 (Middletown, PA). Availability 1–7 days; as needed with no recurring commitment.',
+    pay_summary: '$300 per day worked when an offered assignment is accepted and completed. Work is not guaranteed.',
+    benefits_summary: 'No recurring commitment; no obligation to accept.',
+    qualifications_summary: APPROVED_FLEX_QUALIFICATIONS,
     details_owner_approved: false,
+    status: 'published',
     sort_order: 6,
   },
 ];
@@ -192,7 +229,7 @@ export const FALLBACK_MODULES: PublicModulePreview[] = [
     slug: 'welcome-to-52-logistics',
     module_number: 1,
     title: '1. Welcome to 52 Logistics',
-    objective: 'Company introduction, Harrisburg Terminal 170 operation, expectations, contacts, and portal tour.',
+    objective: 'Company introduction, Terminal 170 (Lewisberry) & Terminal 176 (Middletown) operations, expectations, contacts, and portal tour.',
     is_restricted: false,
     approval_state: 'draft',
   },
@@ -353,7 +390,7 @@ export const FALLBACK_SYSTEMS: PublicSystemPreview[] = [
   },
   {
     slug: 'gate-access',
-    name: 'Harrisburg Terminal Gate Access',
+    name: 'Terminal Gate Access Procedures',
     resource_type: 'restricted_procedure',
     purpose: 'Restricted driver-only terminal gate procedure provided inside the authenticated Driver Portal.',
     is_restricted: true,
@@ -362,24 +399,79 @@ export const FALLBACK_SYSTEMS: PublicSystemPreview[] = [
   },
 ];
 
-export async function getPublicJobs(): Promise<PublicJob[]> {
-  if (!hasSupabaseConfig()) return FALLBACK_JOBS;
+export async function getPublicTerminals(): Promise<PublicTerminal[]> {
+  if (!hasSupabaseConfig()) return FALLBACK_TERMINALS;
   try {
     const supabase = await createSupabaseServerClient();
-    if (!supabase) return FALLBACK_JOBS;
+    if (!supabase) return [];
+    const { data, error } = await supabase
+      .from('terminals')
+      .select('id, code, name, street, city, state, zip, operation_types, is_active, address_verified, map_pin_enabled, sort_order')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true });
+    if (error || !data) return [];
+    return data as PublicTerminal[];
+  } catch {
+    return [];
+  }
+}
+
+export async function getPublicJobsWithStatus(): Promise<{
+  jobs: PublicJob[];
+  error: string | null;
+  configured: boolean;
+}> {
+  if (!hasSupabaseConfig()) {
+    return { jobs: FALLBACK_JOBS, error: null, configured: false };
+  }
+  try {
+    const supabase = await createSupabaseServerClient();
+    if (!supabase) {
+      return {
+        jobs: [],
+        error: 'Unable to initialize database client for job openings.',
+        configured: true,
+      };
+    }
     const { data, error } = await supabase
       .from('jobs')
       .select(
-        'id, slug, title, position_type, days_schedule, hours_schedule, terminal_location, standard_copy, summary, details_owner_approved, pay_info, benefits_info, qualifications_info, sort_order'
+        'id, slug, title, position_type, days_schedule, hours_schedule, terminal_id, terminal_location, standard_copy, summary, details_owner_approved, pay_summary, benefits_summary, qualifications_summary, status, sort_order, terminals(id, code, name, street, city, state, zip, operation_types, is_active, address_verified, map_pin_enabled, sort_order)'
       )
       .eq('status', 'published')
       .order('sort_order', { ascending: true });
-    if (error || !data || data.length === 0) return FALLBACK_JOBS;
-    return data as PublicJob[];
-  } catch {
-    return FALLBACK_JOBS;
+
+    if (error) {
+      return {
+        jobs: [],
+        error: error.message || 'Failed to load open positions from the database.',
+        configured: true,
+      };
+    }
+
+    const rows = (data ?? []) as PublicJob[];
+    // Exclude positions tied directly to an inactive terminal
+    const activeJobs = rows.filter((job) => {
+      if (!job.terminal_id) return true;
+      const t = Array.isArray(job.terminals) ? job.terminals[0] : job.terminals;
+      return t ? t.is_active !== false : true;
+    });
+
+    return { jobs: activeJobs, error: null, configured: true };
+  } catch (err) {
+    return {
+      jobs: [],
+      error: err instanceof Error ? err.message : 'Unexpected error loading job openings.',
+      configured: true,
+    };
   }
 }
+
+export async function getPublicJobs(): Promise<PublicJob[]> {
+  const { jobs } = await getPublicJobsWithStatus();
+  return jobs;
+}
+
 
 export async function getPublicPageBlocks(pageSlug: string): Promise<{
   page: PublicPageRecord | null;
@@ -417,13 +509,34 @@ export async function getPublicSocialLinks(): Promise<ApprovedSocialLink[]> {
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return [];
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('social_links')
-      .select('id, platform, label, url, accessible_label')
+      .select(
+        'id, platform, label, url, accessible_label, verifier_name, verified_at, placement, campaign_code, last_check_status'
+      )
       .eq('is_active', true)
       .eq('owner_approved', true)
+      .eq('last_check_status', 'ok')
+      .not('verifier_name', 'is', null)
+      .not('verified_at', 'is', null)
+      .not('placement', 'is', null)
       .order('sort_order', { ascending: true });
-    return (data as ApprovedSocialLink[] | null) ?? [];
+    if (error || !data) return [];
+    return (data as Array<
+      ApprovedSocialLink & {
+        verifier_name?: string | null;
+        verified_at?: string | null;
+        placement?: string | null;
+        campaign_code?: string | null;
+        last_check_status?: string | null;
+      }
+    >).filter(
+      (row) =>
+        Boolean(row.verifier_name?.trim()) &&
+        Boolean(row.verified_at) &&
+        Boolean(row.placement?.trim()) &&
+        row.last_check_status === 'ok'
+    );
   } catch {
     return [];
   }
@@ -467,7 +580,6 @@ export async function getPublicResourcesPreview(): Promise<{
         .order('sort_order', { ascending: true }),
     ]);
 
-    // Note: RLS hides restricted system/module rows from anon; supplement preview-only names safely from FALLBACK_MODULES/SYSTEMS
     return {
       modules: mods && mods.length >= 6 ? (mods as PublicModulePreview[]) : FALLBACK_MODULES,
       systems: sys && sys.length >= 4 ? (sys as PublicSystemPreview[]) : FALLBACK_SYSTEMS,
@@ -494,7 +606,11 @@ export async function getApprovedPublicMedia(): Promise<PublicApprovedMedia[]> {
         'id, original_filename, edited_filename, asset_set, unit_number, orientation, page_use, alt_text, desktop_focal_point, mobile_focal_point, derivatives'
       )
       .eq('approval_state', 'approved');
-    return (data as PublicApprovedMedia[] | null) ?? [];
+    const rows = (data as PublicApprovedMedia[] | null) ?? [];
+    // Never present historical unit 338917 archive photos as current fleet
+    return rows.filter(
+      (row) => row.asset_set !== 'Set D' && !(row.unit_number || '').includes('338917')
+    );
   } catch {
     return [];
   }
@@ -503,11 +619,11 @@ export async function getApprovedPublicMedia(): Promise<PublicApprovedMedia[]> {
 export async function getPublicSiteSettings(): Promise<PublicSiteSettings> {
   const defaults: PublicSiteSettings = {
     address: {
-      street: '510 Industrial Dr.',
-      city: 'Harrisburg',
+      street: '510 Industrial Dr. (Terminal 170) & 111 Fulling Mill Rd. (Terminal 176)',
+      city: 'Lewisberry & Middletown',
       state: 'PA',
-      zip: '17339',
-      terminal: 'FedEx – Harrisburg, Terminal 170',
+      zip: '17339 / 17057',
+      terminal: 'Terminal 170 (Lewisberry, PA) & Terminal 176 (Middletown, PA)',
       map_pin_enabled: false,
       verified: false,
     },
@@ -519,6 +635,11 @@ export async function getPublicSiteSettings(): Promise<PublicSiteSettings> {
       recruiting: 'recruiting@52logisticsinc.com',
       office: 'office@52logisticsinc.com',
     },
+    stagingReviewControls: {
+      showUnapprovedCompensationInStaging: isStaging(),
+      showFlexCopyInStaging: isStaging(),
+      ownerApproved: false,
+    },
   };
 
   if (!hasSupabaseConfig()) return defaults;
@@ -528,7 +649,7 @@ export async function getPublicSiteSettings(): Promise<PublicSiteSettings> {
     const { data } = await supabase
       .from('settings')
       .select('key, value, verified')
-      .in('key', ['company_address', 'brand_qualifier', 'contact_emails']);
+      .in('key', ['company_address', 'brand_qualifier', 'contact_emails', 'staging_review_controls']);
 
     if (!data) return defaults;
     for (const row of data) {
@@ -554,6 +675,19 @@ export async function getPublicSiteSettings(): Promise<PublicSiteSettings> {
         defaults.contacts = {
           recruiting: String(val.recruiting || defaults.contacts.recruiting),
           office: String(val.office || defaults.contacts.office),
+        };
+      }
+      if (row.key === 'staging_review_controls') {
+        defaults.stagingReviewControls = {
+          showUnapprovedCompensationInStaging:
+            val.show_unapproved_compensation_in_staging !== undefined
+              ? Boolean(val.show_unapproved_compensation_in_staging)
+              : isStaging(),
+          showFlexCopyInStaging:
+            val.show_flex_copy_in_staging !== undefined
+              ? Boolean(val.show_flex_copy_in_staging)
+              : isStaging(),
+          ownerApproved: Boolean(row.verified),
         };
       }
     }

@@ -128,6 +128,26 @@ export const adminPageUpdateSchema = z.object({
     .optional(),
 });
 
+export const adminTerminalSchema = z.object({
+  id: z.string().uuid().optional(),
+  code: z
+    .string()
+    .trim()
+    .min(1, 'Terminal code is required.')
+    .max(24)
+    .regex(/^[A-Za-z0-9-]+$/, 'Terminal code may only contain letters, numbers, and hyphens.'),
+  name: z.string().trim().min(2).max(120),
+  street: z.string().trim().min(3).max(160),
+  city: z.string().trim().min(2).max(80),
+  state: z.string().trim().min(2).max(40).default('PA'),
+  zip: z.string().trim().min(5).max(20),
+  operationTypes: z.string().trim().max(160).default(''),
+  isActive: z.boolean().default(true),
+  addressVerified: z.boolean().default(false),
+  mapPinEnabled: z.boolean().default(false),
+  sortOrder: z.coerce.number().int().min(0).max(200).default(0),
+});
+
 export const adminJobMutationSchema = z.object({
   id: z.string().uuid().optional(),
   slug: z
@@ -140,7 +160,8 @@ export const adminJobMutationSchema = z.object({
   positionType: z.string().trim().min(2).max(80),
   daysSchedule: z.string().trim().min(2).max(120),
   hoursSchedule: z.string().trim().min(2).max(120),
-  terminalLocation: z.string().trim().min(2).max(160).default('FedEx – Harrisburg, Terminal 170'),
+  terminalId: z.string().uuid().optional().nullable(),
+  terminalLocation: z.string().trim().min(2).max(160).default('Terminal 170 — Lewisberry, PA'),
   standardCopy: z.string().trim().min(10).max(2000),
   summary: z.string().trim().max(2000).default(''),
   paySummary: z.string().trim().max(1000).optional().nullable(),
@@ -161,6 +182,7 @@ export const adminDriverUpdateSchema = z.object({
     .optional()
     .nullable()
     .transform((v) => (v && v.length > 0 ? v : null)),
+  terminalId: z.string().uuid().optional().nullable(),
   terminal: z.string().trim().min(3).max(160).optional(),
   reason: z.string().trim().max(400).optional(),
 });
@@ -345,20 +367,49 @@ export const adminAnnouncementSchema = z.object({
   bumpMaterialVersion: z.boolean().default(false),
 });
 
-export const adminSocialLinkSchema = z.object({
-  id: z.string().uuid().optional(),
-  platform: z.string().trim().min(2).max(60),
-  label: z.string().trim().min(2).max(100),
-  url: z
-    .string()
-    .trim()
-    .max(500)
-    .refine(isSafePublicHttpsUrl, 'Social and job links must be valid public https:// URLs.'),
-  accessibleLabel: z.string().trim().min(2).max(160),
-  isActive: z.boolean(),
-  ownerApproved: z.boolean(),
-  sortOrder: z.coerce.number().int().min(0).max(100).default(0),
-});
+export const adminSocialLinkSchema = z
+  .object({
+    id: z.string().uuid().optional(),
+    platform: z.string().trim().min(2).max(60),
+    label: z.string().trim().min(2).max(100),
+    url: z
+      .string()
+      .trim()
+      .max(500)
+      .refine(isSafePublicHttpsUrl, 'Social and job links must be valid public https:// URLs.'),
+    accessibleLabel: z.string().trim().min(2).max(160),
+    isActive: z.boolean(),
+    ownerApproved: z.boolean(),
+    sortOrder: z.coerce.number().int().min(0).max(100).default(0),
+    verifierName: z.string().trim().max(120).optional().nullable(),
+    verifiedAt: z
+      .string()
+      .trim()
+      .optional()
+      .nullable()
+      .transform((v) => (v && v.length > 0 ? v : null)),
+    placement: z.string().trim().min(2).max(80).default('footer'),
+    campaignCode: z.string().trim().max(80).optional().nullable(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.ownerApproved || val.isActive) {
+      if (!val.verifierName || val.verifierName.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['verifierName'],
+          message: 'Verifier name is required before activating or approving a social/Indeed link.',
+        });
+      }
+      if (!val.verifiedAt) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['verifiedAt'],
+          message:
+            'Verified timestamp is required before activating or approving a social/Indeed link.',
+        });
+      }
+    }
+  });
 
 export const adminMediaUpdateSchema = z.object({
   id: z.string().uuid(),
@@ -459,6 +510,14 @@ export const adminSettingsUpdateSchema = z.discriminatedUnion('key', [
     value: z.object({
       show_staging_notice: z.boolean(),
       owner_uat_signed_off: z.boolean(),
+    }),
+  }),
+  z.object({
+    key: z.literal('staging_review_controls'),
+    verified: z.boolean(),
+    value: z.object({
+      show_unapproved_compensation_in_staging: z.boolean(),
+      show_flex_copy_in_staging: z.boolean(),
     }),
   }),
 ]);

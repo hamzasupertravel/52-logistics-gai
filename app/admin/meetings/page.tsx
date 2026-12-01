@@ -4,6 +4,8 @@ import {
   MeetingsManagerClient,
   type AdminMeetingRow,
 } from '@/components/admin/MeetingsManagerClient';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,36 +14,48 @@ export default async function AdminMeetingsPage() {
   const admin = createSupabaseAdminClient();
 
   let meetings: AdminMeetingRow[] = [];
-  if (admin) {
-    const [{ data: meetingRows }, { data: attendanceRows }] = await Promise.all([
-      admin.from('safety_meetings').select('*').order('scheduled_at', { ascending: false }),
-      admin.from('meeting_attendance').select('meeting_id, state'),
-    ]);
+  let queryError: string | null = null;
 
-    const countsMap = new Map<
-      string,
-      { assigned: number; acknowledged: number; overdue: number }
-    >();
-    for (const att of attendanceRows ?? []) {
-      const c = countsMap.get(att.meeting_id) ?? {
-        assigned: 0,
-        acknowledged: 0,
-        overdue: 0,
-      };
-      c.assigned += 1;
-      if (att.state === 'acknowledged') c.acknowledged += 1;
-      if (att.state === 'overdue') c.overdue += 1;
-      countsMap.set(att.meeting_id, c);
+  if (!admin) {
+    queryError = MISSING_SUPABASE_SECRET_ERROR;
+  } else {
+    const [{ data: meetingRows, error: meetingErr }, { data: attendanceRows, error: attErr }] =
+      await Promise.all([
+        admin.from('safety_meetings').select('*').order('scheduled_at', { ascending: false }),
+        admin.from('meeting_attendance').select('meeting_id, state'),
+      ]);
+
+    queryError = firstQueryErrorMessage(
+      [meetingErr, attErr],
+      'Failed to load safety meetings and attendance'
+    );
+
+    if (!queryError) {
+      const countsMap = new Map<
+        string,
+        { assigned: number; acknowledged: number; overdue: number }
+      >();
+      for (const att of attendanceRows ?? []) {
+        const c = countsMap.get(att.meeting_id) ?? {
+          assigned: 0,
+          acknowledged: 0,
+          overdue: 0,
+        };
+        c.assigned += 1;
+        if (att.state === 'acknowledged') c.acknowledged += 1;
+        if (att.state === 'overdue') c.overdue += 1;
+        countsMap.set(att.meeting_id, c);
+      }
+
+      meetings = (meetingRows ?? []).map((m) => ({
+        ...m,
+        attendanceCounts: countsMap.get(m.id) ?? {
+          assigned: 0,
+          acknowledged: 0,
+          overdue: 0,
+        },
+      })) as AdminMeetingRow[];
     }
-
-    meetings = (meetingRows ?? []).map((m) => ({
-      ...m,
-      attendanceCounts: countsMap.get(m.id) ?? {
-        assigned: 0,
-        acknowledged: 0,
-        overdue: 0,
-      },
-    })) as AdminMeetingRow[];
   }
 
   return (
@@ -56,7 +70,11 @@ export default async function AdminMeetingsPage() {
         </p>
       </div>
 
-      <MeetingsManagerClient meetings={meetings} isAdmin={session.role === 'admin'} />
+      {queryError ? (
+        <DatabaseQueryErrorAlert title="Unable to load safety meetings" message={queryError} />
+      ) : (
+        <MeetingsManagerClient meetings={meetings} isAdmin={session.role === 'admin'} />
+      )}
     </div>
   );
 }

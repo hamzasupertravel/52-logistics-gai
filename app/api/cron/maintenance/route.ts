@@ -43,16 +43,14 @@ async function runMaintenance(request: NextRequest) {
     .lte('expires_at', nowIso);
 
   for (const prof of expiredProfiles ?? []) {
-    await admin
+    const { error: profErr } = await admin
       .from('profiles')
       .update({ account_status: 'inactive_disabled' })
       .eq('id', prof.id);
-    try {
-      await admin.auth.admin.signOut(prof.id, 'global');
-    } catch {
-      // Guard & RLS enforce immediately
+    if (!profErr) {
+      await admin.auth.admin.updateUserById(prof.id, { ban_duration: '876000h' });
+      expiredTempDevs += 1;
     }
-    expiredTempDevs += 1;
   }
 
   // 2. Flag overdue safety meeting assignments

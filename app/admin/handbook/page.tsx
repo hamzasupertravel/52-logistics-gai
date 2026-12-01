@@ -4,6 +4,8 @@ import {
   HandbookManagerClient,
   type AdminHandbookVersionRow,
 } from '@/components/admin/HandbookManagerClient';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,12 +14,19 @@ export default async function AdminHandbookPage() {
   const admin = createSupabaseAdminClient();
 
   let versions: AdminHandbookVersionRow[] = [];
-  if (admin) {
-    const { data } = await admin
+  let queryError: string | null = null;
+
+  if (!admin) {
+    queryError = MISSING_SUPABASE_SECRET_ERROR;
+  } else {
+    const { data, error } = await admin
       .from('handbook_versions')
       .select('*')
       .order('created_at', { ascending: false });
-    versions = (data as AdminHandbookVersionRow[] | null) ?? [];
+    queryError = firstQueryErrorMessage([error], 'Failed to load handbook versions');
+    if (!queryError) {
+      versions = (data as AdminHandbookVersionRow[] | null) ?? [];
+    }
   }
 
   return (
@@ -32,7 +41,11 @@ export default async function AdminHandbookPage() {
         </p>
       </div>
 
-      <HandbookManagerClient versions={versions} isAdmin={session.role === 'admin'} />
+      {queryError ? (
+        <DatabaseQueryErrorAlert title="Unable to load handbook versions" message={queryError} />
+      ) : (
+        <HandbookManagerClient versions={versions} isAdmin={session.role === 'admin'} />
+      )}
     </div>
   );
 }

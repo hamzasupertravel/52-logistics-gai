@@ -1,5 +1,10 @@
 import { requireRole } from '@/lib/auth/guards';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import {
+  firstQueryErrorMessage,
+  MISSING_SUPABASE_SECRET_ERROR,
+} from '@/lib/supabase/admin-errors';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
 import { isStaging } from '@/lib/env';
 import {
   UsersManagerClient,
@@ -15,9 +20,10 @@ export default async function AdminUsersPage() {
 
   let users: AdminUserProfileRow[] = [];
   let pendingInvites: PendingInvitationRow[] = [];
+  let queryError: string | null = admin ? null : MISSING_SUPABASE_SECRET_ERROR;
 
   if (admin) {
-    const [{ data: profRows }, { data: inviteRows }] = await Promise.all([
+    const [profRes, inviteRes] = await Promise.all([
       admin
         .from('profiles')
         .select(
@@ -32,8 +38,12 @@ export default async function AdminUsersPage() {
         .order('created_at', { ascending: false }),
     ]);
 
-    users = (profRows as AdminUserProfileRow[] | null) ?? [];
-    pendingInvites = (inviteRows as PendingInvitationRow[] | null) ?? [];
+    queryError = firstQueryErrorMessage(
+      [profRes.error, inviteRes.error],
+      'Unable to load users and invitations'
+    );
+    users = (profRes.data as AdminUserProfileRow[] | null) ?? [];
+    pendingInvites = (inviteRes.data as PendingInvitationRow[] | null) ?? [];
   }
 
   return (
@@ -48,12 +58,19 @@ export default async function AdminUsersPage() {
         </p>
       </div>
 
-      <UsersManagerClient
-        currentUserId={session.userId}
-        users={users}
-        pendingInvites={pendingInvites}
-        isStaging={isStaging()}
-      />
+      {queryError ? (
+        <DatabaseQueryErrorAlert
+          title="Unable to load users and invitations"
+          message={queryError}
+        />
+      ) : (
+        <UsersManagerClient
+          currentUserId={session.userId}
+          users={users}
+          pendingInvites={pendingInvites}
+          isStaging={isStaging()}
+        />
+      )}
     </div>
   );
 }

@@ -5,6 +5,17 @@ import { useRouter } from 'next/navigation';
 import { Plus, Save } from 'lucide-react';
 import { toast } from 'sonner';
 
+export interface AdminTerminalOption {
+  id: string;
+  code: string;
+  name: string;
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  is_active: boolean;
+}
+
 export interface AdminJobRow {
   id: string;
   slug: string;
@@ -12,6 +23,7 @@ export interface AdminJobRow {
   position_type: string;
   days_schedule: string;
   hours_schedule: string;
+  terminal_id: string | null;
   terminal_location: string;
   standard_copy: string;
   summary: string;
@@ -25,6 +37,7 @@ export interface AdminJobRow {
 
 interface JobsManagerClientProps {
   initialJobs: AdminJobRow[];
+  terminals: AdminTerminalOption[];
   isAdmin: boolean;
 }
 
@@ -32,11 +45,12 @@ const EMPTY_JOB: Omit<AdminJobRow, 'id'> = {
   slug: '',
   title: '',
   position_type: 'Linehaul URR',
-  days_schedule: 'Monday–Friday',
+  days_schedule: 'Sunday–Thursday',
   hours_schedule: '9:30 AM until finished',
-  terminal_location: 'FedEx – Harrisburg, Terminal 170',
+  terminal_id: null,
+  terminal_location: 'Terminal 170 — 510 Industrial Dr., Lewisberry, PA 17339',
   standard_copy:
-    'Based at the Harrisburg operation. Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
+    'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. "Until finished" does not promise a fixed end time.',
   summary: '',
   pay_summary: '',
   benefits_summary: '',
@@ -46,22 +60,43 @@ const EMPTY_JOB: Omit<AdminJobRow, 'id'> = {
   sort_order: 10,
 };
 
-export function JobsManagerClient({ initialJobs, isAdmin }: JobsManagerClientProps) {
+export function JobsManagerClient({ initialJobs, terminals, isAdmin }: JobsManagerClientProps) {
   const router = useRouter();
   const [selectedId, setSelectedId] = useState<string | 'new'>(initialJobs[0]?.id || 'new');
   const [form, setForm] = useState<Omit<AdminJobRow, 'id'> & { id?: string }>(
-    initialJobs[0] ? { ...initialJobs[0] } : { ...EMPTY_JOB }
+    initialJobs[0]
+      ? { ...initialJobs[0] }
+      : { ...EMPTY_JOB, terminal_id: terminals[0]?.id ?? null }
   );
   const [saving, setSaving] = useState(false);
 
   function selectJob(job: AdminJobRow | 'new') {
     if (job === 'new') {
       setSelectedId('new');
-      setForm({ ...EMPTY_JOB });
+      setForm({ ...EMPTY_JOB, terminal_id: terminals[0]?.id ?? null });
       return;
     }
     setSelectedId(job.id);
     setForm({ ...job });
+  }
+
+  function handleTerminalChange(termId: string) {
+    if (!termId) {
+      setForm({
+        ...form,
+        terminal_id: null,
+        terminal_location: 'Terminals 170 & 176 (Lewisberry / Middletown, PA)',
+      });
+      return;
+    }
+    const term = terminals.find((t) => t.id === termId);
+    setForm({
+      ...form,
+      terminal_id: termId,
+      terminal_location: term
+        ? `${term.name} — ${term.street}, ${term.city}, ${term.state} ${term.zip}`
+        : form.terminal_location,
+    });
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -79,6 +114,7 @@ export function JobsManagerClient({ initialJobs, isAdmin }: JobsManagerClientPro
           positionType: form.position_type,
           daysSchedule: form.days_schedule,
           hoursSchedule: form.hours_schedule,
+          terminalId: form.terminal_id || null,
           terminalLocation: form.terminal_location,
           standardCopy: form.standard_copy,
           summary: form.summary,
@@ -144,7 +180,7 @@ export function JobsManagerClient({ initialJobs, isAdmin }: JobsManagerClientPro
                   selectedId === job.id ? 'text-[#F4640C]' : 'text-[#5C586E]'
                 }`}
               >
-                {job.status} · {job.details_owner_approved ? 'Owner Approved' : 'Pay/Benefits Pending'}
+                {job.status} · {job.details_owner_approved ? 'Owner Approved' : 'Pending confirmation'}
               </p>
             </button>
           ))}
@@ -157,7 +193,7 @@ export function JobsManagerClient({ initialJobs, isAdmin }: JobsManagerClientPro
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DDD9CF] pb-4">
           <h2 className="text-lg font-bold text-[#0E0B1F]">
-            {selectedId === 'new' ? 'Create Harrisburg Opening' : `Edit ${form.title}`}
+            {selectedId === 'new' ? 'Create Opening' : `Edit ${form.title}`}
           </h2>
           <button
             type="submit"
@@ -191,6 +227,35 @@ export function JobsManagerClient({ initialJobs, isAdmin }: JobsManagerClientPro
               required
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
+              className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+              Operating Terminal
+            </label>
+            <select
+              value={form.terminal_id || ''}
+              onChange={(e) => handleTerminalChange(e.target.value)}
+              className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
+            >
+              <option value="">Multi-Terminal / Flex Pool</option>
+              {terminals.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} — {t.city}, {t.state} {!t.is_active ? '(Inactive)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+              Terminal Location Display Label
+            </label>
+            <input
+              type="text"
+              required
+              value={form.terminal_location}
+              onChange={(e) => setForm({ ...form, terminal_location: e.target.value })}
               className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
             />
           </div>
@@ -250,7 +315,7 @@ export function JobsManagerClient({ initialJobs, isAdmin }: JobsManagerClientPro
 
         <div>
           <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-            Standard Harrisburg Disclaimer Copy
+            Standard Operational Schedule Disclaimer Copy
           </label>
           <textarea
             rows={2}
@@ -276,22 +341,22 @@ export function JobsManagerClient({ initialJobs, isAdmin }: JobsManagerClientPro
         <div className="grid gap-4 sm:grid-cols-3">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-              Pay Details (Owner-Supplied Only)
+              Pay Details (Owner Confirmation)
             </label>
             <textarea
-              rows={2}
+              rows={3}
               value={form.pay_summary || ''}
               onChange={(e) => setForm({ ...form, pay_summary: e.target.value })}
-              placeholder="Leave blank until owner supplies exact wording"
+              placeholder="Pending confirmation until owner approval"
               className="mt-1 w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-xs"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-              Benefits (Owner-Supplied Only)
+              Benefits (Owner Confirmation)
             </label>
             <textarea
-              rows={2}
+              rows={3}
               value={form.benefits_summary || ''}
               onChange={(e) => setForm({ ...form, benefits_summary: e.target.value })}
               placeholder="Leave blank until owner supplies exact wording"
@@ -300,10 +365,10 @@ export function JobsManagerClient({ initialJobs, isAdmin }: JobsManagerClientPro
           </div>
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
-              Qualifications (Owner-Supplied Only)
+              Qualifications (Owner Confirmation)
             </label>
             <textarea
-              rows={2}
+              rows={3}
               value={form.qualifications_summary || ''}
               onChange={(e) => setForm({ ...form, qualifications_summary: e.target.value })}
               placeholder="Leave blank until owner supplies exact wording"
@@ -321,7 +386,7 @@ export function JobsManagerClient({ initialJobs, isAdmin }: JobsManagerClientPro
               onChange={(e) => setForm({ ...form, details_owner_approved: e.target.checked })}
               className="h-4 w-4 accent-[#200C78]"
             />
-            <span>Owner Approved Pay, Benefits &amp; Qualifications for Public Display</span>
+            <span>Owner Approved Compensation &amp; Details for Production Public Display</span>
           </label>
           <div className="flex items-center gap-2">
             <span className="text-xs text-[#5C586E]">Sort Order</span>

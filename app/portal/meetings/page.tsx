@@ -15,7 +15,7 @@ export default async function PortalMeetingsPage() {
     <div className="space-y-6">
       <div className="border-b border-[#DDD9CF] pb-4">
         <p className="font-mono text-xs uppercase text-[#5C586E]">
-          Harrisburg Terminal 170 · Scheduled Briefings &amp; Remote Reviews
+          Terminals 170 &amp; 176 · Scheduled Briefings &amp; Remote Reviews
         </p>
         <h1 className="font-display-italic mt-1 text-3xl uppercase text-[#200C78]">
           Safety Meetings

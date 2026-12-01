@@ -1,8 +1,14 @@
 import { requireRole } from '@/lib/auth/guards';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import {
+  firstQueryErrorMessage,
+  MISSING_SUPABASE_SECRET_ERROR,
+} from '@/lib/supabase/admin-errors';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import {
   DriversManagerClient,
   type AdminDriverRow,
+  type AdminDriverTerminalOption,
 } from '@/components/admin/DriversManagerClient';
 
 export const dynamic = 'force-dynamic';
@@ -12,28 +18,41 @@ export default async function AdminDriversPage() {
   const admin = createSupabaseAdminClient();
 
   let drivers: AdminDriverRow[] = [];
+  let terminals: AdminDriverTerminalOption[] = [];
+  let queryError: string | null = admin ? null : MISSING_SUPABASE_SECRET_ERROR;
 
   if (admin) {
-    const [{ data: driverRows }, { data: moduleRows }, { data: progressRows }] = await Promise.all([
+    const [driversRes, modulesRes, progressRes, terminalsRes] = await Promise.all([
       admin
         .from('drivers')
         .select(
-          'id, employee_code, terminal, hire_date, disabled_at, disabled_reason, profiles(email, full_name, account_status)'
+          'id, employee_code, terminal, terminal_id, hire_date, disabled_at, disabled_reason, profiles(email, full_name, account_status)'
         )
         .order('created_at', { ascending: false }),
       admin.from('modules').select('id'),
       admin.from('progress').select('driver_id, status'),
+      admin
+        .from('terminals')
+        .select('id, code, name, city, state, is_active')
+        .order('sort_order', { ascending: true }),
     ]);
 
-    const totalModulesCount = moduleRows?.length ?? 6;
+    queryError = firstQueryErrorMessage(
+      [driversRes.error, modulesRes.error, progressRes.error, terminalsRes.error],
+      'Unable to load drivers roster'
+    );
+
+    terminals = (terminalsRes.data as AdminDriverTerminalOption[] | null) ?? [];
+
+    const totalModulesCount = modulesRes.data?.length ?? 6;
     const completedByDriver = new Map<string, number>();
-    for (const p of progressRows ?? []) {
+    for (const p of progressRes.data ?? []) {
       if (p.status === 'completed' || p.status === 'verified') {
         completedByDriver.set(p.driver_id, (completedByDriver.get(p.driver_id) ?? 0) + 1);
       }
     }
 
-    drivers = (driverRows ?? []).map((row) => {
+    drivers = (driversRes.data ?? []).map((row) => {
       const pRaw = row.profiles as unknown as
         | { email?: string; full_name?: string; account_status?: string }
         | Array<{ email?: string; full_name?: string; account_status?: string }>
@@ -43,6 +62,7 @@ export default async function AdminDriversPage() {
         id: row.id,
         employee_code: row.employee_code,
         terminal: row.terminal,
+        terminal_id: row.terminal_id ?? null,
         hire_date: row.hire_date,
         disabled_at: row.disabled_at,
         disabled_reason: row.disabled_reason,
@@ -62,12 +82,19 @@ export default async function AdminDriversPage() {
           Drivers Roster &amp; Portal Access
         </h1>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Manage Harrisburg Terminal 170 driver roster metadata, assign onboarding modules, and
-          disable/revoke portal sessions immediately when needed.
+          Manage driver roster metadata, terminal assignments, onboarding module assignments, and
+          immediate portal access revocation.
         </p>
       </div>
 
-      <DriversManagerClient drivers={drivers} />
+      {queryError ? (
+        <DatabaseQueryErrorAlert
+          title="Unable to load drivers roster"
+          message={queryError}
+        />
+      ) : (
+        <DriversManagerClient drivers={drivers} terminals={terminals} />
+      )}
     </div>
   );
 }

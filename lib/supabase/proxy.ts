@@ -22,6 +22,15 @@ const NO_STORE_PREFIXES = [
   '/forbidden',
 ];
 
+const AUTH_SESSION_PREFIXES = [
+  '/portal',
+  '/recruiter',
+  '/admin',
+  '/api/portal',
+  '/api/recruiter',
+  '/api/admin',
+];
+
 const BASE64_PREFIX = 'base64-';
 const MAX_CHUNK_SIZE = 3180;
 const REFRESH_LEEWAY_SECONDS = 60;
@@ -212,9 +221,15 @@ export async function updateSession(rawRequest: NextRequest | Request) {
 
   applySecurityHeaders(response);
 
-  // Skip middleware auth refresh for auth API endpoints, token activation/reset routes, or unconfigured environments
+  // Only refresh auth cookies on routes that read the authenticated session
+  const requiresSessionRefresh =
+    pathname === '/auth' ||
+    pathname.startsWith('/auth/mfa') ||
+    AUTH_SESSION_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+
   const skipAuthRefresh =
     !hasSupabaseConfig() ||
+    !requiresSessionRefresh ||
     pathname.startsWith('/api/auth/') ||
     pathname.startsWith('/auth/setup') ||
     pathname.startsWith('/auth/forgot-password') ||
@@ -316,7 +331,26 @@ export async function updateSession(rawRequest: NextRequest | Request) {
       refreshed.expires_at = Math.floor(Date.now() / 1000) + expiresIn;
     }
 
-    const encodedPayload = BASE64_PREFIX + encodeBase64Url(JSON.stringify(refreshed));
+    const compactSession: StoredSessionPayload = {
+      access_token: refreshed.access_token,
+      refresh_token: refreshed.refresh_token,
+      token_type: refreshed.token_type,
+      expires_in: refreshed.expires_in,
+      expires_at: refreshed.expires_at,
+    };
+    if (refreshed.user && typeof refreshed.user === 'object') {
+      const u = refreshed.user as Record<string, unknown>;
+      compactSession.user = {
+        id: u.id,
+        aud: u.aud,
+        role: u.role,
+        email: u.email,
+        app_metadata: u.app_metadata,
+        user_metadata: u.user_metadata,
+      };
+    }
+
+    const encodedPayload = BASE64_PREFIX + encodeBase64Url(JSON.stringify(compactSession));
     const nextChunks = createCookieChunks(cookieGroup.key, encodedPayload);
     const nextNames = new Set(nextChunks.map((c) => c.name));
     const staleNames = cookieGroup.existingNames.filter((name) => !nextNames.has(name));

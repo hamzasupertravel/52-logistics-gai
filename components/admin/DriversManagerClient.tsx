@@ -5,10 +5,20 @@ import { useRouter } from 'next/navigation';
 import { Ban, CheckCircle2, ClipboardCheck, Save } from 'lucide-react';
 import { toast } from 'sonner';
 
+export interface AdminDriverTerminalOption {
+  id: string;
+  code: string;
+  name: string;
+  city: string;
+  state: string;
+  is_active: boolean;
+}
+
 export interface AdminDriverRow {
   id: string;
   employee_code: string | null;
   terminal: string;
+  terminal_id: string | null;
   hire_date: string | null;
   disabled_at: string | null;
   disabled_reason: string | null;
@@ -19,13 +29,31 @@ export interface AdminDriverRow {
   totalModulesCount: number;
 }
 
-export function DriversManagerClient({ drivers }: { drivers: AdminDriverRow[] }) {
+export function DriversManagerClient({
+  drivers,
+  terminals,
+}: {
+  drivers: AdminDriverRow[];
+  terminals: AdminDriverTerminalOption[];
+}) {
   const router = useRouter();
+  const [terminalFilter, setTerminalFilter] = useState<string>('all');
+
+  const visibleDrivers =
+    terminalFilter === 'all'
+      ? drivers
+      : drivers.filter((d) => d.terminal_id === terminalFilter);
+
   const [selectedId, setSelectedId] = useState(drivers[0]?.id || '');
-  const selected = drivers.find((d) => d.id === selectedId) || drivers[0];
+  const selected =
+    visibleDrivers.find((d) => d.id === selectedId) ||
+    visibleDrivers[0] ||
+    drivers.find((d) => d.id === selectedId) ||
+    drivers[0];
 
   const [employeeCode, setEmployeeCode] = useState(selected?.employee_code || '');
   const [hireDate, setHireDate] = useState(selected?.hire_date || '');
+  const [terminalId, setTerminalId] = useState(selected?.terminal_id || '');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -33,6 +61,7 @@ export function DriversManagerClient({ drivers }: { drivers: AdminDriverRow[] })
     setSelectedId(d.id);
     setEmployeeCode(d.employee_code || '');
     setHireDate(d.hire_date || '');
+    setTerminalId(d.terminal_id || '');
     setReason('');
   }
 
@@ -46,6 +75,11 @@ export function DriversManagerClient({ drivers }: { drivers: AdminDriverRow[] })
     }
     setBusy(true);
     try {
+      const matchedTerm = terminals.find((t) => t.id === terminalId);
+      const terminalLabel = matchedTerm
+        ? `${matchedTerm.name} – ${matchedTerm.city}, ${matchedTerm.state}`
+        : selected.terminal;
+
       const res = await fetch('/api/admin/drivers', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -54,7 +88,8 @@ export function DriversManagerClient({ drivers }: { drivers: AdminDriverRow[] })
           action,
           employeeCode: employeeCode || null,
           hireDate: hireDate || null,
-          terminal: selected.terminal,
+          terminalId: terminalId || null,
+          terminal: terminalLabel,
           reason: reason.trim() || undefined,
         }),
       });
@@ -81,7 +116,7 @@ export function DriversManagerClient({ drivers }: { drivers: AdminDriverRow[] })
       <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
         <h2 className="text-base font-bold text-[#0E0B1F]">No Driver Accounts Yet</h2>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Invite drivers under Users &amp; Roles to provision Harrisburg Driver Portal accounts.
+          Invite drivers under Users &amp; Roles to provision 52 Logistics Driver Portal accounts.
         </p>
       </div>
     );
@@ -90,13 +125,26 @@ export function DriversManagerClient({ drivers }: { drivers: AdminDriverRow[] })
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-5 border border-[#DDD9CF] bg-[#FFFFFF]">
-        <div className="border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
-            Driver Roster ({drivers.length})
+            Driver Roster ({visibleDrivers.length})
           </h2>
+          <select
+            aria-label="Filter drivers by terminal"
+            value={terminalFilter}
+            onChange={(e) => setTerminalFilter(e.target.value)}
+            className="border border-[#DDD9CF] bg-[#FFFFFF] px-2 py-1 text-xs text-[#0E0B1F]"
+          >
+            <option value="all">All Terminals</option>
+            {terminals.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} ({t.city})
+              </option>
+            ))}
+          </select>
         </div>
         <div className="divide-y divide-[#DDD9CF]">
-          {drivers.map((d) => (
+          {visibleDrivers.map((d) => (
             <button
               key={d.id}
               type="button"
@@ -113,6 +161,13 @@ export function DriversManagerClient({ drivers }: { drivers: AdminDriverRow[] })
                   }`}
                 >
                   {d.email} {d.employee_code ? `· #${d.employee_code}` : ''}
+                </p>
+                <p
+                  className={`truncate text-[11px] ${
+                    selected?.id === d.id ? 'text-[#DDD9CF]' : 'text-[#5C586E]'
+                  }`}
+                >
+                  {d.terminal}
                 </p>
               </div>
               <div className="text-right shrink-0">
@@ -148,7 +203,7 @@ export function DriversManagerClient({ drivers }: { drivers: AdminDriverRow[] })
             <p className="text-xs text-[#5C586E]">{selected.email}</p>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
                 Employee / Driver Code
@@ -171,6 +226,23 @@ export function DriversManagerClient({ drivers }: { drivers: AdminDriverRow[] })
                 onChange={(e) => setHireDate(e.target.value)}
                 className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 font-mono text-sm"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+                Assigned Terminal
+              </label>
+              <select
+                value={terminalId}
+                onChange={(e) => setTerminalId(e.target.value)}
+                className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
+              >
+                <option value="">Unassigned / Preserve Label</option>
+                {terminals.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} — {t.city}, {t.state} {!t.is_active ? '(Inactive)' : ''}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

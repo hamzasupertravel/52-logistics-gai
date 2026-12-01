@@ -20,6 +20,7 @@ export async function GET(request: NextRequest) {
   const format = url.searchParams.get('format') === 'pdf' ? 'pdf' : 'csv';
   const statusFilter = url.searchParams.get('status') || '';
   const jobId = url.searchParams.get('jobId') || '';
+  const terminalId = url.searchParams.get('terminalId') || '';
   const q = (url.searchParams.get('q') || '').trim();
   const from = url.searchParams.get('from') || '';
   const to = url.searchParams.get('to') || '';
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
   let query = admin
     .from('applications')
     .select(
-      'id, reference_number, applicant_name, preferred_name, email, mobile_phone, city, state, zip, status, submitted_at, created_at, qualification_flags, has_missing_items, jobs(title, days_schedule), fadv_handoffs(handoff_status, external_case_id), assigned:profiles!applications_assigned_recruiter_id_fkey(full_name)'
+      'id, reference_number, applicant_name, preferred_name, email, mobile_phone, city, state, zip, status, submitted_at, created_at, qualification_flags, has_missing_items, is_flex, terminal_id, jobs(title, days_schedule), terminals(name, code), fadv_handoffs(handoff_status, external_case_id), assigned:profiles!applications_assigned_recruiter_id_fkey(full_name)'
     )
     .order('created_at', { ascending: false })
     .limit(500);
@@ -38,6 +39,9 @@ export async function GET(request: NextRequest) {
   }
   if (jobId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId)) {
     query = query.eq('job_id', jobId);
+  }
+  if (terminalId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(terminalId)) {
+    query = query.eq('terminal_id', terminalId);
   }
   if (from && /^\d{4}-\d{2}-\d{2}$/.test(from)) {
     query = query.gte('created_at', `${from}T00:00:00.000Z`);
@@ -73,7 +77,9 @@ export async function GET(request: NextRequest) {
     created_at: string;
     qualification_flags: unknown;
     has_missing_items: boolean;
+    is_flex?: boolean;
     jobs: { title?: string; days_schedule?: string } | { title?: string; days_schedule?: string }[] | null;
+    terminals: { name?: string; code?: string } | { name?: string; code?: string }[] | null;
     fadv_handoffs:
       | { handoff_status?: string; external_case_id?: string | null }
       | { handoff_status?: string; external_case_id?: string | null }[]
@@ -83,6 +89,7 @@ export async function GET(request: NextRequest) {
 
   const normalizedRows = ((rows ?? []) as unknown as ExportRow[]).map((r) => {
     const jobObj = Array.isArray(r.jobs) ? r.jobs[0] : r.jobs;
+    const termObj = Array.isArray(r.terminals) ? r.terminals[0] : r.terminals;
     const fadvObj = Array.isArray(r.fadv_handoffs) ? r.fadv_handoffs[0] : r.fadv_handoffs;
     const assignedObj = Array.isArray(r.assigned) ? r.assigned[0] : r.assigned;
     const flags = Array.isArray(r.qualification_flags)
@@ -92,6 +99,7 @@ export async function GET(request: NextRequest) {
     return {
       referenceNumber: r.reference_number,
       opening: jobObj?.title ? `${jobObj.title} (${jobObj.days_schedule || ''})` : 'Unassigned',
+      terminal: termObj?.name ? `${termObj.name} (${termObj.code || ''})` : r.is_flex ? 'Flex (Multi/Any)' : 'Unassigned',
       applicantName: r.applicant_name || 'Draft',
       preferredName: r.preferred_name || '',
       email: r.email || '',
@@ -117,7 +125,7 @@ export async function GET(request: NextRequest) {
     metadata: {
       format,
       rowCount: normalizedRows.length,
-      filters: { status: statusFilter || 'all', jobId: jobId || 'all', q, from, to },
+      filters: { status: statusFilter || 'all', jobId: jobId || 'all', terminalId: terminalId || 'all', q, from, to },
       excludedVoluntaryDemographics: true,
     },
     ip,
@@ -129,6 +137,7 @@ export async function GET(request: NextRequest) {
     const headers = [
       'Reference Number',
       'Opening',
+      'Terminal',
       'Applicant Name',
       'Preferred Name',
       'Email',
@@ -149,6 +158,7 @@ export async function GET(request: NextRequest) {
         [
           row.referenceNumber,
           row.opening,
+          row.terminal,
           row.applicantName,
           row.preferredName,
           row.email,

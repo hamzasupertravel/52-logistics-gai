@@ -7,10 +7,15 @@ import {
 } from '@/lib/env';
 import { evaluateAllLaunchGates } from '@/lib/admin/launch-gates';
 import type { AdminReportResult, AdminReportType } from '@/lib/admin/reports';
+import {
+  firstQueryErrorMessage,
+  MISSING_SUPABASE_SECRET_ERROR,
+} from '@/lib/supabase/admin-errors';
 
 export async function getLaunchChecklistEvaluation() {
   const admin = createSupabaseAdminClient();
   const environment: 'staging' | 'production' = isStaging() ? 'staging' : 'production';
+  let queryError: string | null = admin ? null : MISSING_SUPABASE_SECRET_ERROR;
 
   const settingsMap: Record<string, { verified: boolean; value: Record<string, unknown> }> = {};
 
@@ -40,16 +45,16 @@ export async function getLaunchChecklistEvaluation() {
 
   if (admin) {
     const [
-      { data: settings },
-      { data: jobs },
-      { data: pages },
-      { data: media },
-      { data: modules },
-      { data: handbooks },
-      { data: safety },
-      { data: systems },
-      { data: socials },
-      { data: emailTpls },
+      settingsRes,
+      jobsRes,
+      pagesRes,
+      mediaRes,
+      modulesRes,
+      handbooksRes,
+      safetyRes,
+      systemsRes,
+      socialsRes,
+      emailTplsRes,
     ] = await Promise.all([
       admin.from('settings').select('key, verified, value'),
       admin.from('jobs').select('status, details_owner_approved'),
@@ -64,6 +69,33 @@ export async function getLaunchChecklistEvaluation() {
       admin.from('social_links').select('is_active, owner_approved, last_check_status'),
       admin.from('email_templates').select('is_active, owner_approved'),
     ]);
+
+    queryError = firstQueryErrorMessage(
+      [
+        settingsRes.error,
+        jobsRes.error,
+        pagesRes.error,
+        mediaRes.error,
+        modulesRes.error,
+        handbooksRes.error,
+        safetyRes.error,
+        systemsRes.error,
+        socialsRes.error,
+        emailTplsRes.error,
+      ],
+      'Unable to evaluate launch checklist database records'
+    );
+
+    const settings = settingsRes.data;
+    const jobs = jobsRes.data;
+    const pages = pagesRes.data;
+    const media = mediaRes.data;
+    const modules = modulesRes.data;
+    const handbooks = handbooksRes.data;
+    const safety = safetyRes.data;
+    const systems = systemsRes.data;
+    const socials = socialsRes.data;
+    const emailTpls = emailTplsRes.data;
 
     for (const s of settings ?? []) {
       settingsMap[s.key] = {
@@ -174,31 +206,77 @@ export async function getLaunchChecklistEvaluation() {
     environment,
     smtpConfigured: hasSmtpConfig(),
     evaluation,
+    queryError,
   };
 }
 
-export async function generateAdminReport(type: AdminReportType): Promise<AdminReportResult> {
+export async function generateAdminReport(
+  type: AdminReportType,
+  terminalId?: string | null
+): Promise<AdminReportResult> {
   const admin = createSupabaseAdminClient();
   const generatedAt = new Date().toISOString();
+  const normalizedTerminalId = terminalId && terminalId !== 'all' ? terminalId : null;
 
   if (!admin) {
     return {
       type,
       title: 'Database Unavailable',
-      description: 'Supabase admin client is not configured.',
+      description: MISSING_SUPABASE_SECRET_ERROR,
       generatedAt,
       columns: ['Status'],
       rows: [['Unavailable']],
       highlights: [],
+      error: MISSING_SUPABASE_SECRET_ERROR,
     };
   }
 
+  let terminalFilterLabel = 'All Terminals';
+  if (normalizedTerminalId) {
+    const { data: termRow, error: termErr } = await admin
+      .from('terminals')
+      .select('code, name, city')
+      .eq('id', normalizedTerminalId)
+      .maybeSingle();
+    if (termErr) {
+      return {
+        type,
+        title: 'Report Query Failed',
+        description: `Unable to load terminal scope: ${termErr.message}`,
+        generatedAt,
+        columns: ['Status'],
+        rows: [['Error']],
+        highlights: [],
+        error: `Unable to load terminal scope: ${termErr.message}`,
+      };
+    }
+    if (termRow) {
+      terminalFilterLabel = `${termRow.name} (${termRow.city})`;
+    }
+  }
+
   if (type === 'applications') {
-    const { data: apps } = await admin
+    let query = admin
       .from('applications')
-      .select('reference_number, applicant_name, status, source, submitted_at, created_at, jobs(title)')
+      .select('reference_number, applicant_name, status, source, submitted_at, created_at, terminal_id, jobs(title), terminals(name, code)')
       .order('created_at', { ascending: false })
       .limit(500);
+    if (normalizedTerminalId) {
+      query = query.eq('terminal_id', normalizedTerminalId);
+    }
+    const { data: apps, error: appsErr } = await query;
+    if (appsErr) {
+      return {
+        type,
+        title: 'Completed Applications Report',
+        description: `Unable to load applications report: ${appsErr.message}`,
+        generatedAt,
+        columns: ['Status'],
+        rows: [['Error']],
+        highlights: [],
+        error: `Unable to load applications report: ${appsErr.message}`,
+      };
+    }
 
     const list = apps ?? [];
     const submittedCount = list.filter((a) => Boolean(a.submitted_at)).length;
@@ -207,22 +285,26 @@ export async function generateAdminReport(type: AdminReportType): Promise<AdminR
     return {
       type,
       title: 'Completed Applications Report',
-      description: 'Applications submitted across website and mobile recruiting workflows (Harrisburg Terminal 170).',
+      description: `Applications submitted across website and mobile recruiting workflows (${terminalFilterLabel}).`,
       generatedAt,
-      columns: ['Reference #', 'Applicant', 'Position', 'Source', 'Status', 'Submitted At'],
+      columns: ['Reference #', 'Applicant', 'Position', 'Terminal', 'Source', 'Status', 'Submitted At'],
       rows: list.map((a) => {
         const jobRaw = a.jobs as unknown as { title?: string } | { title?: string }[] | null;
         const job = Array.isArray(jobRaw) ? jobRaw[0] : jobRaw;
+        const termRaw = a.terminals as unknown as { name?: string; code?: string } | { name?: string; code?: string }[] | null;
+        const term = Array.isArray(termRaw) ? termRaw[0] : termRaw;
         return [
           a.reference_number,
           a.applicant_name || 'Draft / Anonymous',
           job?.title || 'General Opening',
+          term?.name || 'Multi / Unassigned',
           a.source || 'website',
           a.status,
           a.submitted_at ? new Date(a.submitted_at).toISOString().slice(0, 10) : 'Incomplete',
         ];
       }),
       highlights: [
+        { label: 'Scope', value: terminalFilterLabel },
         { label: 'Total Records', value: String(list.length) },
         { label: 'Completed Submissions', value: String(submittedCount) },
         { label: 'Hired', value: String(hiredCount) },
@@ -231,18 +313,41 @@ export async function generateAdminReport(type: AdminReportType): Promise<AdminR
   }
 
   if (type === 'recruiter_processing') {
-    const [{ data: apps }, { data: history }] = await Promise.all([
-      admin
-        .from('applications')
-        .select('id, reference_number, applicant_name, status, submitted_at, updated_at')
-        .not('submitted_at', 'is', null)
-        .order('submitted_at', { ascending: false })
-        .limit(500),
+    let appQuery = admin
+      .from('applications')
+      .select('id, reference_number, applicant_name, status, submitted_at, updated_at, terminal_id')
+      .not('submitted_at', 'is', null)
+      .order('submitted_at', { ascending: false })
+      .limit(500);
+    if (normalizedTerminalId) {
+      appQuery = appQuery.eq('terminal_id', normalizedTerminalId);
+    }
+
+    const [appsRes, historyRes] = await Promise.all([
+      appQuery,
       admin
         .from('status_history')
         .select('application_id, to_status, created_at')
         .order('created_at', { ascending: true }),
     ]);
+    const procErr = firstQueryErrorMessage(
+      [appsRes.error, historyRes.error],
+      'Unable to load recruiter processing report'
+    );
+    if (procErr) {
+      return {
+        type,
+        title: 'Recruiter Processing Time Report',
+        description: procErr,
+        generatedAt,
+        columns: ['Status'],
+        rows: [['Error']],
+        highlights: [],
+        error: procErr,
+      };
+    }
+    const apps = appsRes.data;
+    const history = historyRes.data;
 
     const firstReviewByApp = new Map<string, string>();
     const decisionByApp = new Map<string, string>();
@@ -305,16 +410,36 @@ export async function generateAdminReport(type: AdminReportType): Promise<AdminR
   }
 
   if (type === 'fadv_handoffs') {
-    const { data: handoffs } = await admin
+    const { data: handoffs, error: handoffErr } = await admin
       .from('fadv_handoffs')
       .select(
-        'handoff_status, invited_at, external_case_id, last_check_at, next_check_date, checklist, applications(reference_number, applicant_name, status)'
+        'handoff_status, invited_at, external_case_id, last_check_at, next_check_date, checklist, applications(reference_number, applicant_name, status, terminal_id)'
       )
       .order('updated_at', { ascending: false })
       .limit(500);
+    if (handoffErr) {
+      return {
+        type,
+        title: 'First Advantage Handoff & Check Cadence Report',
+        description: `Unable to load First Advantage handoffs report: ${handoffErr.message}`,
+        generatedAt,
+        columns: ['Status'],
+        rows: [['Error']],
+        highlights: [],
+        error: `Unable to load First Advantage handoffs report: ${handoffErr.message}`,
+      };
+    }
 
     const nowDate = new Date().toISOString().slice(0, 10);
-    const list = handoffs ?? [];
+    const list = (handoffs ?? []).filter((h) => {
+      if (!normalizedTerminalId) return true;
+      const appRaw = h.applications as unknown as
+        | { terminal_id?: string | null }
+        | Array<{ terminal_id?: string | null }>
+        | null;
+      const app = Array.isArray(appRaw) ? appRaw[0] : appRaw;
+      return app?.terminal_id === normalizedTerminalId;
+    });
     const overdueChecks = list.filter(
       (h) => h.next_check_date && h.next_check_date < nowDate && h.handoff_status !== 'closed'
     ).length;
@@ -349,11 +474,37 @@ export async function generateAdminReport(type: AdminReportType): Promise<AdminR
   }
 
   if (type === 'academy_completion') {
-    const [{ data: drivers }, { data: modules }, { data: progress }] = await Promise.all([
-      admin.from('drivers').select('id, employee_code, terminal, profiles(full_name, email, account_status)'),
+    let driversQuery = admin
+      .from('drivers')
+      .select('id, employee_code, terminal, terminal_id, profiles(full_name, email, account_status)');
+    if (normalizedTerminalId) {
+      driversQuery = driversQuery.eq('terminal_id', normalizedTerminalId);
+    }
+
+    const [driversRes, modulesRes, progressRes] = await Promise.all([
+      driversQuery,
       admin.from('modules').select('id, module_number, title, approval_state').order('sort_order', { ascending: true }),
       admin.from('progress').select('driver_id, module_id, status'),
     ]);
+    const academyErr = firstQueryErrorMessage(
+      [driversRes.error, modulesRes.error, progressRes.error],
+      'Unable to load Driver Academy completion report'
+    );
+    if (academyErr) {
+      return {
+        type,
+        title: 'Driver Academy Completion Rates Report',
+        description: academyErr,
+        generatedAt,
+        columns: ['Status'],
+        rows: [['Error']],
+        highlights: [],
+        error: academyErr,
+      };
+    }
+    const drivers = driversRes.data;
+    const modules = modulesRes.data;
+    const progress = progressRes.data;
 
     const progressMap = new Map<string, string>();
     for (const p of progress ?? []) {
@@ -383,6 +534,7 @@ export async function generateAdminReport(type: AdminReportType): Promise<AdminR
         prof?.full_name || prof?.email || 'Driver',
         prof?.email || '',
         d.employee_code || 'Unassigned',
+        d.terminal || 'Unassigned',
         prof?.account_status || 'active',
         `${completed}/${totalMods}`,
         `${verified}/${totalMods}`,
@@ -396,12 +548,13 @@ export async function generateAdminReport(type: AdminReportType): Promise<AdminR
     return {
       type,
       title: 'Driver Academy Completion Rates Report',
-      description: 'Per-driver progress and management verification across all 6 Driver Academy modules.',
+      description: `Per-driver progress and management verification across all 6 Driver Academy modules (${terminalFilterLabel}).`,
       generatedAt,
-      columns: ['Driver Name', 'Email', 'Employee Code', 'Account Status', 'Completed', 'Verified', 'Completion %'],
+      columns: ['Driver Name', 'Email', 'Employee Code', 'Terminal', 'Account Status', 'Completed', 'Verified', 'Completion %'],
       rows,
       highlights: [
-        { label: 'Active Roster Drivers', value: String(rows.length) },
+        { label: 'Scope', value: terminalFilterLabel },
+        { label: 'Roster Drivers', value: String(rows.length) },
         { label: 'Overall Completion Rate', value: `${overallPct}%` },
       ],
     };
@@ -409,14 +562,21 @@ export async function generateAdminReport(type: AdminReportType): Promise<AdminR
 
   // overdue_compliance
   const nowIso = new Date().toISOString();
+  let complianceDriversQuery = admin
+    .from('drivers')
+    .select('id, disabled_at, terminal_id, profiles(full_name, email, account_status)');
+  if (normalizedTerminalId) {
+    complianceDriversQuery = complianceDriversQuery.eq('terminal_id', normalizedTerminalId);
+  }
+
   const [
-    { data: drivers },
-    { data: currentHandbook },
-    { data: announcements },
-    { data: acks },
-    { data: attendance },
+    driversRes,
+    currentHandbookRes,
+    announcementsRes,
+    acksRes,
+    attendanceRes,
   ] = await Promise.all([
-    admin.from('drivers').select('id, disabled_at, profiles(full_name, email, account_status)'),
+    complianceDriversQuery,
     admin
       .from('handbook_versions')
       .select('id, version_label, title')
@@ -434,6 +594,35 @@ export async function generateAdminReport(type: AdminReportType): Promise<AdminR
       .select('driver_id, state, safety_meetings(title, due_date)')
       .in('state', ['assigned', 'viewed', 'overdue']),
   ]);
+  const complianceErr = firstQueryErrorMessage(
+    [
+      driversRes.error,
+      currentHandbookRes.error,
+      announcementsRes.error,
+      acksRes.error,
+      attendanceRes.error,
+    ],
+    'Unable to load overdue compliance report'
+  );
+  if (complianceErr) {
+    return {
+      type,
+      title: 'Overdue Acknowledgements & Safety Meetings Report',
+      description: complianceErr,
+      generatedAt,
+      columns: ['Status'],
+      rows: [['Error']],
+      highlights: [],
+      error: complianceErr,
+    };
+  }
+  const drivers = driversRes.data;
+  const currentHandbook = currentHandbookRes.data;
+  const announcements = announcementsRes.data;
+  const acks = acksRes.data;
+  const attendance = attendanceRes.data;
+
+  const driverIdSet = new Set((drivers ?? []).map((d) => d.id));
 
   const ackSet = new Set<string>();
   for (const a of acks ?? []) {
@@ -479,6 +668,7 @@ export async function generateAdminReport(type: AdminReportType): Promise<AdminR
   }
 
   for (const att of attendance ?? []) {
+    if (normalizedTerminalId && !driverIdSet.has(att.driver_id)) continue;
     const mRaw = att.safety_meetings as unknown as
       | { title?: string; due_date?: string | null }
       | Array<{ title?: string; due_date?: string | null }>

@@ -2,10 +2,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowRight, ExternalLink, Mail, MapPin, ShieldAlert } from 'lucide-react';
 import { SplitHeadline } from '@/components/motion/MotionPrimitives';
+import { APPROVED_CONTACT_COPY } from '@/lib/public/approved-copy';
 import {
   getPublicPageBlocks,
   getPublicSiteSettings,
   getPublicSocialLinks,
+  getPublicTerminals,
 } from '@/lib/public/content';
 import { buildPublicMetadata } from '@/lib/public/seo';
 
@@ -15,29 +17,27 @@ export async function generateMetadata(): Promise<Metadata> {
     title: page?.title || 'Contact 52 Logistics, Inc. | Recruiting & Office',
     description:
       page?.meta_description ||
-      'Contact 52 Logistics, Inc. recruiting or office staff for Harrisburg Terminal 170 inquiries.',
+      'Contact 52 Logistics, Inc. recruiting or office staff for Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA) inquiries.',
     path: '/contact',
   });
 }
 
-const DEFAULT_CONTACT_COPY =
-  'For recruiting questions, application assistance, or information about current openings, contact recruiting@52logisticsinc.com. For general company matters, contact office@52logisticsinc.com. Do not email Social Security numbers, driver’s-license images, background-check documents, drug-testing records, medical details, passwords, or gate-access information.';
-
 export default async function ContactPage() {
-  const [{ blocks }, settings, socialLinks] = await Promise.all([
+  const [{ blocks }, settings, socialLinks, terminals] = await Promise.all([
     getPublicPageBlocks('contact'),
     getPublicSiteSettings(),
     getPublicSocialLinks(),
+    getPublicTerminals(),
   ]);
 
-  const mainCopy = blocks.main_copy?.body || DEFAULT_CONTACT_COPY;
+  const mainCopy = blocks.main_copy?.body || APPROVED_CONTACT_COPY;
 
   return (
     <div>
       <section className="border-b border-[#DDD9CF] bg-[#FFFFFF]">
         <div className="mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
           <p className="text-xs font-semibold uppercase tracking-widest text-[#B34100]">
-            Direct Company Directory · Harrisburg, PA
+            Direct Company Directory · Terminals 170 &amp; 176 (PA)
           </p>
           <SplitHeadline
             as="h1"
@@ -54,7 +54,7 @@ export default async function ContactPage() {
 
       <section className="mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-          {/* Left: Official Contact Channels & Address Status */}
+          {/* Left: Official Contact Channels & Multi-Terminal Addresses */}
           <div className="space-y-6 lg:col-span-7">
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <article className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
@@ -66,8 +66,8 @@ export default async function ContactPage() {
                   Applications &amp; Open Positions
                 </h2>
                 <p className="mt-2 text-sm text-[#5C586E]">
-                  For recruiting questions, application assistance, or information about current
-                  Harrisburg openings.
+                  For recruiting questions, application assistance, Flex availability, or current
+                  Terminal 170 &amp; 176 openings.
                 </p>
                 <a
                   href={`mailto:${settings.contacts.recruiting}`}
@@ -98,26 +98,39 @@ export default async function ContactPage() {
               </article>
             </div>
 
-            {/* Operating Base & Pending Address Verification */}
-            <article className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 sm:p-8">
+            {/* Active Operating Terminals & Map Pin Status */}
+            <article className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 sm:p-8 space-y-5">
               <div className="flex items-start gap-3">
                 <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[#F4640C]" aria-hidden="true" />
                 <div>
-                  <h2 className="text-lg font-bold text-[#0E0B1F]">Operating Base &amp; Address</h2>
-                  <p className="mt-1 text-sm font-semibold text-[#200C78]">
-                    {settings.address.terminal}
+                  <h2 className="text-lg font-bold text-[#0E0B1F]">
+                    Operating Terminals &amp; Addresses
+                  </h2>
+                  <p className="mt-1 text-xs text-[#5C586E]">
+                    Interactive map pins remain disabled until each terminal address is verified
+                    by administration.
                   </p>
-                  <p className="mt-2 font-mono text-sm text-[#0E0B1F]">
-                    {settings.address.street}, {settings.address.city}, {settings.address.state}{' '}
-                    {settings.address.zip}
-                  </p>
-                  {!settings.address.verified && (
-                    <p className="mt-2 text-xs text-[#5C586E]">
-                      Owner-supplied address is pending verification before launch. Interactive map
-                      pins remain hidden until the address is verified.
-                    </p>
-                  )}
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {terminals.map((t) => (
+                  <div key={t.id} className="border border-[#DDD9CF] bg-[#F7F6F2] p-4">
+                    <p className="text-sm font-bold text-[#200C78]">
+                      {t.name} ({t.operation_types || 'Operations'})
+                    </p>
+                    <p className="mt-1.5 font-mono text-xs text-[#0E0B1F]">
+                      {t.street}
+                      <br />
+                      {t.city}, {t.state} {t.zip}
+                    </p>
+                    {!t.address_verified && (
+                      <p className="mt-2 text-[11px] font-medium text-[#5C586E]">
+                        Map pin unverified — pin disabled
+                      </p>
+                    )}
+                  </div>
+                ))}
               </div>
             </article>
 
@@ -145,7 +158,7 @@ export default async function ContactPage() {
               ) : (
                 <p className="mt-2 text-sm text-[#5C586E]">
                   No external social accounts are currently published. Verified links appear here and
-                  in the footer only after owner approval in the Admin Console.
+                  in the footer only after verification and owner approval in the Admin Console.
                 </p>
               )}
             </article>

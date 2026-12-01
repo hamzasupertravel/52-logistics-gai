@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowRight, CheckCircle2, MapPin } from 'lucide-react';
+import { ArrowRight, CheckCircle2, MapPin, ShieldCheck } from 'lucide-react';
 import {
   ApplicationToRoadJourney,
   ClipRevealFrame,
@@ -17,47 +17,38 @@ import {
   getPublicPageBlocks,
   getPublicSiteSettings,
   getPublicSocialLinks,
+  getPublicTerminals,
+  shouldShowFlexCopy,
+  VERBATIM_FLEX_COPY,
 } from '@/lib/public/content';
 import {
   buildOrganizationJsonLd,
   buildPublicMetadata,
   serializeJsonLd,
 } from '@/lib/public/seo';
+import {
+  APPROVED_HOME_COPY,
+  APPROVED_WHY_DRIVE_ITEMS,
+} from '@/lib/public/approved-copy';
+import { isStaging } from '@/lib/env';
 
 export async function generateMetadata(): Promise<Metadata> {
   const { page } = await getPublicPageBlocks('home');
   return buildPublicMetadata({
-    title: page?.title || '52 Logistics, Inc. | Harrisburg Linehaul Careers & Driver Operations',
+    title: page?.title || '52 Logistics, Inc. | Driving Careers & Driver Operations',
     description:
-      page?.meta_description ||
-      'Join a professional Harrisburg-based linehaul team built around safety, accountability, reliable equipment, and respect for the people behind every mile.',
+      page?.meta_description || APPROVED_HOME_COPY.heroSupporting,
     path: '/',
   });
 }
-
-const DEFAULT_TRUST_POINTS = [
-  'Harrisburg Terminal 170',
-  'Professional Fleet',
-  'Structured Onboarding',
-  'Safety-First Operations',
-];
-
-const WHY_DRIVE_ITEMS = [
-  'Harrisburg-based operation with clearly published schedules.',
-  'Professional fleet presentation and organized operating standards.',
-  'Structured application, screening handoff, onboarding, and Driver Academy.',
-  'Direct access to required apps, procedures, safety resources, and company contacts.',
-  'Clear acknowledgement and communication records so drivers know what is required.',
-  'A safety-first culture built on accountability, communication, and respect.',
-];
 
 const JOURNEY_STAGES: JourneyStage[] = [
   {
     step: '01',
     title: 'Select Opening',
     summary:
-      'Review the six current Harrisburg Terminal 170 schedules on the Careers dispatch board and select the role that fits your availability.',
-    detail: 'Linehaul URR · P&D URR · Hybrid URR · Spare URR',
+      'Review active schedules across Terminal 170 (Lewisberry) and Terminal 176 (Middletown), or choose the Flex Driver Program on the Careers board.',
+    detail: 'Linehaul URR · Hybrid & P&D URR · Flex Driver Program',
   },
   {
     step: '02',
@@ -89,41 +80,51 @@ const JOURNEY_STAGES: JourneyStage[] = [
   },
   {
     step: '06',
-    title: 'Harrisburg Road',
+    title: 'Active Dispatch',
     summary:
-      'Operate out of FedEx – Harrisburg, Terminal 170 with centralized contacts, safety meeting records, and organized terminal support.',
-    detail: 'FedEx – Harrisburg, Terminal 170',
+      'Operate out of Terminal 170 (Lewisberry, PA) or Terminal 176 (Middletown, PA) with centralized contacts, safety meeting records, and organized support.',
+    detail: 'Terminals 170 & 176 · PA Operations',
   },
 ];
 
 export default async function HomePage() {
-  const [{ blocks }, media, settings, socialLinks] = await Promise.all([
+  const stagingMode = isStaging();
+  const [{ blocks }, careersPageData, media, settings, socialLinks, terminals] = await Promise.all([
     getPublicPageBlocks('home'),
+    getPublicPageBlocks('careers'),
     getApprovedPublicMedia(),
     getPublicSiteSettings(),
     getPublicSocialLinks(),
+    getPublicTerminals(),
   ]);
 
   const heroHeadline =
-    blocks.hero_headline?.body || 'Move Your Career Forward with 52 Logistics.';
+    blocks.hero_headline?.body || APPROVED_HOME_COPY.heroHeadline;
   const heroSupporting =
-    blocks.hero_supporting?.body ||
-    'Join a professional Harrisburg-based linehaul team built around safety, accountability, reliable equipment, and respect for the people behind every mile.';
+    blocks.hero_supporting?.body || APPROVED_HOME_COPY.heroSupporting;
   const trustPointsRaw = blocks.trust_points?.body;
   const trustPoints = trustPointsRaw
     ? trustPointsRaw
-        .split('•')
+        .split(/[•;]/)
         .map((s) => s.trim())
         .filter(Boolean)
-    : DEFAULT_TRUST_POINTS;
+    : [...APPROVED_HOME_COPY.trustPoints];
   const driverRespectCopy =
-    blocks.driver_respect_section?.body ||
-    'At 52 Logistics, drivers are not treated like numbers. We provide clear expectations, organized onboarding, direct access to required resources, and a professional support system designed to help qualified drivers succeed from application through day-to-day operations.';
+    blocks.driver_respect_section?.body || APPROVED_HOME_COPY.driverRespectSection;
   const closingCtaCopy =
-    blocks.closing_cta?.body ||
-    'Ready for your next opportunity? Review the current Harrisburg openings and submit one secure application today.';
+    blocks.closing_cta?.body || APPROVED_HOME_COPY.closingCta;
+  const whyDriveItems = APPROVED_WHY_DRIVE_ITEMS.map(
+    (item) => blocks[item.blockKey]?.body || item.body
+  );
 
-  const orgJsonLd = buildOrganizationJsonLd(settings, socialLinks);
+  const flexBlock = careersPageData.blocks['flex_program'];
+  const flexVisibility = shouldShowFlexCopy({
+    blockApprovalState: flexBlock?.approval_state,
+    settings,
+    stagingMode,
+  });
+
+  const orgJsonLd = buildOrganizationJsonLd(settings, socialLinks, terminals);
 
   return (
     <div>
@@ -147,7 +148,7 @@ export default async function HomePage() {
           <div className="max-w-4xl">
             <div className="mb-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium uppercase tracking-widest text-[#A9A5BA]">
               <MapPin className="h-4 w-4 shrink-0 text-[#F4640C]" aria-hidden="true" />
-              <span>{settings.address.terminal}</span>
+              <span>Terminal 170 (Lewisberry, PA) &amp; Terminal 176 (Middletown, PA)</span>
               <span aria-hidden="true" className="hidden sm:inline">·</span>
               <span>Independent Contracted Service Provider</span>
             </div>
@@ -176,6 +177,13 @@ export default async function HomePage() {
               </MagneticButton>
 
               <Link
+                href="/apply?position=flex-driver-program"
+                className="inline-flex min-h-[48px] items-center gap-2 whitespace-nowrap border border-[#F4640C]/60 px-6 py-3 text-sm font-semibold uppercase tracking-wider text-[#F4640C] transition-colors hover:bg-[#F4640C] hover:text-[#0E0B1F]"
+              >
+                <span>Apply as Flex Driver</span>
+              </Link>
+
+              <Link
                 href="/apply"
                 className="inline-flex min-h-[48px] items-center gap-2 whitespace-nowrap border border-[#F7F6F2]/35 px-6 py-3 text-sm font-semibold uppercase tracking-wider text-[#F7F6F2] transition-colors hover:border-[#F4640C] hover:text-[#F4640C]"
               >
@@ -195,8 +203,8 @@ export default async function HomePage() {
                   priority
                   darkSurface
                   aspectClass="aspect-[16/9] sm:aspect-[21/9]"
-                  slotTitle="Harrisburg Linehaul Fleet"
-                  slotDescription="Wide corridor view of 52 Logistics linehaul tractor-trailer operations out of FedEx – Harrisburg, Terminal 170 (Set A 08-1000244557 candidate)."
+                  slotTitle="52 Logistics Operations Fleet"
+                  slotDescription="Wide corridor view of 52 Logistics commercial equipment serving Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA)."
                 />
               </ClipRevealFrame>
             </VelocitySkewFrame>
@@ -226,6 +234,16 @@ export default async function HomePage() {
             </SplitHeadline>
             <p className="mt-6 text-base leading-relaxed text-[#0E0B1F]">{driverRespectCopy}</p>
 
+            <div className="mt-6 border border-[#DDD9CF] bg-[#FFFFFF] p-4 text-xs text-[#5C586E]">
+              <p className="flex items-start gap-2">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#200C78]" aria-hidden="true" />
+                <span>
+                  {settings.brandQualifier.text}
+                  {!settings.brandQualifier.verified && ' (Pending confirmation)'}
+                </span>
+              </p>
+            </div>
+
             <div className="mt-8 flex flex-wrap gap-4">
               <Link
                 href="/about"
@@ -243,26 +261,55 @@ export default async function HomePage() {
             </div>
           </div>
 
-          <div className="lg:col-span-7">
-            <h3 className="text-xs font-semibold uppercase tracking-widest text-[#5C586E]">
-              Why Drive with 52 Logistics
-            </h3>
-            <ul className="mt-4 divide-y divide-[#DDD9CF] border-y border-[#DDD9CF]">
-              {WHY_DRIVE_ITEMS.map((item, idx) => (
-                <li key={item} className="flex items-start gap-4 py-5">
-                  <span className="font-mono text-xs font-semibold text-[#B34100] tabular-nums pt-0.5">
-                    0{idx + 1}
+          <div className="lg:col-span-7 space-y-10">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-widest text-[#5C586E]">
+                Why Drive with 52 Logistics
+              </h3>
+              <ul className="mt-4 divide-y divide-[#DDD9CF] border-y border-[#DDD9CF]">
+                {whyDriveItems.map((item, idx) => (
+                  <li key={`${idx}-${item}`} className="flex items-start gap-4 py-5">
+                    <span className="font-mono text-xs font-semibold text-[#B34100] tabular-nums pt-0.5">
+                      0{idx + 1}
+                    </span>
+                    <CheckCircle2
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#200C78]"
+                      aria-hidden="true"
+                    />
+                    <span className="text-sm leading-relaxed text-[#0E0B1F] sm:text-base">
+                      {item}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {flexVisibility.show && (
+              <div className="border-2 border-[#0E0B1F] bg-[#FFFFFF] p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="bg-[#0E0B1F] px-2.5 py-1 text-[11px] font-bold uppercase tracking-widest text-[#F7F6F2]">
+                    Flex Driver Program
                   </span>
-                  <CheckCircle2
-                    className="mt-0.5 h-4 w-4 shrink-0 text-[#200C78]"
-                    aria-hidden="true"
-                  />
-                  <span className="text-sm leading-relaxed text-[#0E0B1F] sm:text-base">
-                    {item}
-                  </span>
-                </li>
-              ))}
-            </ul>
+                  {flexVisibility.pendingConfirmation && (
+                    <span className="border border-[#F4640C]/50 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#B34100]">
+                      Pending confirmation
+                    </span>
+                  )}
+                </div>
+                <p className="mt-3 text-sm leading-relaxed text-[#0E0B1F]">
+                  {flexBlock?.body || VERBATIM_FLEX_COPY}
+                </p>
+                <div className="mt-4">
+                  <Link
+                    href="/apply?position=flex-driver-program"
+                    className="cut-corner-br inline-flex min-h-[44px] items-center gap-2 bg-[#F4640C] px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#FF7824]"
+                  >
+                    <span>Apply as Flex Driver</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -289,10 +336,10 @@ export default async function HomePage() {
             </Link>
             <MagneticButton>
               <Link
-                href="/apply"
-                className="inline-flex min-h-[48px] items-center whitespace-nowrap bg-[#F4640C] px-6 py-3 text-sm font-bold uppercase tracking-wider text-[#0E0B1F] transition-colors hover:bg-[#FF7824]"
+                href="/apply?position=flex-driver-program"
+                className="inline-flex min-h-[48px] items-center whitespace-nowrap border border-[#0E0B1F] px-5 py-3 text-sm font-bold uppercase tracking-wider text-[#0E0B1F] transition-colors hover:bg-[#F7F6F2]"
               >
-                <span>Apply Now</span>
+                <span>Apply as Flex Driver</span>
               </Link>
             </MagneticButton>
           </div>

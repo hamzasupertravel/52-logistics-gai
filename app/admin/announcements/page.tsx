@@ -4,6 +4,8 @@ import {
   AnnouncementsManagerClient,
   type AdminAnnouncementRow,
 } from '@/components/admin/AnnouncementsManagerClient';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,44 +14,52 @@ export default async function AdminAnnouncementsPage() {
   const admin = createSupabaseAdminClient();
 
   let rows: AdminAnnouncementRow[] = [];
-  if (admin) {
-    const [{ data: list }, { data: acks }] = await Promise.all([
+  let queryError: string | null = null;
+
+  if (!admin) {
+    queryError = MISSING_SUPABASE_SECRET_ERROR;
+  } else {
+    const [{ data: list, error: listErr }, { data: acks, error: ackErr }] = await Promise.all([
       admin
         .from('announcements')
         .select('*')
-        .order('created_at', { ascending: false }),
+        .order('updated_at', { ascending: false }),
       admin
         .from('acknowledgements')
         .select('object_id, object_version')
         .eq('object_type', 'announcement'),
     ]);
 
-    const ackCountMap = new Map<string, number>();
-    for (const ack of acks ?? []) {
-      const key = `${ack.object_id}:${ack.object_version}`;
-      ackCountMap.set(key, (ackCountMap.get(key) ?? 0) + 1);
-    }
+    queryError = firstQueryErrorMessage([listErr, ackErr], 'Failed to load announcements');
 
-    rows = (list ?? []).map((item) => ({
-      id: item.id,
-      title: item.title,
-      category: item.category,
-      priority: item.priority,
-      audience: item.audience,
-      source_attribution: item.source_attribution,
-      source_date: item.source_date,
-      summary: item.summary,
-      content_markdown: item.content_markdown,
-      attachment_path: item.attachment_path,
-      requires_acknowledgement: Boolean(item.requires_acknowledgement),
-      acknowledgement_statement: item.acknowledgement_statement,
-      deadline_at: item.deadline_at,
-      publish_at: item.publish_at,
-      expire_at: item.expire_at,
-      version: Number(item.version ?? 1),
-      status: item.status,
-      ackCount: ackCountMap.get(`${item.id}:${item.version ?? 1}`) ?? 0,
-    }));
+    if (!queryError) {
+      const ackCountMap = new Map<string, number>();
+      for (const ack of acks ?? []) {
+        const key = `${ack.object_id}:${ack.object_version}`;
+        ackCountMap.set(key, (ackCountMap.get(key) ?? 0) + 1);
+      }
+
+      rows = (list ?? []).map((item) => ({
+        id: item.id,
+        title: item.title,
+        category: item.category,
+        priority: item.priority,
+        audience: item.audience,
+        source_attribution: item.source_attribution,
+        source_date: item.source_date,
+        summary: item.summary,
+        content_markdown: item.content_markdown,
+        attachment_path: item.attachment_path,
+        requires_acknowledgement: Boolean(item.requires_acknowledgement),
+        acknowledgement_statement: item.acknowledgement_statement,
+        deadline_at: item.deadline_at,
+        publish_at: item.publish_at,
+        expire_at: item.expire_at,
+        version: Number(item.version ?? 1),
+        status: item.status,
+        ackCount: ackCountMap.get(`${item.id}:${item.version ?? 1}`) ?? 0,
+      }));
+    }
   }
 
   return (
@@ -64,10 +74,15 @@ export default async function AdminAnnouncementsPage() {
         </p>
       </div>
 
-      <AnnouncementsManagerClient
-        announcements={rows}
-        isAdmin={session.role === 'admin'}
-      />
+      {queryError ? (
+        <DatabaseQueryErrorAlert title="Unable to load announcements" message={queryError} />
+      ) : (
+        <AnnouncementsManagerClient
+          announcements={rows}
+          isAdmin={session.role === 'admin'}
+          queryError={queryError}
+        />
+      )}
     </div>
   );
 }

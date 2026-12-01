@@ -19,6 +19,19 @@ export const ACCOMMODATION_OPTIONS = ['yes', 'no', 'discuss'] as const;
 export const DOT_MEDICAL_STATUSES = ['current', 'expiring_soon', 'expired', 'none'] as const;
 export const CONTACT_EMPLOYER_OPTIONS = ['yes', 'no', 'after_offer'] as const;
 
+export const FLEX_JOB_SLUG = 'flex-driver-program';
+export const FLEX_TERMINAL_PREFERENCES = ['170', '176', 'either'] as const;
+export const FLEX_DAYS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+export const FEDEX_ID_STATUSES = ['active', 'expired_or_former', 'none', 'unsure'] as const;
+
 export const ALLOWED_ENDORSEMENTS = [
   'Doubles/Triples (T)',
   'Tanker (N)',
@@ -51,7 +64,8 @@ export const BASE_APPLICATION_ANSWERS_SCHEMA = z
     state: z.string().trim().max(2).default('PA'),
     zip: z.string().trim().max(12).default(''),
     preferredContact: z.enum(PREFERRED_CONTACTS).default('email'),
-    age18Confirmed: z.boolean().default(false),
+    age21Confirmed: z.boolean().default(false),
+    age18Confirmed: z.boolean().optional(),
 
     // Step 2: Eligibility and CDL
     authorizedToWork: z.enum(['yes', 'no', '']).default(''),
@@ -62,6 +76,16 @@ export const BASE_APPLICATION_ANSWERS_SCHEMA = z
     commercialDrivingYears: z.string().trim().max(30).default(''),
     tractorTrailerMonths: z.string().trim().max(30).default(''),
     linehaulPdExperience: z.string().trim().max(1000).default(''),
+
+    // Step 1/Flex selection
+    isFlex: z.boolean().default(false),
+    flexPreferredTerminal: z.enum([...FLEX_TERMINAL_PREFERENCES, '']).default(''),
+    flexDaysAvailable: z.array(z.enum(FLEX_DAYS)).max(7).default([]),
+    flexPreferredHours: z.string().trim().max(240).default(''),
+    flexRestrictions: z.string().trim().max(500).default(''),
+    flexNotes: z.string().trim().max(1000).default(''),
+    fedexIdStatus: z.enum([...FEDEX_ID_STATUSES, '']).default(''),
+    fedexIdNumber: z.string().trim().max(40).default(''),
 
     // Step 3: Safety and availability
     scheduleAvailability: z.string().trim().max(500).default(''),
@@ -140,11 +164,11 @@ export const SUBMIT_APPLICATION_SCHEMA = BASE_APPLICATION_ANSWERS_SCHEMA.superRe
       message: 'Enter a valid 5-digit or 9-digit ZIP code.',
     });
   }
-  if (!data.age18Confirmed) {
+  if (!data.age21Confirmed) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      path: ['age18Confirmed'],
-      message: 'You must confirm that you are at least 18 years of age.',
+      path: ['age21Confirmed'],
+      message: 'You must confirm that you are at least 21 years of age.',
     });
   }
 
@@ -188,8 +212,33 @@ export const SUBMIT_APPLICATION_SCHEMA = BASE_APPLICATION_ANSWERS_SCHEMA.superRe
     'Indicate your months of tractor-trailer experience (enter 0 if none).'
   );
 
-  // Step 3
-  reqStr(data.scheduleAvailability, 'scheduleAvailability', 'Describe your schedule availability.');
+  // Step 3 & Flex fields (derived strictly from selected job)
+  const applyingAsFlex = data.jobSlug === FLEX_JOB_SLUG;
+  if (applyingAsFlex) {
+    if (!data.flexPreferredTerminal) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['flexPreferredTerminal'],
+        message: 'Select preferred terminal for Flex assignments (170, 176, or either).',
+      });
+    }
+    if (data.flexDaysAvailable.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['flexDaysAvailable'],
+        message: 'Select at least one day (Sunday–Saturday) for Flex availability.',
+      });
+    }
+    if (!data.fedexIdStatus) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['fedexIdStatus'],
+        message: 'Indicate your current FedEx ID status.',
+      });
+    }
+  } else {
+    reqStr(data.scheduleAvailability, 'scheduleAvailability', 'Describe your schedule availability.');
+  }
   if (!data.startAvailability) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -333,7 +382,21 @@ export function evaluateQualificationFlags(payload: ApplicationFormPayload): Qua
       severity: 'info',
     });
   }
-  if (!payload.endorsements.some((e) => e.includes('Doubles/Triples'))) {
+  if (payload.jobSlug === FLEX_JOB_SLUG) {
+    if (payload.fedexIdStatus === 'active') {
+      flags.push({
+        code: 'flex_active_fedex_id',
+        label: 'Flex applicant reports active FedEx ID — verify company/terminal authorization prior to dispatch',
+        severity: 'info',
+      });
+    } else {
+      flags.push({
+        code: 'flex_requires_fadv_fedex_approval',
+        label: 'Flex applicant without active FedEx ID — First Advantage and FedEx approval required before working',
+        severity: 'review',
+      });
+    }
+  } else if (!payload.endorsements.some((e) => e.includes('Doubles/Triples'))) {
     flags.push({
       code: 'no_doubles_triples_listed',
       label: 'Doubles/Triples (T) endorsement not listed — verify for linehaul assignments',
@@ -375,7 +438,15 @@ export const MAX_APPLICATION_FILE_BYTES = 15 * 1024 * 1024;
 export const MAX_RESUME_FILE_BYTES = 10 * 1024 * 1024;
 
 export const EMPTY_APPLICATION_FORM: ApplicationFormPayload = {
-  jobSlug: 'linehaul-urr-sun-thu',
+  jobSlug: 't170-linehaul-sun-thu',
+  isFlex: false,
+  flexPreferredTerminal: '',
+  flexDaysAvailable: [],
+  flexPreferredHours: '',
+  flexRestrictions: '',
+  flexNotes: '',
+  fedexIdStatus: '',
+  fedexIdNumber: '',
   legalName: '',
   preferredName: '',
   email: '',
@@ -384,7 +455,7 @@ export const EMPTY_APPLICATION_FORM: ApplicationFormPayload = {
   state: 'PA',
   zip: '',
   preferredContact: 'email',
-  age18Confirmed: false,
+  age21Confirmed: false,
   authorizedToWork: '',
   cdlStatus: '',
   cdlClass: '',

@@ -15,6 +15,7 @@ export interface AdminReportResult {
   columns: string[];
   rows: Array<Array<string | number>>;
   highlights: Array<{ label: string; value: string }>;
+  error?: string;
 }
 
 /**
@@ -65,7 +66,7 @@ export async function buildReportPdf(report: AdminReportResult): Promise<Uint8Ar
   y -= 16;
 
   page.drawText(
-    `Harrisburg Terminal 170 · Generated ${new Date(report.generatedAt).toISOString()} · Total Rows: ${report.rows.length}`,
+    `Terminals 170 & 176 (PA) · Generated ${new Date(report.generatedAt).toISOString()} · Total Rows: ${report.rows.length}`,
     {
       x: margin,
       y,

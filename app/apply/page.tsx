@@ -4,7 +4,12 @@ import { ArrowLeft, Home } from 'lucide-react';
 import { SiteHeader } from '@/components/layout/SiteHeader';
 import { SiteFooter } from '@/components/layout/SiteFooter';
 import { ApplicationWizard } from '@/components/apply/ApplicationWizard';
-import { getPublicJobs, getPublicSocialLinks } from '@/lib/public/content';
+import {
+  getPublicJobs,
+  getPublicSiteSettings,
+  getPublicSocialLinks,
+  getPublicTerminals,
+} from '@/lib/public/content';
 import { getApplyRuntimeConfig } from '@/lib/recruiting/config';
 import { buildPublicMetadata } from '@/lib/public/seo';
 import { isStaging } from '@/lib/env';
@@ -14,7 +19,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = buildPublicMetadata({
   title: 'Apply Online | 52 Logistics, Inc.',
   description:
-    'Complete your mobile-ready 6-step employment application for Harrisburg Terminal 170 driving openings with 52 Logistics, Inc.',
+    'Complete your mobile-ready 6-step employment application for Terminal 170 (Lewisberry, PA), Terminal 176 (Middletown, PA), or the Flex Driver Program with 52 Logistics, Inc.',
   path: '/apply',
 });
 
@@ -23,15 +28,18 @@ export default async function ApplyPage({
 }: {
   searchParams: Promise<{ position?: string }>;
 }) {
-  const [{ position }, jobs, socialLinks, applyConfig] = await Promise.all([
-    searchParams,
-    getPublicJobs(),
-    getPublicSocialLinks(),
-    getApplyRuntimeConfig(),
-  ]);
+  const [{ position }, jobs, terminals, siteSettings, socialLinks, applyConfig] =
+    await Promise.all([
+      searchParams,
+      getPublicJobs(),
+      getPublicTerminals(),
+      getPublicSiteSettings(),
+      getPublicSocialLinks(),
+      getApplyRuntimeConfig(),
+    ]);
 
   const matchedJob = jobs.find((j) => j.slug === position) ?? jobs[0];
-  const initialJobSlug = matchedJob?.slug || 'linehaul-urr-sun-thu';
+  const initialJobSlug = matchedJob?.slug || 't170-linehaul-sun-thu';
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F6F2] text-[#0E0B1F]">
@@ -54,11 +62,11 @@ export default async function ApplyPage({
                 className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#DDD9CF] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#0E0B1F] hover:border-[#200C78]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>All 6 Harrisburg Openings</span>
+                <span>All Open Positions</span>
               </Link>
             </div>
             <span className="font-mono text-xs text-[#5C586E]">
-              FedEx – Harrisburg, Terminal 170
+              Terminal 170 (Lewisberry) &amp; Terminal 176 (Middletown)
             </span>
           </div>
 
@@ -73,7 +81,12 @@ export default async function ApplyPage({
         </div>
       </main>
 
-      <SiteFooter socialLinks={socialLinks} />
+      <SiteFooter
+        socialLinks={socialLinks}
+        terminals={terminals}
+        brandQualifierText={siteSettings.brandQualifier.text}
+        brandQualifierVerified={siteSettings.brandQualifier.verified}
+      />
     </div>
   );
 }

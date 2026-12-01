@@ -25,6 +25,11 @@ interface SettingsManagerClientProps {
     verified: boolean;
   };
   stagingBanner: { show_staging_notice: boolean; owner_uat_signed_off: boolean; verified: boolean };
+  stagingReviewControls: {
+    show_unapproved_compensation_in_staging: boolean;
+    show_flex_copy_in_staging: boolean;
+    verified: boolean;
+  };
 }
 
 export function SettingsManagerClient({
@@ -33,6 +38,7 @@ export function SettingsManagerClient({
   emails,
   fadvConfig,
   stagingBanner,
+  stagingReviewControls,
 }: SettingsManagerClientProps) {
   const router = useRouter();
   const [addr, setAddr] = useState(address);
@@ -40,6 +46,7 @@ export function SettingsManagerClient({
   const [mailCfg, setMailCfg] = useState(emails);
   const [fadv, setFadv] = useState(fadvConfig);
   const [uat, setUat] = useState(stagingBanner);
+  const [reviewCtrl, setReviewCtrl] = useState(stagingReviewControls);
   const [busy, setBusy] = useState(false);
 
   async function save(key: string, verified: boolean, value: Record<string, unknown>) {
@@ -63,10 +70,10 @@ export function SettingsManagerClient({
 
   return (
     <div className="space-y-6">
-      {/* Harrisburg Address */}
+      {/* Primary Address */}
       <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
         <h2 className="text-base font-bold text-[#0E0B1F]">
-          Harrisburg Address &amp; Map Pin Verification
+          Primary Dispatch Address &amp; Map Pin Verification
         </h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="sm:col-span-2">
@@ -289,6 +296,78 @@ export function SettingsManagerClient({
           </div>
         </section>
       </div>
+
+      {/* Staging Review & Owner-Approval Controls (SRS v4.5 B3 & B4) */}
+      <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
+        <h2 className="text-base font-bold text-[#0E0B1F]">
+          Staging Review &amp; Owner-Approval Visibility Controls
+        </h2>
+        <p className="text-xs text-[#5C586E]">
+          In staging (<code className="font-mono">APP_ENV=staging</code>), pending compensation notes
+          and the verbatim Flex Driver Program copy can be shown labelled{' '}
+          <strong>Pending confirmation</strong>. In production, unapproved items stay hidden until
+          owner approval is recorded.
+        </p>
+        <div className="flex flex-col gap-2 text-xs font-medium text-[#0E0B1F]">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={reviewCtrl.show_unapproved_compensation_in_staging}
+              onChange={(e) =>
+                setReviewCtrl({
+                  ...reviewCtrl,
+                  show_unapproved_compensation_in_staging: e.target.checked,
+                })
+              }
+              className="h-4 w-4 accent-[#200C78]"
+            />
+            <span>Show unapproved job compensation notes in staging (labelled Pending confirmation)</span>
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={reviewCtrl.show_flex_copy_in_staging}
+              onChange={(e) =>
+                setReviewCtrl({
+                  ...reviewCtrl,
+                  show_flex_copy_in_staging: e.target.checked,
+                })
+              }
+              className="h-4 w-4 accent-[#200C78]"
+            />
+            <span>Show Flex Driver Program copy in staging (labelled Pending confirmation)</span>
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={reviewCtrl.verified}
+              onChange={(e) =>
+                setReviewCtrl({
+                  ...reviewCtrl,
+                  verified: e.target.checked,
+                })
+              }
+              className="h-4 w-4 accent-[#200C78]"
+            />
+            <span>Owner Approved Flex Driver Program Copy for Production Display</span>
+          </label>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            save('staging_review_controls', reviewCtrl.verified, {
+              show_unapproved_compensation_in_staging:
+                reviewCtrl.show_unapproved_compensation_in_staging,
+              show_flex_copy_in_staging: reviewCtrl.show_flex_copy_in_staging,
+            })
+          }
+          className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2]"
+        >
+          <Save className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Save Staging &amp; Flex Visibility Controls</span>
+        </button>
+      </section>
     </div>
   );
 }

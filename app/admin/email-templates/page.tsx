@@ -8,6 +8,8 @@ import {
   type EmailTemplateRow,
   type NotificationLogRow,
 } from '@/components/admin/EmailTemplatesClient';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,9 +22,16 @@ export default async function AdminEmailTemplatesPage() {
   let testEmailVerified = false;
   let lastVerifiedAt: string | null = null;
   let lastVerifiedRecipient: string | null = null;
+  let queryError: string | null = null;
 
-  if (admin) {
-    const [{ data: tplRows }, { data: logRows }, { data: smtpSetting }] = await Promise.all([
+  if (!admin) {
+    queryError = MISSING_SUPABASE_SECRET_ERROR;
+  } else {
+    const [
+      { data: tplRows, error: tplErr },
+      { data: logRows, error: logErr },
+      { data: smtpSetting, error: smtpErr },
+    ] = await Promise.all([
       admin
         .from('email_templates')
         .select('event_key, subject, body_markdown, is_active, owner_approved, updated_at')
@@ -35,7 +44,7 @@ export default async function AdminEmailTemplatesPage() {
             )
             .order('created_at', { ascending: false })
             .limit(50)
-        : Promise.resolve({ data: [] }),
+        : Promise.resolve({ data: [], error: null }),
       admin
         .from('settings')
         .select('value, verified')
@@ -43,17 +52,24 @@ export default async function AdminEmailTemplatesPage() {
         .maybeSingle(),
     ]);
 
-    templates = (tplRows as EmailTemplateRow[] | null) ?? [];
-    logs = (logRows as NotificationLogRow[] | null) ?? [];
+    queryError = firstQueryErrorMessage(
+      [tplErr, logErr, smtpErr],
+      'Failed to load email templates and notification log'
+    );
 
-    const val = (smtpSetting?.value ?? {}) as {
-      test_email_delivered?: boolean;
-      last_verified_at?: string | null;
-      last_verified_recipient?: string | null;
-    };
-    testEmailVerified = Boolean(smtpSetting?.verified && val.test_email_delivered);
-    lastVerifiedAt = val.last_verified_at ?? null;
-    lastVerifiedRecipient = val.last_verified_recipient ?? null;
+    if (!queryError) {
+      templates = (tplRows as EmailTemplateRow[] | null) ?? [];
+      logs = (logRows as NotificationLogRow[] | null) ?? [];
+
+      const val = (smtpSetting?.value ?? {}) as {
+        test_email_delivered?: boolean;
+        last_verified_at?: string | null;
+        last_verified_recipient?: string | null;
+      };
+      testEmailVerified = Boolean(smtpSetting?.verified && val.test_email_delivered);
+      lastVerifiedAt = val.last_verified_at ?? null;
+      lastVerifiedRecipient = val.last_verified_recipient ?? null;
+    }
   }
 
   return (
@@ -76,17 +92,24 @@ export default async function AdminEmailTemplatesPage() {
         </Link>
       </div>
 
-      <EmailTemplatesClient
-        smtpConfigured={hasSmtpConfig()}
-        environment={isStaging() ? 'staging' : 'production'}
-        testEmailVerified={testEmailVerified}
-        lastVerifiedAt={lastVerifiedAt}
-        lastVerifiedRecipient={lastVerifiedRecipient}
-        catalog={EMAIL_TEMPLATE_CATALOG}
-        initialTemplates={templates}
-        initialLogs={logs}
-        canEditTemplates={session.role === 'admin'}
-      />
+      {queryError ? (
+        <DatabaseQueryErrorAlert
+          title="Unable to load email templates"
+          message={queryError}
+        />
+      ) : (
+        <EmailTemplatesClient
+          smtpConfigured={hasSmtpConfig()}
+          environment={isStaging() ? 'staging' : 'production'}
+          testEmailVerified={testEmailVerified}
+          lastVerifiedAt={lastVerifiedAt}
+          lastVerifiedRecipient={lastVerifiedRecipient}
+          catalog={EMAIL_TEMPLATE_CATALOG}
+          initialTemplates={templates}
+          initialLogs={logs}
+          canEditTemplates={session.role === 'admin'}
+        />
+      )}
     </div>
   );
 }

@@ -6,6 +6,8 @@ import {
   type AdminDriverProgressRow,
   type AdminModuleItem,
 } from '@/components/admin/AcademyManagerClient';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,14 +17,17 @@ export default async function AdminAcademyPage() {
 
   let modules: AdminModuleItem[] = [];
   let driverRoster: AdminDriverProgressRow[] = [];
+  let queryError: string | null = null;
 
-  if (admin) {
+  if (!admin) {
+    queryError = MISSING_SUPABASE_SECRET_ERROR;
+  } else {
     const [
-      { data: modRows },
-      { data: verRows },
-      { data: quizRows },
-      { data: driverRows },
-      { data: progRows },
+      { data: modRows, error: modErr },
+      { data: verRows, error: verErr },
+      { data: quizRows, error: quizErr },
+      { data: driverRows, error: driverErr },
+      { data: progRows, error: progErr },
     ] = await Promise.all([
       admin
         .from('modules')
@@ -39,64 +44,71 @@ export default async function AdminAcademyPage() {
       admin.from('progress').select('driver_id, module_id, status'),
     ]);
 
-    const verMap = new Map<string, AdminModuleItem['currentVersion']>();
-    for (const v of verRows ?? []) {
-      verMap.set(v.id, v as AdminModuleItem['currentVersion']);
-    }
+    queryError = firstQueryErrorMessage(
+      [modErr, verErr, quizErr, driverErr, progErr],
+      'Failed to load Driver Academy records'
+    );
 
-    const quizMap = new Map<
-      string,
-      { title: string; questions: ReturnType<typeof normalizeQuizQuestions> }
-    >();
-    for (const q of quizRows ?? []) {
-      if (q.module_version_id) {
-        quizMap.set(q.module_version_id, {
-          title: q.title,
-          questions: normalizeQuizQuestions(q.questions),
-        });
+    if (!queryError) {
+      const verMap = new Map<string, AdminModuleItem['currentVersion']>();
+      for (const v of verRows ?? []) {
+        verMap.set(v.id, v as AdminModuleItem['currentVersion']);
       }
+
+      const quizMap = new Map<
+        string,
+        { title: string; questions: ReturnType<typeof normalizeQuizQuestions> }
+      >();
+      for (const q of quizRows ?? []) {
+        if (q.module_version_id) {
+          quizMap.set(q.module_version_id, {
+            title: q.title,
+            questions: normalizeQuizQuestions(q.questions),
+          });
+        }
+      }
+
+      modules = (modRows ?? []).map((m) => {
+        const currentVersion = m.current_version_id
+          ? verMap.get(m.current_version_id) ?? null
+          : null;
+        const quiz = currentVersion ? quizMap.get(currentVersion.id) : undefined;
+        return {
+          id: m.id,
+          slug: m.slug,
+          module_number: m.module_number,
+          title: m.title,
+          objective: m.objective,
+          is_restricted: m.is_restricted,
+          approval_state: m.approval_state,
+          current_version_id: m.current_version_id,
+          currentVersion,
+          quizTitle: quiz?.title || 'Knowledge Check',
+          quizQuestions: quiz?.questions || [],
+        };
+      });
+
+      const progByDriver = new Map<string, Record<string, string>>();
+      for (const p of progRows ?? []) {
+        const existing = progByDriver.get(p.driver_id) ?? {};
+        existing[p.module_id] = p.status;
+        progByDriver.set(p.driver_id, existing);
+      }
+
+      driverRoster = (driverRows ?? []).map((dr) => {
+        const pRaw = dr.profiles as unknown as
+          | { full_name?: string; email?: string }
+          | Array<{ full_name?: string; email?: string }>
+          | null;
+        const prof = Array.isArray(pRaw) ? pRaw[0] : pRaw;
+        return {
+          driverId: dr.id,
+          driverName: prof?.full_name || prof?.email || dr.id,
+          driverEmail: prof?.email || '',
+          statusByModule: progByDriver.get(dr.id) ?? {},
+        };
+      });
     }
-
-    modules = (modRows ?? []).map((m) => {
-      const currentVersion = m.current_version_id
-        ? verMap.get(m.current_version_id) ?? null
-        : null;
-      const quiz = currentVersion ? quizMap.get(currentVersion.id) : undefined;
-      return {
-        id: m.id,
-        slug: m.slug,
-        module_number: m.module_number,
-        title: m.title,
-        objective: m.objective,
-        is_restricted: m.is_restricted,
-        approval_state: m.approval_state,
-        current_version_id: m.current_version_id,
-        currentVersion,
-        quizTitle: quiz?.title || 'Knowledge Check',
-        quizQuestions: quiz?.questions || [],
-      };
-    });
-
-    const progByDriver = new Map<string, Record<string, string>>();
-    for (const p of progRows ?? []) {
-      const existing = progByDriver.get(p.driver_id) ?? {};
-      existing[p.module_id] = p.status;
-      progByDriver.set(p.driver_id, existing);
-    }
-
-    driverRoster = (driverRows ?? []).map((dr) => {
-      const pRaw = dr.profiles as unknown as
-        | { full_name?: string; email?: string }
-        | Array<{ full_name?: string; email?: string }>
-        | null;
-      const prof = Array.isArray(pRaw) ? pRaw[0] : pRaw;
-      return {
-        driverId: dr.id,
-        driverName: prof?.full_name || prof?.email || dr.id,
-        driverEmail: prof?.email || '',
-        statusByModule: progByDriver.get(dr.id) ?? {},
-      };
-    });
   }
 
   return (
@@ -111,7 +123,11 @@ export default async function AdminAcademyPage() {
         </p>
       </div>
 
-      <AcademyManagerClient modules={modules} driverRoster={driverRoster} />
+      {queryError ? (
+        <DatabaseQueryErrorAlert title="Unable to load Driver Academy" message={queryError} />
+      ) : (
+        <AcademyManagerClient modules={modules} driverRoster={driverRoster} />
+      )}
     </div>
   );
 }

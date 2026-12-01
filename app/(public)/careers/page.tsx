@@ -9,15 +9,18 @@ import { AuthenticMediaSlot } from '@/components/public/AuthenticMediaSlot';
 import { CareersDispatchBoard } from '@/components/public/CareersDispatchBoard';
 import {
   getApprovedPublicMedia,
-  getPublicJobs,
+  getPublicJobsWithStatus,
   getPublicPageBlocks,
+  getPublicSiteSettings,
   getPublicSocialLinks,
+  getPublicTerminals,
 } from '@/lib/public/content';
 import {
   buildJobPostingsJsonLd,
   buildPublicMetadata,
   serializeJsonLd,
 } from '@/lib/public/seo';
+import { isStaging } from '@/lib/env';
 
 export async function generateMetadata(): Promise<Metadata> {
   const { page } = await getPublicPageBlocks('careers');
@@ -25,18 +28,24 @@ export async function generateMetadata(): Promise<Metadata> {
     title: page?.title || 'Careers & Open Positions | 52 Logistics, Inc.',
     description:
       page?.meta_description ||
-      'Review current Harrisburg Terminal 170 driving openings and submit one secure application.',
+      'Review active driving openings at Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA) plus the Flex Driver Program.',
     path: '/careers',
   });
 }
 
 export default async function CareersPage() {
-  const [jobs, media, socialLinks] = await Promise.all([
-    getPublicJobs(),
-    getApprovedPublicMedia(),
-    getPublicSocialLinks(),
-  ]);
+  const stagingMode = isStaging();
+  const [{ jobs, error: jobsError }, terminals, siteSettings, pageData, media, socialLinks] =
+    await Promise.all([
+      getPublicJobsWithStatus(),
+      getPublicTerminals(),
+      getPublicSiteSettings(),
+      getPublicPageBlocks('careers'),
+      getApprovedPublicMedia(),
+      getPublicSocialLinks(),
+    ]);
 
+  const flexBlock = pageData.blocks['flex_program'];
   const jobPostingsJsonLd = buildJobPostingsJsonLd(jobs);
 
   return (
@@ -54,9 +63,9 @@ export default async function CareersPage() {
         <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-stretch gap-8 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:px-8 lg:py-16">
           <div className="flex flex-col justify-between lg:col-span-7">
             <div>
-              <div className="inline-flex items-center gap-2 border border-[#F4640C]/50 bg-[#17132E] px-3 py-1.5 text-xs font-semibold uppercase tracking-widest text-[#F7F6F2]">
+              <div className="inline-flex flex-wrap items-center gap-2 border border-[#F4640C]/50 bg-[#17132E] px-3 py-1.5 text-xs font-semibold uppercase tracking-widest text-[#F7F6F2]">
                 <MapPin className="h-3.5 w-3.5 text-[#F4640C]" aria-hidden="true" />
-                <span>FedEx – Harrisburg, Terminal 170</span>
+                <span>Terminal 170 (Lewisberry, PA) &amp; Terminal 176 (Middletown, PA)</span>
               </div>
 
               <SplitHeadline
@@ -64,14 +73,23 @@ export default async function CareersPage() {
                 inHero
                 className="font-display-italic mt-5 text-4xl uppercase leading-[0.96] text-[#F7F6F2] sm:text-6xl [text-wrap:balance]"
               >
-                Harrisburg Linehaul &amp; Coverage Openings.
+                Terminals 170, 176 &amp; Flex Driver Openings.
               </SplitHeadline>
 
               <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#A9A5BA]">
-                Review all six current Harrisburg schedules on one authoritative dispatch board.
-                Select any opening below to start your application with that schedule preselected,
-                or submit one general application and adjust your preference before signing.
+                Review active schedules for Linehaul URR at Terminal 170 (Lewisberry, PA), Hybrid
+                and P&amp;D URR at Terminal 176 (Middletown, PA), and the 1–7 day Flex Driver
+                Program. Select any position or apply as a Flex Driver below.
               </p>
+
+              <div className="mt-6 flex flex-wrap gap-3">
+                <Link
+                  href="/apply?position=flex-driver-program"
+                  className="cut-corner-br inline-flex min-h-[44px] items-center gap-2 bg-[#F4640C] px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#FF7824]"
+                >
+                  Apply as Flex Driver
+                </Link>
+              </div>
             </div>
 
             <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#2C2747] pt-5 text-xs text-[#A9A5BA]">
@@ -92,7 +110,7 @@ export default async function CareersPage() {
                 darkSurface
                 aspectClass="aspect-[4/3] lg:h-full"
                 slotTitle="Driver-Side Three-Quarter Tractor"
-                slotDescription="Authentic Harrisburg equipment presentation for Careers wayfinding (Set A/C/D owner-approved candidate)."
+                slotDescription="52 Logistics commercial equipment presentation for Careers wayfinding."
               />
             </ClipRevealFrame>
           </div>
@@ -102,7 +120,14 @@ export default async function CareersPage() {
 
       {/* Main Dispatch Board */}
       <section className="mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
-        <CareersDispatchBoard jobs={jobs} />
+        <CareersDispatchBoard
+          jobs={jobs}
+          siteSettings={siteSettings}
+          flexBlockBody={flexBlock?.body}
+          flexBlockApprovalState={flexBlock?.approval_state}
+          jobsError={jobsError}
+          isStagingEnv={stagingMode}
+        />
 
         {/* Authoritative Listing & Approved External Channels Notice */}
         <div className="mt-14 grid grid-cols-1 gap-6 border border-[#DDD9CF] bg-[#FFFFFF] p-6 sm:p-8 lg:grid-cols-12 lg:items-center">
@@ -148,7 +173,7 @@ export default async function CareersPage() {
               </div>
             ) : (
               <p className="text-xs text-[#5C586E]">
-                External social and Indeed links will appear once owner-verified.
+                External social and Indeed links appear only after verification and owner approval.
               </p>
             )}
             <Link

@@ -340,7 +340,7 @@ export function MeetingsManagerClient({
             onChange={(e) => setForm({ ...form, assignAllDrivers: e.target.checked })}
             className="h-4 w-4 accent-[#200C78]"
           />
-          <span>Assign all active Harrisburg drivers automatically when approved</span>
+          <span>Assign all active 52 Logistics drivers automatically when approved</span>
         </label>
       </form>
     </div>

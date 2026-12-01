@@ -224,7 +224,7 @@ export async function ensureDriverRecord(session: SessionContext): Promise<Drive
     .upsert(
       {
         id: session.userId,
-        terminal: 'FedEx – Harrisburg, Terminal 170',
+        terminal: 'Terminal 170 – Lewisberry, PA',
         portal_activated_at: new Date().toISOString(),
         emergency_contact: {},
       },
@@ -852,7 +852,7 @@ export async function getAcknowledgementsLedgerData(
     objectTitle:
       titleLookup.get(`${row.object_type}:${row.object_id}`) ||
       (row.object_type === 'gate_access'
-        ? 'Harrisburg Terminal 170 Gate Access Policy'
+        ? 'Terminal Gate Access Policy'
         : '52 Logistics Policy Record'),
   })) as AcknowledgementLedgerRow[];
 }
@@ -862,21 +862,63 @@ export async function getPortalContactsData() {
   const fallback = {
     recruitingEmail: 'recruiting@52logisticsinc.com',
     officeEmail: 'office@52logisticsinc.com',
-    terminal: 'FedEx – Harrisburg, Terminal 170',
-    street: '510 Industrial Dr.',
-    city: 'Harrisburg',
+    terminal: 'Terminal 170 (Lewisberry, PA) & Terminal 176 (Middletown, PA)',
+    street: '510 Industrial Dr. (Terminal 170) & 111 Fulling Mill Rd. (Terminal 176)',
+    city: 'Lewisberry & Middletown',
     state: 'PA',
-    zip: '17339',
+    zip: '17339 / 17057',
     addressVerified: false,
     avrPhone: '(888) 867-1142',
+    terminals: [
+      {
+        code: '170',
+        name: 'Terminal 170',
+        street: '510 Industrial Dr.',
+        city: 'Lewisberry',
+        state: 'PA',
+        zip: '17339',
+        operation_types: 'Linehaul URR',
+        address_verified: false,
+      },
+      {
+        code: '176',
+        name: 'Terminal 176',
+        street: '111 Fulling Mill Rd.',
+        city: 'Middletown',
+        state: 'PA',
+        zip: '17057',
+        operation_types: 'Hybrid and P&D URR',
+        address_verified: false,
+      },
+    ],
   };
 
   if (!admin) return fallback;
 
-  const { data: settings } = await admin
-    .from('settings')
-    .select('key, value, verified')
-    .in('key', ['contact_emails', 'company_address']);
+  const [{ data: settings }, { data: terminalRows }] = await Promise.all([
+    admin
+      .from('settings')
+      .select('key, value, verified')
+      .in('key', ['contact_emails', 'company_address']),
+    admin
+      .from('terminals')
+      .select('code, name, street, city, state, zip, operation_types, address_verified, is_active')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true }),
+  ]);
+
+  if (terminalRows && terminalRows.length > 0) {
+    fallback.terminals = terminalRows.map((t) => ({
+      code: t.code,
+      name: t.name,
+      street: t.street,
+      city: t.city,
+      state: t.state,
+      zip: t.zip,
+      operation_types: t.operation_types,
+      address_verified: Boolean(t.address_verified),
+    }));
+  }
 
   for (const row of settings ?? []) {
     const val = (row.value || {}) as Record<string, unknown>;

@@ -301,7 +301,7 @@ export function WorkspaceShell({
             <div className="mt-6 border-t border-[#DDD9CF] pt-4 text-xs text-[#5C586E]">
               <p className="flex items-center gap-1.5 font-medium text-[#0E0B1F]">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
-                <span>Harrisburg Terminal 170</span>
+                <span>Terminals 170 &amp; 176 (PA)</span>
               </p>
               <p className="mt-1">Server-verified session</p>
             </div>

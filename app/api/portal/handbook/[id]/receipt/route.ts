@@ -13,6 +13,9 @@ export async function GET(
   if (!guard.ok) return guard.response;
   const { session } = guard;
   const { id } = await context.params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return NextResponse.json({ error: 'Invalid receipt identifier.' }, { status: 400 });
+  }
 
   const admin = createSupabaseAdminClient();
   if (!admin) {

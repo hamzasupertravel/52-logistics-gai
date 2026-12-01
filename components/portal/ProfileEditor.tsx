@@ -73,7 +73,8 @@ export function ProfileEditor({
           Personal &amp; Emergency Contact Information
         </h2>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Keep your phone number and emergency contact current for Harrisburg Terminal 170 dispatch and safety coordination.
+          Keep your phone number and emergency contact current for Terminal 170 and Terminal 176
+          dispatch and safety coordination.
         </p>
       </div>
 

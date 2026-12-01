@@ -24,12 +24,18 @@ export async function GET(request: NextRequest) {
   const search = request.nextUrl.searchParams;
   const typeParam = (search.get('type') || 'applications') as AdminReportType;
   const format = (search.get('format') || 'json').toLowerCase();
+  const terminalIdParam = search.get('terminalId') || '';
+  const terminalId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    terminalIdParam
+  )
+    ? terminalIdParam
+    : null;
 
   if (!VALID_TYPES.has(typeParam)) {
     return NextResponse.json({ error: 'Unsupported report type requested.' }, { status: 400 });
   }
 
-  const report = await generateAdminReport(typeParam);
+  const report = await generateAdminReport(typeParam, terminalId);
 
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   await recordAuditEvent({
@@ -39,7 +45,7 @@ export async function GET(request: NextRequest) {
     action: 'admin_report_exported',
     entityType: 'reports',
     entityId: typeParam,
-    metadata: { format, rowCount: report.rows.length },
+    metadata: { format, terminalId: terminalId || 'all', rowCount: report.rows.length },
     ip,
   });
 

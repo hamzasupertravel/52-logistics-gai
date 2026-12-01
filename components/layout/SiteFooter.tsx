@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { ExternalLink, Mail, MapPin } from 'lucide-react';
+import type { PublicTerminal } from '@/lib/public/content';
 
 export interface ApprovedSocialLink {
   id: string;
@@ -8,13 +9,59 @@ export interface ApprovedSocialLink {
   label: string;
   url: string;
   accessible_label: string;
+  verified_at?: string | null;
+  placement?: string | null;
+  campaign_code?: string | null;
 }
 
 interface SiteFooterProps {
   socialLinks?: ApprovedSocialLink[];
+  terminals?: PublicTerminal[];
+  brandQualifierText?: string;
+  brandQualifierVerified?: boolean;
 }
 
-export function SiteFooter({ socialLinks = [] }: SiteFooterProps) {
+const DEFAULT_FOOTER_TERMINALS: Array<{
+  code: string;
+  name: string;
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  operation_types: string;
+  address_verified: boolean;
+}> = [
+  {
+    code: '170',
+    name: 'Terminal 170',
+    street: '510 Industrial Dr.',
+    city: 'Lewisberry',
+    state: 'PA',
+    zip: '17339',
+    operation_types: 'Linehaul URR',
+    address_verified: false,
+  },
+  {
+    code: '176',
+    name: 'Terminal 176',
+    street: '111 Fulling Mill Rd.',
+    city: 'Middletown',
+    state: 'PA',
+    zip: '17057',
+    operation_types: 'Hybrid and P&D URR',
+    address_verified: false,
+  },
+];
+
+export function SiteFooter({
+  socialLinks = [],
+  terminals,
+  brandQualifierText = '52 Logistics, Inc. is an independent contracted service provider. FedEx names and marks remain the property of their respective owner.',
+  brandQualifierVerified = false,
+}: SiteFooterProps) {
+  const displayTerminals =
+    terminals && terminals.length > 0 ? terminals : DEFAULT_FOOTER_TERMINALS;
+
   return (
     <footer className="relative overflow-hidden border-t-4 border-[#F4640C] bg-[#0E0B1F] text-[#F7F6F2]">
       {/* Architectural orbit arc accent */}
@@ -38,16 +85,26 @@ export function SiteFooter({ socialLinks = [] }: SiteFooterProps) {
             </Link>
 
             <p className="mt-5 max-w-md text-sm leading-relaxed text-[#A9A5BA]">
-              Operating Base: FedEx – Harrisburg, Terminal 170. Supporting linehaul, pickup and
-              delivery, hybrid, and spare operations with safety and accountability.
+              Operating across Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA),
+              supporting Linehaul URR, Hybrid and P&amp;D URR, and Flex operations with safety and
+              accountability.
             </p>
 
-            <div className="mt-4 flex items-start gap-2 text-sm text-[#F7F6F2]">
-              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#F4640C]" aria-hidden="true" />
-              <div>
-                <p>510 Industrial Dr., Harrisburg, PA 17339</p>
-                <p className="text-xs text-[#A9A5BA]">Address pending verification before launch</p>
-              </div>
+            <div className="mt-4 space-y-2.5 text-sm text-[#F7F6F2]">
+              {displayTerminals.map((t) => (
+                <div key={t.code} className="flex items-start gap-2">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#F4640C]" aria-hidden="true" />
+                  <div>
+                    <p className="font-medium">
+                      {t.name} ({t.operation_types || 'Operations'})
+                    </p>
+                    <p className="text-xs text-[#A9A5BA]">
+                      {t.street}, {t.city}, {t.state} {t.zip}
+                      {!t.address_verified ? ' · Map pin unverified' : ''}
+                    </p>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -135,7 +192,7 @@ export function SiteFooter({ socialLinks = [] }: SiteFooterProps) {
             {socialLinks.length > 0 && (
               <div className="mt-6">
                 <p className="text-xs font-semibold uppercase tracking-wider text-[#A9A5BA]">
-                  Official Accounts
+                  Verified Official Accounts
                 </p>
                 <div className="mt-2 flex flex-wrap gap-3">
                   {socialLinks.map((link) => (
@@ -161,9 +218,10 @@ export function SiteFooter({ socialLinks = [] }: SiteFooterProps) {
         <div className="mt-10 border-t border-[#2C2747] pt-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <p className="max-w-3xl text-xs leading-relaxed text-[#A9A5BA]">
-              52 Logistics, Inc. is an independent contracted service provider. FedEx names and
-              marks remain the property of their respective owner.{' '}
-              <span className="text-[#F7F6F2]/75">(Trademark wording pending owner/legal approval)</span>
+              {brandQualifierText}{' '}
+              {!brandQualifierVerified && (
+                <span className="text-[#F7F6F2]/75">(Trademark wording pending owner/legal approval)</span>
+              )}
             </p>
 
             <nav aria-label="Legal links" className="flex flex-wrap gap-x-5 gap-y-2 text-xs">

@@ -64,13 +64,30 @@ async function saveJob(request: NextRequest, isCreate: boolean) {
     return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });
   }
 
+  let resolvedTerminalId: string | null = d.terminalId ?? null;
+  let resolvedTerminalLocation = d.terminalLocation;
+  if (resolvedTerminalId) {
+    const { data: termRow, error: termErr } = await admin
+      .from('terminals')
+      .select('id, name, street, city, state, zip')
+      .eq('id', resolvedTerminalId)
+      .maybeSingle();
+    if (termErr || !termRow) {
+      return NextResponse.json({ error: 'Selected terminal was not found.' }, { status: 400 });
+    }
+    if (!resolvedTerminalLocation || resolvedTerminalLocation === 'Terminal 170 — Lewisberry, PA') {
+      resolvedTerminalLocation = `${termRow.name} — ${termRow.street}, ${termRow.city}, ${termRow.state} ${termRow.zip}`;
+    }
+  }
+
   const payload = {
     slug: d.slug,
     title: d.title,
     position_type: d.positionType,
     days_schedule: d.daysSchedule,
     hours_schedule: d.hoursSchedule,
-    terminal_location: d.terminalLocation,
+    terminal_id: resolvedTerminalId,
+    terminal_location: resolvedTerminalLocation,
     standard_copy: d.standardCopy,
     summary: d.summary,
     pay_summary: d.paySummary || null,

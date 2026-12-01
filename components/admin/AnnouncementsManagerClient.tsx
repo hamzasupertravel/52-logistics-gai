@@ -35,9 +35,11 @@ export interface AdminAnnouncementRow {
 export function AnnouncementsManagerClient({
   announcements,
   isAdmin,
+  queryError,
 }: {
   announcements: AdminAnnouncementRow[];
   isAdmin: boolean;
+  queryError?: string | null;
 }) {
   const router = useRouter();
   const [selectedId, setSelectedId] = useState<string>(announcements[0]?.id || 'new');
@@ -169,7 +171,16 @@ export function AnnouncementsManagerClient({
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-12">
+    <div className="space-y-4">
+      {queryError && (
+        <div
+          role="alert"
+          className="border border-[#B91C1C]/40 bg-[#FEE2E2] p-4 text-sm text-[#7F1D1D]"
+        >
+          Unable to load announcements from the database: {queryError}
+        </div>
+      )}
+      <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-4 border border-[#DDD9CF] bg-[#FFFFFF]">
         <div className="flex items-center justify-between border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
@@ -187,7 +198,7 @@ export function AnnouncementsManagerClient({
         <div className="divide-y divide-[#DDD9CF]">
           {announcements.length === 0 ? (
             <p className="p-4 text-xs text-[#5C586E]">
-              No announcements created yet. Publish company, safety, or Terminal 170 notices here.
+              No announcements created yet. Publish company, safety, or terminal notices here.
             </p>
           ) : (
             announcements.map((a) => (
@@ -444,6 +455,7 @@ export function AnnouncementsManagerClient({
           )}
         </div>
       </form>
+      </div>
     </div>
   );
 }

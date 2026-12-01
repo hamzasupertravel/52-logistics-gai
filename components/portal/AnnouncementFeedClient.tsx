@@ -113,7 +113,7 @@ export function AnnouncementFeedClient({
           <h2 className="text-base font-bold text-[#0E0B1F]">No Published Announcements</h2>
           <p className="mt-1 text-sm text-[#5C586E]">
             {announcements.length === 0
-              ? 'Official company, safety, and Harrisburg Terminal 170 operational updates will appear here once published by administration.'
+              ? 'Official company, safety, and Terminal 170 & Terminal 176 operational updates will appear here once published by administration.'
               : 'No announcements matched your selected category or search filter.'}
           </p>
         </div>

@@ -123,6 +123,9 @@ export function MediaManagerClient({
   }
 
   const isHeldCityPhoto = form ? HELD_CITY_FILES.has(form.original_filename) : false;
+  const isHistorical338917 = form
+    ? form.asset_set === 'Set D' || (form.unit_number || '').includes('338917')
+    : false;
   const publicUrls = ((form?.derivatives?.public_urls as Record<string, string>) || {});
 
   return (
@@ -189,6 +192,25 @@ export function MediaManagerClient({
 
         {form && (
           <div className="lg:col-span-7 space-y-6">
+            {isHistorical338917 && (
+              <div
+                role="alert"
+                className="flex items-start gap-3 border border-[#B45309] bg-[#FEF3C7] p-4 text-xs text-[#78350F]"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <div>
+                  <p className="font-bold uppercase">
+                    Historical Fleet Archive — Unit 338917 Only
+                  </p>
+                  <p className="mt-1">
+                    These photos belong to Freightliner unit 338917 and are marked historical so
+                    they are never presented as current fleet. Current unit 335358 stays in text
+                    only.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {isHeldCityPhoto && (
               <div
                 role="alert"
@@ -197,7 +219,7 @@ export function MediaManagerClient({
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div>
                   <p className="font-bold uppercase">
-                    HOLD: Non-Harrisburg Door Lettering Detected
+                    HOLD: Out-of-Footprint Door Lettering Detected
                   </p>
                   <p className="mt-1">
                     Publication of this photo is blocked by default. It may only be approved with
@@ -285,9 +307,11 @@ export function MediaManagerClient({
                   >
                     <option value="pending">Pending</option>
                     <option value="hold_owner_confirmation">Hold: Owner Confirmation</option>
-                    <option value="approved">Approved (Generate Public WebPs)</option>
+                    <option value="approved" disabled={isHistorical338917}>
+                      Approved (Generate Public WebPs)
+                    </option>
                     <option value="rejected">Rejected (Purge Public)</option>
-                    <option value="archived">Archived</option>
+                    <option value="archived">Archived (Historical / Offline)</option>
                   </select>
                 </div>
                 <div>

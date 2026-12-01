@@ -86,6 +86,16 @@ export function evaluateAllLaunchGates(snapshot: LaunchChecklistSnapshot): {
       actionLabel: 'Email & Templates',
     },
     {
+      id: 'db_security_fix',
+      title: 'Database security fix (profile privileges, signature and audit write access) applied and tested',
+      category: 'infrastructure',
+      status: 'blocked',
+      detail:
+        'OPEN CRITICAL ISSUE: Database security hardening for profile privileges, signature/acknowledgement protection, and audit log write access has not yet been applied and verified. Must remain blocked until remediated and tested.',
+      href: '/admin/launch-checklist',
+      actionLabel: 'Security Gate',
+    },
+    {
       id: 'supabase_secrets',
       title: 'Supabase Public & Server Secret Keys Configured',
       category: 'infrastructure',
@@ -138,7 +148,7 @@ export function evaluateAllLaunchGates(snapshot: LaunchChecklistSnapshot): {
     },
     {
       id: 'public_copy_legal_pages',
-      title: 'Public Copy & Legal Notices Approved (Harrisburg Only)',
+      title: 'Public Copy & Legal Notices Approved (Terminals 170 & 176)',
       category: 'recruiting_legal',
       status:
         snapshot.counts.totalPages > 0 &&
@@ -162,26 +172,26 @@ export function evaluateAllLaunchGates(snapshot: LaunchChecklistSnapshot): {
       actionLabel: 'Settings',
     },
     {
-      id: 'harrisburg_address',
-      title: 'Verified Harrisburg Address & Map Pin Authorization',
+      id: 'terminal_addresses',
+      title: 'Verified Terminal 170 & 176 Addresses & Map Pin Authorization',
       category: 'brand_media',
       status: addressSetting?.verified ? 'pass' : 'pending',
       detail: addressSetting?.verified
-        ? `${String(addressSetting.value?.street || '510 Industrial Dr.')}, ${String(addressSetting.value?.city || 'Harrisburg')}, ${String(addressSetting.value?.state || 'PA')} ${String(addressSetting.value?.zip || '17339')} verified.`
-        : '510 Industrial Dr., Harrisburg, PA 17339 pending owner verification (map pin remains hidden).',
-      href: '/admin/settings',
-      actionLabel: 'Verify Address',
+        ? `${String(addressSetting.value?.terminal || 'Terminal 170 (Lewisberry, PA) & Terminal 176 (Middletown, PA)')} verified.`
+        : 'Terminal 170 (510 Industrial Dr., Lewisberry, PA 17339) & Terminal 176 (111 Fulling Mill Rd., Middletown, PA 17057) pending owner verification (map pins remain hidden).',
+      href: '/admin/terminals',
+      actionLabel: 'Manage Terminals',
     },
     {
       id: 'openings_and_pay',
-      title: 'Six Harrisburg Openings & Owner-Approved Pay/Benefits/Qualifications',
+      title: 'Six Active Openings (T170, T176 & Flex) & Owner-Approved Details',
       category: 'recruiting_legal',
       status:
         snapshot.counts.publishedJobs >= 6 &&
         snapshot.counts.ownerApprovedJobs >= snapshot.counts.publishedJobs
           ? 'pass'
           : 'pending',
-      detail: `${snapshot.counts.publishedJobs} published openings (${snapshot.counts.ownerApprovedJobs} owner-approved details).`,
+      detail: `${snapshot.counts.publishedJobs} published openings (${snapshot.counts.ownerApprovedJobs} owner-approved compensation/details).`,
       href: '/admin/jobs',
       actionLabel: 'Openings & Jobs',
     },
@@ -260,7 +270,7 @@ export function evaluateAllLaunchGates(snapshot: LaunchChecklistSnapshot): {
     },
     {
       id: 'trip_buddy_avr_gate',
-      title: 'Trip Buddy, FedEx AVR & Harrisburg Gate Procedures Verified',
+      title: 'Trip Buddy, FedEx AVR & Terminal Gate Procedures Verified',
       category: 'driver_operations',
       status:
         snapshot.counts.tripBuddyApproved &&

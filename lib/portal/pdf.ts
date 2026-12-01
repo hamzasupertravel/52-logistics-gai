@@ -60,7 +60,7 @@ export async function buildAcknowledgementReceiptPdf(params: {
   });
   y -= 18;
 
-  page.drawText('FedEx Linehaul Operations · Harrisburg Terminal 170', {
+  page.drawText('52 Logistics, Inc. · Terminals 170 & 176 (PA)', {
     x: margin,
     y,
     size: 9.5,

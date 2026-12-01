@@ -12,7 +12,7 @@ Harrisburg Terminal 170 public recruiting website, employment application pipeli
 
 ## Database Migrations (`supabase/migrations/`)
 
-Run migrations `0001` through `0009` in numeric order against your Supabase Postgres instance:
+Run migrations `0001` through `0012` in numeric order against your Supabase Postgres instance:
 
 1. `0001_enums_and_helpers.sql` — Enums, immutable audit/acknowledgement guards, Harrisburg-only text checks.
 2. `0002_core_auth_profiles_settings.sql` — `profiles`, `user_invitations`, `settings`, `pages`, `content_blocks`, `social_links`, `rate_limits`, `audit_log`.
@@ -20,9 +20,20 @@ Run migrations `0001` through `0009` in numeric order against your Supabase Post
 4. `0004_driver_portal_academy_safety.sql` — `drivers`, `modules`, `module_versions`, `quizzes`, `quiz_attempts`, `assignments`, `progress`, `system_resources`, `handbook_versions`, `safety_resources`, `safety_meetings`, `meeting_attendance`, `announcements`, `acknowledgements`.
 5. `0005_media_notifications_storage.sql` — `media_assets`, `email_templates`, `notification_log`, storage buckets (`applicant-files`, `portal-documents`, `media-originals`, `media-approved`).
 6. `0006_rls_policies.sql` — Strict Row-Level Security policies across all tables and storage buckets.
-7. `0007_seed_data.sql` — Initial Harrisburg openings, approved draft copy, Safety topics, Driver Academy modules, systems, media register, and email templates.
+7. `0007_seed_data.sql` — Initial openings, approved draft copy, Safety topics, Driver Academy modules, systems, media register, and email templates.
 8. `0008_promote_first_admin.sql` — First administrator bootstrap helper.
 9. `0009_grants_and_service_role_fix.sql` — Explicit Postgres role & trigger grants.
+10. `0010_srs_v45_terminals_flex_copy.sql` — Terminals (`170` & `176`), Flex columns/copy, SRS v4.5 openings, and social link verification metadata.
+11. `0011_srs_v45_review_fixes.sql` — Verbatim approved copy defaults, unified Flex block key, minimum age 21 checks, and historical unit `338917` media restoration.
+12. `0012_security_hardening.sql` — Revokes direct table write privileges from `anon`/`authenticated`, hardens `SECURITY INVOKER` privilege triggers, restricts `check_rate_limit` to `service_role`, and locks `portal-documents` direct storage downloads.
+
+## Security model
+
+- **No browser table writes:** The browser-facing Postgres roles (`authenticated` and `anon`) cannot insert, update, delete, or truncate rows in any `public` table. Direct file uploads from the applicant browser are limited to short-lived signed upload URLs (`uploadToSignedUrl`) scoped to the private `applicant-files` bucket.
+- **Server-side writes with the service key:** All table writes execute exclusively in Next.js server routes and server modules via `createSupabaseAdminClient()` using `SUPABASE_SECRET_KEY`, only after enforcing server-side session, active-account, role, MFA (`aal2`), or signed-token verification (`requireApiRole` / `requireApiSession`).
+- **Service key isolation:** `SUPABASE_SECRET_KEY` is read strictly in server-only modules (`lib/env.ts`, `lib/supabase/admin.ts`) and never reaches client components (`components/` or `"use client"` files).
+- **Open item:** Draft `pages` and `content_blocks`, as well as unapproved `jobs` pay details (`pay_summary`), remain readable through the public API (intentionally deferred from `0012_security_hardening.sql` for staging review).
+- **Live verification gate:** Keep the `db_security_fix` launch gate blocked until every attack and regression check in `supabase/tests/security-attacks.md` has been executed and verified against the live database.
 
 ## Environment Variables (`.env.example`)
 

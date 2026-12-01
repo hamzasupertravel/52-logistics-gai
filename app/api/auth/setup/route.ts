@@ -129,6 +129,7 @@ export async function POST(request: NextRequest) {
       {
         password: parsed.data.password,
         email_confirm: true,
+        ban_duration: 'none',
         user_metadata: { full_name: parsed.data.fullName },
       }
     );
@@ -190,11 +191,20 @@ export async function POST(request: NextRequest) {
   }
 
   if (invite.target_role === 'driver') {
+    const { data: t170 } = await admin
+      .from('terminals')
+      .select('id, name, city, state')
+      .eq('code', '170')
+      .maybeSingle();
+
     await admin.from('drivers').upsert({
       id: userId,
-      terminal: 'FedEx – Harrisburg, Terminal 170',
+      terminal_id: t170?.id ?? null,
+      terminal: t170 ? `${t170.name} – ${t170.city}, ${t170.state}` : 'Terminal 170 – Lewisberry, PA',
       portal_invited_at: invite.created_at,
       portal_activated_at: nowIso,
+      disabled_at: null,
+      disabled_reason: null,
     });
   }
 

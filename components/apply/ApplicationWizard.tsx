@@ -29,6 +29,10 @@ import {
   CONTACT_EMPLOYER_OPTIONS,
   DOT_MEDICAL_STATUSES,
   EMPTY_APPLICATION_FORM,
+  FEDEX_ID_STATUSES,
+  FLEX_DAYS,
+  FLEX_JOB_SLUG,
+  FLEX_TERMINAL_PREFERENCES,
   MAX_APPLICATION_FILE_BYTES,
   MAX_RESUME_FILE_BYTES,
   PREFERRED_CONTACTS,
@@ -70,7 +74,7 @@ const STEPS = [
 ] as const;
 
 const STEP_FIELDS: Record<number, (keyof ApplicationFormPayload)[]> = {
-  1: ['jobSlug', 'legalName', 'email', 'mobilePhone', 'city', 'state', 'zip', 'age18Confirmed'],
+  1: ['jobSlug', 'legalName', 'email', 'mobilePhone', 'city', 'state', 'zip', 'age21Confirmed'],
   2: [
     'authorizedToWork',
     'cdlStatus',
@@ -117,11 +121,16 @@ export function ApplicationWizard({
 }: ApplicationWizardProps) {
   const router = useRouter();
   const [step, setStep] = useState<number>(1);
-  const [form, setForm] = useState<ApplicationFormPayload>(() => ({
-    ...EMPTY_APPLICATION_FORM,
-    ...initialData,
-    jobSlug: initialData?.jobSlug || initialJobSlug || jobs[0]?.slug || 'linehaul-urr-sun-thu',
-  }));
+  const [form, setForm] = useState<ApplicationFormPayload>(() => {
+    const chosenSlug =
+      initialData?.jobSlug || initialJobSlug || jobs[0]?.slug || 't170-linehaul-sun-thu';
+    return {
+      ...EMPTY_APPLICATION_FORM,
+      ...initialData,
+      jobSlug: chosenSlug,
+      isFlex: chosenSlug === FLEX_JOB_SLUG,
+    };
+  });
   const [files, setFiles] = useState<ApplicantFileMeta[]>(initialFiles);
   const [resumeToken, setResumeToken] = useState<string | null>(initialResumeToken);
   const [referenceNumber, setReferenceNumber] = useState<string | null>(initialReferenceNumber);
@@ -155,16 +164,39 @@ export function ApplicationWizard({
   }, [step]);
 
   const selectedJob = jobs.find((j) => j.slug === form.jobSlug) ?? jobs[0];
+  const isFlexMode = form.jobSlug === FLEX_JOB_SLUG;
 
   function updateField<K extends keyof ApplicationFormPayload>(
     key: K,
     value: ApplicationFormPayload[K]
   ) {
-    setForm((prev) => ({ ...prev, [key]: value }));
+    setForm((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === 'jobSlug') {
+        next.isFlex = value === FLEX_JOB_SLUG;
+      }
+      return next;
+    });
     setFieldErrors((prev) => {
       if (!prev[key]) return prev;
       const next = { ...prev };
       delete next[key];
+      return next;
+    });
+  }
+
+  function toggleFlexDay(day: (typeof FLEX_DAYS)[number]) {
+    setForm((prev) => {
+      const exists = prev.flexDaysAvailable.includes(day);
+      const flexDaysAvailable = exists
+        ? prev.flexDaysAvailable.filter((d) => d !== day)
+        : [...prev.flexDaysAvailable, day];
+      return { ...prev, flexDaysAvailable };
+    });
+    setFieldErrors((prev) => {
+      if (!prev.flexDaysAvailable) return prev;
+      const next = { ...prev };
+      delete next.flexDaysAvailable;
       return next;
     });
   }
@@ -224,7 +256,16 @@ export function ApplicationWizard({
       return true;
     }
 
-    const relevantFields = STEP_FIELDS[targetStep] || [];
+    const baseRelevant = STEP_FIELDS[targetStep] || [];
+    const relevantFields =
+      targetStep === 1 && form.jobSlug === FLEX_JOB_SLUG
+        ? [
+            ...baseRelevant,
+            'flexPreferredTerminal' as keyof ApplicationFormPayload,
+            'flexDaysAvailable' as keyof ApplicationFormPayload,
+            'fedexIdStatus' as keyof ApplicationFormPayload,
+          ]
+        : baseRelevant;
     const errors: Record<string, string> = {};
     for (const issue of parsed.error.issues) {
       const pathKey = issue.path[0] ? String(issue.path[0]) : '';
@@ -627,9 +668,20 @@ export function ApplicationWizard({
             </h2>
 
             <div>
-              <label htmlFor="jobSlug" className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
-                Harrisburg Opening *
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="jobSlug" className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
+                  Position / Terminal Opening *
+                </label>
+                {jobs.some((j) => j.slug === FLEX_JOB_SLUG) && !isFlexMode && (
+                  <button
+                    type="button"
+                    onClick={() => updateField('jobSlug', FLEX_JOB_SLUG)}
+                    className="text-xs font-bold uppercase tracking-wider text-[#B34100] underline hover:text-[#200C78]"
+                  >
+                    Switch to Apply as Flex Driver
+                  </button>
+                )}
+              </div>
               <select
                 id="jobSlug"
                 value={form.jobSlug}
@@ -648,6 +700,207 @@ export function ApplicationWizard({
                 </p>
               )}
             </div>
+
+            {isFlexMode && (
+              <div className="space-y-4 border-2 border-[#200C78]/30 bg-[#F7F6F2] p-4 sm:p-5">
+                <div className="border-b border-[#DDD9CF] pb-2.5">
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-[#200C78]">
+                    Flex Driver Program Details
+                  </h3>
+                  <p className="mt-1 text-xs text-[#5C586E]">
+                    Specify your preferred terminal, weekly availability (1–7 days), hours,
+                    restrictions, and FedEx ID status. Work is offered as needed with no recurring
+                    commitment.
+                  </p>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
+                    Preferred Terminal *
+                  </span>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {FLEX_TERMINAL_PREFERENCES.map((termOpt) => {
+                      const label =
+                        termOpt === '170'
+                          ? 'Terminal 170 (Lewisberry)'
+                          : termOpt === '176'
+                            ? 'Terminal 176 (Middletown)'
+                            : 'Either Terminal (170 or 176)';
+                      return (
+                        <label
+                          key={termOpt}
+                          className={`flex min-h-[44px] cursor-pointer items-center gap-2 border px-3 py-2 text-xs font-medium ${
+                            form.flexPreferredTerminal === termOpt
+                              ? 'border-[#200C78] bg-[#FFFFFF] font-semibold text-[#200C78]'
+                              : 'border-[#DDD9CF] bg-[#FFFFFF] text-[#0E0B1F]'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="flexPreferredTerminal"
+                            value={termOpt}
+                            checked={form.flexPreferredTerminal === termOpt}
+                            onChange={() => updateField('flexPreferredTerminal', termOpt)}
+                            className="h-4 w-4 accent-[#200C78]"
+                          />
+                          <span>{label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {fieldErrors.flexPreferredTerminal && (
+                    <p className="mt-1 text-xs text-[#B91C1C]">
+                      {fieldErrors.flexPreferredTerminal}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
+                    Available Days (Sunday–Saturday) *
+                  </span>
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {FLEX_DAYS.map((day) => {
+                      const checked = form.flexDaysAvailable.includes(day);
+                      return (
+                        <label
+                          key={day}
+                          className={`flex min-h-[42px] cursor-pointer items-center gap-2 border px-3 py-2 text-xs ${
+                            checked
+                              ? 'border-[#200C78] bg-[#FFFFFF] font-semibold text-[#200C78]'
+                              : 'border-[#DDD9CF] bg-[#FFFFFF] text-[#0E0B1F]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleFlexDay(day)}
+                            className="h-4 w-4 accent-[#200C78]"
+                          />
+                          <span>{day}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {fieldErrors.flexDaysAvailable && (
+                    <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.flexDaysAvailable}</p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="flexPreferredHours"
+                      className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                    >
+                      Preferred Hours / Shift Window
+                    </label>
+                    <input
+                      id="flexPreferredHours"
+                      type="text"
+                      value={form.flexPreferredHours}
+                      onChange={(e) => updateField('flexPreferredHours', e.target.value)}
+                      className={inputBase}
+                      placeholder="e.g., Weekends daytime, evenings after 3 PM"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="fedexIdStatus"
+                      className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                    >
+                      FedEx ID Status *
+                    </label>
+                    <select
+                      id="fedexIdStatus"
+                      value={form.fedexIdStatus}
+                      onChange={(e) => {
+                        const nextStatus = e.target.value as ApplicationFormPayload['fedexIdStatus'];
+                        updateField('fedexIdStatus', nextStatus);
+                        if (nextStatus !== 'active' && nextStatus !== 'expired_or_former') {
+                          updateField('fedexIdNumber', '');
+                        }
+                      }}
+                      className={inputBase}
+                    >
+                      <option value="">Select FedEx ID status...</option>
+                      {FEDEX_ID_STATUSES.map((status) => (
+                        <option key={status} value={status}>
+                          {status === 'active'
+                            ? 'Active FedEx ID'
+                            : status === 'expired_or_former'
+                              ? 'Expired / Former FedEx ID'
+                              : status === 'none'
+                                ? 'No FedEx ID (First Advantage & FedEx approval needed)'
+                                : 'Unsure'}
+                        </option>
+                      ))}
+                    </select>
+                    {fieldErrors.fedexIdStatus && (
+                      <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.fedexIdStatus}</p>
+                    )}
+                  </div>
+
+                  {(form.fedexIdStatus === 'active' ||
+                    form.fedexIdStatus === 'expired_or_former') && (
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="fedexIdNumber"
+                        className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                      >
+                        FedEx ID number (if known)
+                      </label>
+                      <input
+                        id="fedexIdNumber"
+                        type="text"
+                        value={form.fedexIdNumber}
+                        onChange={(e) => updateField('fedexIdNumber', e.target.value)}
+                        className={inputBase}
+                        placeholder="Optional — enter your FedEx ID number if known"
+                      />
+                      {fieldErrors.fedexIdNumber && (
+                        <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.fedexIdNumber}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="flexRestrictions"
+                    className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                  >
+                    Scheduling Restrictions or Other Commitments
+                  </label>
+                  <input
+                    id="flexRestrictions"
+                    type="text"
+                    value={form.flexRestrictions}
+                    onChange={(e) => updateField('flexRestrictions', e.target.value)}
+                    className={inputBase}
+                    placeholder="e.g., Primary job Mon–Fri until 2 PM, cannot run Sundays"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="flexNotes"
+                    className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                  >
+                    Flex Availability Notes
+                  </label>
+                  <textarea
+                    id="flexNotes"
+                    rows={2}
+                    value={form.flexNotes}
+                    onChange={(e) => updateField('flexNotes', e.target.value)}
+                    className={inputBase}
+                    placeholder="Any helpful context about notice time needed, preferred runs, or terminal proximity."
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -733,7 +986,7 @@ export function ApplicationWizard({
                   value={form.city}
                   onChange={(e) => updateField('city', e.target.value)}
                   className={inputBase}
-                  placeholder="Harrisburg"
+                  placeholder="Lewisberry or Middletown"
                 />
                 {fieldErrors.city && (
                   <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.city}</p>
@@ -809,17 +1062,16 @@ export function ApplicationWizard({
             <label className="flex min-h-[44px] cursor-pointer items-start gap-3 border border-[#DDD9CF] bg-[#F7F6F2] p-3.5 text-sm">
               <input
                 type="checkbox"
-                checked={form.age18Confirmed}
-                onChange={(e) => updateField('age18Confirmed', e.target.checked)}
+                checked={form.age21Confirmed}
+                onChange={(e) => updateField('age21Confirmed', e.target.checked)}
                 className="mt-0.5 h-5 w-5 shrink-0 accent-[#200C78]"
               />
               <span>
-                I confirm that I am at least 18 years of age (or meet minimum age requirements for
-                interstate commercial driving where applicable). *
+                I confirm that I am at least 21 years of age. *
               </span>
             </label>
-            {fieldErrors.age18Confirmed && (
-              <p className="text-xs text-[#B91C1C]">{fieldErrors.age18Confirmed}</p>
+            {fieldErrors.age21Confirmed && (
+              <p className="text-xs text-[#B91C1C]">{fieldErrors.age21Confirmed}</p>
             )}
           </div>
         )}
@@ -1029,7 +1281,7 @@ export function ApplicationWizard({
                 htmlFor="scheduleAvailability"
                 className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
               >
-                Schedule &amp; Shift Availability *
+                Schedule &amp; Shift Availability {isFlexMode ? '(Optional)' : '*'}
               </label>
               <textarea
                 id="scheduleAvailability"
@@ -1037,7 +1289,7 @@ export function ApplicationWizard({
                 value={form.scheduleAvailability}
                 onChange={(e) => updateField('scheduleAvailability', e.target.value)}
                 className={inputBase}
-                placeholder="Confirm availability for the selected Harrisburg shift, weekends/nights if applicable, or preferred schedule."
+                placeholder="Confirm availability for the selected terminal schedule, weekends/nights if applicable, or preferred coverage."
               />
               {fieldErrors.scheduleAvailability && (
                 <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.scheduleAvailability}</p>
@@ -1632,7 +1884,29 @@ export function ApplicationWizard({
                     Edit
                   </button>
                 </div>
-                <p>Availability: {form.scheduleAvailability}</p>
+                {isFlexMode ? (
+                  <>
+                    <p>
+                      Flex Preferred Terminal:{' '}
+                      {form.flexPreferredTerminal === 'either'
+                        ? 'Either (170 or 176)'
+                        : form.flexPreferredTerminal
+                          ? `Terminal ${form.flexPreferredTerminal}`
+                          : 'Not specified'}
+                    </p>
+                    <p>
+                      Available Days:{' '}
+                      {form.flexDaysAvailable.length > 0
+                        ? form.flexDaysAvailable.join(', ')
+                        : 'None selected'}
+                    </p>
+                    <p>FedEx ID Status: {form.fedexIdStatus || 'Not specified'}</p>
+                    {form.fedexIdNumber && <p>FedEx ID Number: {form.fedexIdNumber}</p>}
+                    {form.flexPreferredHours && <p>Preferred Hours: {form.flexPreferredHours}</p>}
+                  </>
+                ) : (
+                  <p>Availability: {form.scheduleAvailability}</p>
+                )}
                 <p>Start: {form.startAvailability}</p>
                 <p>
                   DOT Medical Card: {form.dotMedicalCardStatus}{' '}

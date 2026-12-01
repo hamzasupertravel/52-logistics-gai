@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ArrowRight, HelpCircle, Mail } from 'lucide-react';
 import { SplitHeadline } from '@/components/motion/MotionPrimitives';
 import { FaqAccordion, type FaqItem } from '@/components/public/FaqAccordion';
+import { APPROVED_FAQ_ITEMS } from '@/lib/public/approved-copy';
 import { getPublicPageBlocks } from '@/lib/public/content';
 import { buildPublicMetadata } from '@/lib/public/seo';
 
@@ -12,59 +13,19 @@ export async function generateMetadata(): Promise<Metadata> {
     title: page?.title || 'Frequently Asked Questions | 52 Logistics, Inc.',
     description:
       page?.meta_description ||
-      'Answers to common questions about applying and driving with 52 Logistics, Inc. in Harrisburg, PA.',
+      'Answers to common questions about applying and driving with 52 Logistics, Inc. across Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA).',
     path: '/faq',
   });
 }
-
-const DEFAULT_FAQ_ITEMS: FaqItem[] = [
-  {
-    id: 'based',
-    question: 'Where is 52 Logistics based?',
-    answer:
-      'Our current operation is based at FedEx – Harrisburg, Terminal 170. The owner-supplied address will be verified before launch.',
-  },
-  {
-    id: 'how-to-apply',
-    question: 'How do I apply?',
-    answer:
-      'Choose an opening on the Careers page and complete the secure application. You may save and return using your private resume link.',
-  },
-  {
-    id: 'guarantee',
-    question: 'Does applying guarantee employment?',
-    answer:
-      'No. Submission begins the review process and does not create an employment agreement or guarantee an interview, screening invitation, or position.',
-  },
-  {
-    id: 'after-apply',
-    question: 'What happens after I apply?',
-    answer:
-      'Recruiting reviews your application. If you advance, 52 Logistics may initiate a separate screening process through First Advantage, which will contact you through its secure candidate experience.',
-  },
-  {
-    id: 'sensitive-docs',
-    question: 'Should I send sensitive documents by email?',
-    answer:
-      'No. Use only the secure method provided by recruiting or the approved third-party provider.',
-  },
-  {
-    id: 'mobile-apply',
-    question: 'Can I apply from my phone?',
-    answer:
-      'Yes. The complete application, signature, save/resume, and approved uploads work on current iPhone and Android browsers.',
-    approvalNote: 'Customer-facing wording status: Pending owner approval before final production publication.',
-  },
-];
 
 export default async function FaqPage() {
   const { page, blocks } = await getPublicPageBlocks('faq');
   const phoneApproved = page?.approval_state === 'approved' || page?.approval_state === 'published';
 
-  const items = DEFAULT_FAQ_ITEMS.map((item) => {
-    const override = blocks[`faq_${item.id}`];
+  const items: FaqItem[] = APPROVED_FAQ_ITEMS.map((item) => {
+    const override = blocks[item.blockKey];
     return {
-      ...item,
+      id: item.id,
       question: override?.title || item.question,
       answer: override?.body || item.answer,
       approvalNote: item.id === 'mobile-apply' && phoneApproved ? undefined : item.approvalNote,
@@ -86,8 +47,8 @@ export default async function FaqPage() {
             Frequently Asked Questions.
           </SplitHeadline>
           <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#5C586E]">
-            Clear answers about Harrisburg Terminal 170 operations, submitting an application,
-            First Advantage screening, and document security.
+            Clear answers about Terminal 170 and Terminal 176 operations, the Flex Driver Program,
+            submitting an application, First Advantage screening, and document security.
           </p>
         </div>
       </section>
@@ -105,8 +66,8 @@ export default async function FaqPage() {
                 Ready to Apply?
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-[#A9A5BA]">
-                Browse all six current Harrisburg schedules or jump straight into the mobile-friendly
-                application.
+                Browse open schedules across Terminal 170 and Terminal 176, or apply for the Flex
+                Driver Program.
               </p>
               <div className="mt-5 flex flex-col gap-3">
                 <Link

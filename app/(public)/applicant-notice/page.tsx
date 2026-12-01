@@ -18,7 +18,7 @@ const APPLICANT_NOTICE_SECTIONS: LegalSection[] = [
   {
     heading: 'Purpose of Application Collection',
     paragraphs: [
-      '52 Logistics, Inc. collects application responses solely to evaluate interest and qualifications for driving opportunities based at FedEx – Harrisburg, Terminal 170.',
+      '52 Logistics, Inc. collects application responses solely to evaluate interest and qualifications for driving opportunities across Terminal 170 (Lewisberry, PA), Terminal 176 (Middletown, PA), and the Flex Driver Program.',
       'Submission of an application initiates human recruiting review and does not create an employment contract, guarantee of hours, or promise of a position.',
     ],
   },

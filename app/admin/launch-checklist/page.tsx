@@ -2,12 +2,13 @@ import Link from 'next/link';
 import { AlertOctagon, AlertTriangle, CheckCircle2, Clock } from 'lucide-react';
 import { requireRole } from '@/lib/auth/guards';
 import { getLaunchChecklistEvaluation } from '@/lib/admin/data';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
 
 export const dynamic = 'force-dynamic';
 
 const CATEGORY_LABELS: Record<string, string> = {
-  infrastructure: 'Infrastructure & Email Delivery',
-  brand_media: 'Brand, Media & Harrisburg Address',
+  infrastructure: 'Infrastructure, Security & Email Delivery',
+  brand_media: 'Brand, Media & Terminal Addresses',
   recruiting_legal: 'Recruiting, Legal & Retention',
   driver_operations: 'Driver Academy, Handbook, Safety & Systems',
   sign_off: 'Owner UAT & Cutover Sign-Off',
@@ -16,7 +17,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 export default async function AdminLaunchChecklistPage() {
   await requireRole(['admin', 'temp_developer'], { requireMfa: true });
 
-  const { environment, evaluation } = await getLaunchChecklistEvaluation();
+  const { environment, evaluation, queryError } = await getLaunchChecklistEvaluation();
 
   const grouped = Object.entries(CATEGORY_LABELS).map(([catKey, catLabel]) => ({
     key: catKey,
@@ -32,8 +33,8 @@ export default async function AdminLaunchChecklistPage() {
             Production Launch Checklist
           </h1>
           <p className="mt-1 text-sm text-[#5C586E]">
-            Environment: <span className="font-semibold uppercase">{environment}</span> · Harrisburg
-            Terminal 170
+            Environment: <span className="font-semibold uppercase">{environment}</span> · Terminals
+            170 (Lewisberry) &amp; 176 (Middletown)
           </p>
         </div>
         <div className="flex items-center gap-4 font-mono text-xs tabular-nums">
@@ -80,7 +81,13 @@ export default async function AdminLaunchChecklistPage() {
         </div>
       )}
 
-      {grouped.map((group) => (
+      {queryError ? (
+        <DatabaseQueryErrorAlert
+          title="Unable to load launch checklist"
+          message={queryError}
+        />
+      ) : (
+        grouped.map((group) => (
         <section key={group.key} className="border border-[#DDD9CF] bg-[#FFFFFF]">
           <div className="border-b border-[#DDD9CF] bg-[#F7F6F2] px-5 py-3">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
@@ -140,7 +147,8 @@ export default async function AdminLaunchChecklistPage() {
             ))}
           </div>
         </section>
-      ))}
+        ))
+      )}
     </div>
   );
 }

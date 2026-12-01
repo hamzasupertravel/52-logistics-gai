@@ -9,7 +9,12 @@ import {
 } from '@/components/apply/ApplicationWizard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { hashToken } from '@/lib/security/tokens';
-import { getPublicJobs, getPublicSocialLinks } from '@/lib/public/content';
+import {
+  getPublicJobs,
+  getPublicSiteSettings,
+  getPublicSocialLinks,
+  getPublicTerminals,
+} from '@/lib/public/content';
 import { getApplyRuntimeConfig } from '@/lib/recruiting/config';
 import type { ApplicationFormPayload } from '@/lib/recruiting/validation';
 import { isStaging } from '@/lib/env';
@@ -26,17 +31,20 @@ export default async function ResumeApplicationPage({
 }: {
   params: Promise<{ token: string }>;
 }) {
-  const [{ token }, jobs, socialLinks, applyConfig] = await Promise.all([
-    params,
-    getPublicJobs(),
-    getPublicSocialLinks(),
-    getApplyRuntimeConfig(),
-  ]);
+  const [{ token }, jobs, terminals, siteSettings, socialLinks, applyConfig] =
+    await Promise.all([
+      params,
+      getPublicJobs(),
+      getPublicTerminals(),
+      getPublicSiteSettings(),
+      getPublicSocialLinks(),
+      getApplyRuntimeConfig(),
+    ]);
 
   const admin = createSupabaseAdminClient();
   let errorTitle = 'Resume Link Invalid or Expired';
   let errorDetail =
-    'This save-and-resume link is invalid, expired, or has already been submitted. Start a new application from our Harrisburg openings page.';
+    'This save-and-resume link is invalid, expired, or has already been submitted. Start a new application from our Careers openings page.';
 
   let hydratedData: Partial<ApplicationFormPayload> | null = null;
   let hydratedFiles: ApplicantFileMeta[] = [];
@@ -106,14 +114,14 @@ export default async function ResumeApplicationPage({
               <span>Home</span>
             </Link>
             <span className="font-mono text-xs text-[#5C586E]">
-              FedEx – Harrisburg, Terminal 170
+              Terminal 170 (Lewisberry) &amp; Terminal 176 (Middletown)
             </span>
           </div>
 
           {hydratedData ? (
             <ApplicationWizard
               jobs={jobs}
-              initialJobSlug={hydratedData.jobSlug || jobs[0]?.slug || 'linehaul-urr-sun-thu'}
+              initialJobSlug={hydratedData.jobSlug || jobs[0]?.slug || 't170-linehaul-sun-thu'}
               initialData={hydratedData}
               initialFiles={hydratedFiles}
               initialResumeToken={token}
@@ -139,7 +147,7 @@ export default async function ResumeApplicationPage({
                   href="/careers"
                   className="inline-flex min-h-[44px] items-center gap-2 bg-[#F4640C] px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#FF7824]"
                 >
-                  <span>View Harrisburg Openings</span>
+                  <span>View Open Positions</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
                 <Link
@@ -155,7 +163,12 @@ export default async function ResumeApplicationPage({
         </div>
       </main>
 
-      <SiteFooter socialLinks={socialLinks} />
+      <SiteFooter
+        socialLinks={socialLinks}
+        terminals={terminals}
+        brandQualifierText={siteSettings.brandQualifier.text}
+        brandQualifierVerified={siteSettings.brandQualifier.verified}
+      />
     </div>
   );
 }

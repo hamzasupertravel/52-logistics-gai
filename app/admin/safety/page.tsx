@@ -4,6 +4,8 @@ import {
   SafetyManagerClient,
   type AdminSafetyTopicRow,
 } from '@/components/admin/SafetyManagerClient';
+import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
+import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,12 +14,19 @@ export default async function AdminSafetyPage() {
   const admin = createSupabaseAdminClient();
 
   let topics: AdminSafetyTopicRow[] = [];
-  if (admin) {
-    const { data } = await admin
+  let queryError: string | null = null;
+
+  if (!admin) {
+    queryError = MISSING_SUPABASE_SECRET_ERROR;
+  } else {
+    const { data, error } = await admin
       .from('safety_resources')
       .select('*')
       .order('sort_order', { ascending: true });
-    topics = (data as AdminSafetyTopicRow[] | null) ?? [];
+    queryError = firstQueryErrorMessage([error], 'Failed to load Safety Center topics');
+    if (!queryError) {
+      topics = (data as AdminSafetyTopicRow[] | null) ?? [];
+    }
   }
 
   return (
@@ -32,7 +41,11 @@ export default async function AdminSafetyPage() {
         </p>
       </div>
 
-      <SafetyManagerClient topics={topics} isAdmin={session.role === 'admin'} />
+      {queryError ? (
+        <DatabaseQueryErrorAlert title="Unable to load Safety Center topics" message={queryError} />
+      ) : (
+        <SafetyManagerClient topics={topics} isAdmin={session.role === 'admin'} />
+      )}
     </div>
   );
 }

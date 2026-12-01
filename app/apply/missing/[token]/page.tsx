@@ -7,7 +7,11 @@ import { MissingItemForm } from '@/components/apply/MissingItemForm';
 import type { ApplicantFileMeta } from '@/components/apply/ApplicationWizard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { hashToken } from '@/lib/security/tokens';
-import { getPublicSocialLinks } from '@/lib/public/content';
+import {
+  getPublicSiteSettings,
+  getPublicSocialLinks,
+  getPublicTerminals,
+} from '@/lib/public/content';
 import { getApplyRuntimeConfig } from '@/lib/recruiting/config';
 import { isStaging } from '@/lib/env';
 
@@ -23,8 +27,10 @@ export default async function MissingItemPage({
 }: {
   params: Promise<{ token: string }>;
 }) {
-  const [{ token }, socialLinks, applyConfig] = await Promise.all([
+  const [{ token }, terminals, siteSettings, socialLinks, applyConfig] = await Promise.all([
     params,
+    getPublicTerminals(),
+    getPublicSiteSettings(),
     getPublicSocialLinks(),
     getApplyRuntimeConfig(),
   ]);
@@ -104,7 +110,7 @@ export default async function MissingItemPage({
               <span>Home</span>
             </Link>
             <span className="font-mono text-xs text-[#5C586E]">
-              FedEx – Harrisburg, Terminal 170
+              Terminal 170 (Lewisberry) &amp; Terminal 176 (Middletown)
             </span>
           </div>
 
@@ -140,7 +146,12 @@ export default async function MissingItemPage({
         </div>
       </main>
 
-      <SiteFooter socialLinks={socialLinks} />
+      <SiteFooter
+        socialLinks={socialLinks}
+        terminals={terminals}
+        brandQualifierText={siteSettings.brandQualifier.text}
+        brandQualifierVerified={siteSettings.brandQualifier.verified}
+      />
     </div>
   );
 }

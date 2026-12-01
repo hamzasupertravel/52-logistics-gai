@@ -18,7 +18,7 @@ const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: 'Scope & Operating Entity',
     paragraphs: [
-      'This draft Privacy Notice describes how 52 Logistics, Inc., an independent contracted service provider supporting FedEx linehaul operations from Harrisburg, PA (Terminal 170), handles information submitted through 52logisticsinc.com.',
+      'This draft Privacy Notice describes how 52 Logistics, Inc., an independent contracted service provider supporting FedEx operations from Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA), handles information submitted through 52logisticsinc.com.',
       'This document is a working draft pending final legal and owner approval prior to production release.',
     ],
   },

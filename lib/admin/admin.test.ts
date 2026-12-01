@@ -6,6 +6,8 @@ import {
   isSafePublicHttpsUrl,
   adminJobMutationSchema,
   adminSettingsUpdateSchema,
+  adminTerminalSchema,
+  adminSocialLinkSchema,
 } from './validation';
 import { evaluateAllLaunchGates, type LaunchChecklistSnapshot } from './launch-gates';
 import { buildReportCsv, buildReportPdf, escapeCsvCell } from './reports';
@@ -14,8 +16,8 @@ import { buildDerivativeFilename, generateApprovedWebpDerivatives, inspectMediaB
 test('findForbiddenLocationField rejects Metuchen and Fairless Hills across admin fields', () => {
   assert.equal(
     findForbiddenLocationField({
-      title: 'Harrisburg Linehaul URR',
-      standardCopy: 'Based at Harrisburg Terminal 170.',
+      title: 'Terminal 170 Linehaul URR',
+      standardCopy: 'Based at Terminal 170 (Lewisberry, PA).',
     }),
     null
   );
@@ -42,7 +44,7 @@ test('isSafePublicHttpsUrl blocks non-https and SSRF private/loopback targets', 
   assert.equal(isSafePublicHttpsUrl('https://192.168.1.10/router'), false);
 });
 
-test('evaluateAllLaunchGates blocks production launch until live test email succeeds', () => {
+test('evaluateAllLaunchGates enforces smtp_live_test and keeps db_security_fix blocked (A5)', () => {
   const baseSnapshot: LaunchChecklistSnapshot = {
     environment: 'production',
     smtpConfigured: false,
@@ -51,7 +53,15 @@ test('evaluateAllLaunchGates blocks production launch until live test email succ
     cronSecretConfigured: true,
     settingsMap: {
       smtp_delivery_verified: { verified: false, value: { test_email_delivered: false } },
-      company_address: { verified: true, value: { street: '510 Industrial Dr.', city: 'Harrisburg', state: 'PA', zip: '17339' } },
+      company_address: {
+        verified: true,
+        value: {
+          street: '510 Industrial Dr. & 111 Fulling Mill Rd.',
+          city: 'Lewisberry & Middletown',
+          state: 'PA',
+          zip: '17339 / 17057',
+        },
+      },
       brand_qualifier: { verified: true, value: {} },
       retention_policy: { verified: true, value: {} },
       fadv_portal_config: { verified: true, value: {} },
@@ -88,9 +98,10 @@ test('evaluateAllLaunchGates blocks production launch until live test email succ
 
   const blocked = evaluateAllLaunchGates(baseSnapshot);
   assert.equal(blocked.productionBlocked, true);
-  assert.ok(blocked.items.find((i) => i.id === 'smtp_live_test')?.status === 'blocked');
+  assert.equal(blocked.items.find((i) => i.id === 'smtp_live_test')?.status, 'blocked');
+  assert.equal(blocked.items.find((i) => i.id === 'db_security_fix')?.status, 'blocked');
 
-  const unblocked = evaluateAllLaunchGates({
+  const withSmtpPassed = evaluateAllLaunchGates({
     ...baseSnapshot,
     smtpConfigured: true,
     settingsMap: {
@@ -101,13 +112,15 @@ test('evaluateAllLaunchGates blocks production launch until live test email succ
       },
     },
   });
-  assert.equal(unblocked.productionBlocked, false);
-  assert.equal(unblocked.summary.pass, unblocked.summary.total);
+  assert.equal(withSmtpPassed.items.find((i) => i.id === 'smtp_live_test')?.status, 'pass');
+  // A5: Open critical DB security gate keeps production launch blocked until applied & tested
+  assert.equal(withSmtpPassed.items.find((i) => i.id === 'db_security_fix')?.status, 'blocked');
+  assert.equal(withSmtpPassed.productionBlocked, true);
 });
 
 test('CSV formula escaping neutralizes formula injection and buildReportPdf outputs valid PDF bytes', async () => {
   assert.equal(escapeCsvCell('=CMD("calc")'), `"'=CMD(""calc"")"`);
-  assert.equal(escapeCsvCell('Linehaul, Harrisburg'), '"Linehaul, Harrisburg"');
+  assert.equal(escapeCsvCell('Linehaul, Lewisberry'), '"Linehaul, Lewisberry"');
 
   const sampleReport = {
     type: 'applications' as const,
@@ -164,18 +177,72 @@ test('Sharp media helper validates image buffer, hashes sha256, and generates de
   );
 });
 
-test('admin schemas enforce valid inputs cleanly', () => {
+test('admin schemas enforce valid inputs including Terminals and Social Link verification', () => {
   const validJob = adminJobMutationSchema.safeParse({
-    slug: 'linehaul-urr-sun-thu',
-    title: 'Linehaul URR',
+    slug: 't170-linehaul-sun-thu',
+    title: 'Terminal 170 Linehaul URR',
     positionType: 'Linehaul URR',
     daysSchedule: 'Sunday–Thursday',
     hoursSchedule: '9:30 AM until finished',
-    terminalLocation: 'FedEx – Harrisburg, Terminal 170',
-    standardCopy: 'Based at the Harrisburg operation. Subject to operational needs.',
+    terminalLocation: 'Terminal 170 — 510 Industrial Dr., Lewisberry, PA 17339',
+    standardCopy: 'Based at Terminal 170 (Lewisberry, PA). Subject to operational needs.',
+    paySummary: 'Historical 1,600–2,000 miles/week, $0.65–$0.80 CPM.',
+    benefitsSummary: 'Home daily.',
+    qualificationsSummary: 'Active Class A CDL with Doubles/Triples.',
     status: 'published',
   });
   assert.equal(validJob.success, true);
+
+  const validTerminal = adminTerminalSchema.safeParse({
+    code: '176',
+    name: 'Terminal 176',
+    street: '111 Fulling Mill Rd.',
+    city: 'Middletown',
+    state: 'PA',
+    zip: '17057',
+    operationTypes: 'Hybrid and P&D URR',
+    isActive: true,
+    addressVerified: false,
+    mapPinEnabled: false,
+  });
+  assert.equal(validTerminal.success, true);
+
+  const incompleteSocialLink = adminSocialLinkSchema.safeParse({
+    platform: 'indeed',
+    label: '52 Logistics on Indeed',
+    url: 'https://www.indeed.com/cmp/52-Logistics-Inc',
+    accessibleLabel: '52 Logistics Indeed postings (opens in new tab)',
+    isActive: true,
+    ownerApproved: true,
+  });
+  assert.equal(incompleteSocialLink.success, false);
+
+  const validSocialLink = adminSocialLinkSchema.safeParse({
+    platform: 'indeed',
+    label: '52 Logistics on Indeed',
+    url: 'https://www.indeed.com/cmp/52-Logistics-Inc',
+    accessibleLabel: '52 Logistics Indeed postings (opens in new tab)',
+    verifierName: 'Owner Reviewer',
+    verifiedAt: '2026-11-29T12:00:00Z',
+    placement: 'careers_and_footer',
+    campaignCode: 'STG-INDEED-01',
+    isActive: true,
+    ownerApproved: true,
+  });
+  assert.equal(validSocialLink.success, true);
+
+  const validSocialLinkWithoutCampaign = adminSocialLinkSchema.safeParse({
+    platform: 'indeed',
+    label: '52 Logistics on Indeed',
+    url: 'https://www.indeed.com/cmp/52-Logistics-Inc',
+    accessibleLabel: '52 Logistics Indeed postings (opens in new tab)',
+    verifierName: 'Owner Reviewer',
+    verifiedAt: '2026-11-29T12:00:00Z',
+    placement: 'careers_and_footer',
+    isActive: true,
+    ownerApproved: true,
+  });
+  assert.equal(validSocialLinkWithoutCampaign.success, true);
 
   const validSetting = adminSettingsUpdateSchema.safeParse({
     key: 'dot_medical_upload_enabled',

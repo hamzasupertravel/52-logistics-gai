@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowRight, ShieldCheck } from 'lucide-react';
+import { ArrowRight, MapPin, ShieldCheck } from 'lucide-react';
 import {
   ClipRevealFrame,
   OnboardingTimeline,
@@ -13,49 +13,28 @@ import {
   getApprovedPublicMedia,
   getPublicPageBlocks,
   getPublicSiteSettings,
+  getPublicTerminals,
 } from '@/lib/public/content';
+import { APPROVED_ABOUT_PARAGRAPHS } from '@/lib/public/approved-copy';
 import { buildPublicMetadata } from '@/lib/public/seo';
 
 export async function generateMetadata(): Promise<Metadata> {
   const { page } = await getPublicPageBlocks('about');
   return buildPublicMetadata({
-    title: page?.title || 'About 52 Logistics, Inc. | Harrisburg Terminal 170',
+    title: page?.title || 'About 52 Logistics, Inc. | Terminals 170 & 176',
     description:
       page?.meta_description ||
-      'Learn about 52 Logistics, Inc., an independent contracted service provider supporting FedEx linehaul operations from Harrisburg Terminal 170.',
+      '52 Logistics, Inc. is a Pennsylvania-based independent contracted service provider supporting FedEx operations from Terminal 170 in Lewisberry and Terminal 176 in Middletown.',
     path: '/about',
   });
 }
-
-const DEFAULT_PARAGRAPHS = [
-  {
-    key: 'paragraph_1',
-    heading: '01. Harrisburg Terminal 170 Operation',
-    body: '52 Logistics, Inc. is a Harrisburg-based transportation company and contracted service provider supporting FedEx linehaul operations from Terminal 170. We are focused on dependable service, safe operating practices, well-maintained equipment, and the disciplined communication required to move freight consistently.',
-  },
-  {
-    key: 'paragraph_2',
-    heading: '02. Built on Strong People',
-    body: 'Our company was built on the belief that strong transportation performance starts with strong people. We set clear expectations, provide structured onboarding, centralize the tools and information drivers need, and maintain direct communication between drivers and management. From the application process through ongoing training and company announcements, our goal is to make every step organized, professional, and easy to follow.',
-  },
-  {
-    key: 'paragraph_3',
-    heading: '03. Operations & Core Values',
-    body: '52 Logistics currently operates from the Harrisburg terminal with a professionally maintained fleet. Our drivers support linehaul, pickup and delivery, hybrid, and spare coverage according to the needs of the operation. We value safety, accountability, punctuality, care of equipment, accurate documentation, and respect—for customers, terminal partners, the public, and one another.',
-  },
-  {
-    key: 'paragraph_4',
-    heading: '04. Driver-Centered Systems',
-    body: 'We are continuing to strengthen our company through better systems, better training access, and a driver-centered digital experience. Qualified professionals who take pride in doing the job correctly are invited to explore our current opportunities.',
-  },
-];
 
 const ONBOARDING_STEPS: TimelineItem[] = [
   {
     number: '01',
     title: 'Direct Online Application',
     description:
-      'Choose a current Harrisburg schedule and submit one mobile-ready application with save-and-resume support.',
+      'Choose a current Terminal 170, Terminal 176, or Flex Driver opening and submit one mobile-ready application with save-and-resume support.',
   },
   {
     number: '02',
@@ -78,13 +57,14 @@ const ONBOARDING_STEPS: TimelineItem[] = [
 ];
 
 export default async function AboutPage() {
-  const [{ blocks }, media, settings] = await Promise.all([
+  const [{ blocks }, media, settings, terminals] = await Promise.all([
     getPublicPageBlocks('about'),
     getApprovedPublicMedia(),
     getPublicSiteSettings(),
+    getPublicTerminals(),
   ]);
 
-  const paragraphs = DEFAULT_PARAGRAPHS.map((item) => ({
+  const paragraphs = APPROVED_ABOUT_PARAGRAPHS.map((item) => ({
     ...item,
     body: blocks[item.key]?.body || item.body,
   }));
@@ -99,14 +79,15 @@ export default async function AboutPage() {
       <section className="border-b border-[#DDD9CF] bg-[#FFFFFF]">
         <div className="mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
           <p className="text-xs font-semibold uppercase tracking-widest text-[#B34100]">
-            About 52 Logistics, Inc. · FedEx – Harrisburg, Terminal 170
+            About 52 Logistics, Inc. · Terminal 170 (Lewisberry, PA) &amp; Terminal 176 (Middletown,
+            PA)
           </p>
           <SplitHeadline
             as="h1"
             inHero
             className="font-display-italic mt-3 max-w-4xl text-4xl uppercase leading-[0.96] text-[#0E0B1F] sm:text-6xl [text-wrap:balance]"
           >
-            Dependable Linehaul Service Starts With Strong People.
+            Dependable Freight Service Starts With Strong People.
           </SplitHeadline>
 
           <div className="mt-8 flex flex-col gap-4 border border-[#DDD9CF] bg-[#F7F6F2] p-5 sm:flex-row sm:items-start sm:justify-between">
@@ -116,7 +97,7 @@ export default async function AboutPage() {
                 {settings.brandQualifier.text}
                 {!settings.brandQualifier.verified && (
                   <span className="ml-2 text-xs text-[#5C586E]">
-                    (Trademark wording pending owner/legal approval)
+                    (Pending confirmation / legal review)
                   </span>
                 )}
               </p>
@@ -129,6 +110,28 @@ export default async function AboutPage() {
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </div>
+
+          {terminals.length > 0 && (
+            <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {terminals.map((t) => (
+                <div
+                  key={t.id}
+                  className="flex items-start gap-3 border border-[#DDD9CF] bg-[#FFFFFF] p-4 text-xs"
+                >
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#F4640C]" aria-hidden="true" />
+                  <div>
+                    <p className="font-bold text-[#0E0B1F]">
+                      {t.name} · {t.operation_types || 'Operations'}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[#5C586E]">
+                      {t.street}, {t.city}, {t.state} {t.zip}
+                      {!t.address_verified ? ' · Map pin unverified' : ''}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -144,7 +147,7 @@ export default async function AboutPage() {
                   preferredOrientation="portrait"
                   aspectClass="aspect-[4/3]"
                   slotTitle="Branded Tractor & Door Detail"
-                  slotDescription="Authentic company tractor and Harrisburg identification detail (pending owner-approved edited master)."
+                  slotDescription="Authentic company tractor and unit identification detail (pending owner-approved edited master)."
                 />
               </ClipRevealFrame>
             </VelocitySkewFrame>
@@ -209,7 +212,8 @@ export default async function AboutPage() {
             </SplitHeadline>
             <p className="mt-4 text-sm leading-relaxed text-[#5C586E] sm:text-base">
               Every new driver moves through the same documented workflow so expectations, safety
-              standards, and system setup are clear before dispatching from Harrisburg Terminal 170.
+              standards, and system setup are clear before dispatching from Terminal 170 or Terminal
+              176.
             </p>
           </div>
 

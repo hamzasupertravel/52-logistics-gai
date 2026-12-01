@@ -4,6 +4,7 @@ import {
   assertNoProhibitedPayloadKeys,
   EMPTY_APPLICATION_FORM,
   evaluateQualificationFlags,
+  FLEX_JOB_SLUG,
   sanitizeCsvCell,
   SAVE_APPLICATION_SCHEMA,
   SUBMIT_APPLICATION_SCHEMA,
@@ -46,50 +47,147 @@ test('qualification evaluation flags gaps for human review without auto-rejectin
   assert.ok(codes.includes('no_doubles_triples_listed'));
 });
 
-test('full submit schema requires certification, signature, and valid Harrisburg/PA contact fields', () => {
+test('full submit schema requires certification, signature, 21+ confirmation, and valid PA contact fields', () => {
   const incomplete = SUBMIT_APPLICATION_SCHEMA.safeParse(EMPTY_APPLICATION_FORM);
   assert.equal(incomplete.success, false);
 
-  const valid = SUBMIT_APPLICATION_SCHEMA.safeParse({
+  const validPayload = {
     ...EMPTY_APPLICATION_FORM,
-    jobSlug: 'linehaul-urr-sun-thu',
+    jobSlug: 't170-linehaul-sun-thu',
     legalName: 'Jordan Vance',
     email: 'jordan.vance@example.com',
     mobilePhone: '717-555-0142',
-    city: 'Harrisburg',
+    city: 'Lewisberry',
     state: 'PA',
-    zip: '17104',
-    preferredContact: 'email',
-    age18Confirmed: true,
-    authorizedToWork: 'yes',
-    cdlStatus: 'active_cdl_a',
-    cdlClass: 'Class A',
+    zip: '17339',
+    preferredContact: 'email' as const,
+    age21Confirmed: true,
+    authorizedToWork: 'yes' as const,
+    cdlStatus: 'active_cdl_a' as const,
+    cdlClass: 'Class A' as const,
     cdlState: 'PA',
     endorsements: ['Doubles/Triples (T)'],
     commercialDrivingYears: '4',
     tractorTrailerMonths: '48',
     scheduleAvailability: 'Available Sun-Thu 9:30 AM until finished',
-    startAvailability: 'two_weeks',
-    meetJobFunctions: 'yes',
-    dotMedicalCardStatus: 'current',
+    startAvailability: 'two_weeks' as const,
+    meetJobFunctions: 'yes' as const,
+    dotMedicalCardStatus: 'current' as const,
     dotMedicalExpiration: '08/2027',
     complySafetyAttendanceDrugAlcohol: true,
     currentEmployerName: 'Keystone Freight',
     currentEmployerRole: 'Linehaul Driver',
     currentEmployerStart: '02/2022',
-    permissionToContact: 'yes',
+    permissionToContact: 'yes' as const,
     privacyNoticeAcknowledged: true,
     electronicConsentAccepted: true,
     certificationAccepted: true,
     typedSignature: 'Jordan Vance',
-  });
+  };
+  const valid = SUBMIT_APPLICATION_SCHEMA.safeParse(validPayload);
   assert.equal(valid.success, true);
+
+  const underage = SUBMIT_APPLICATION_SCHEMA.safeParse({
+    ...validPayload,
+    age21Confirmed: false,
+  });
+  assert.equal(underage.success, false);
+  if (!underage.success) {
+    assert.ok(
+      underage.error.issues.some(
+        (i) => i.path[0] === 'age21Confirmed' && i.message.includes('21')
+      )
+    );
+  }
+
+  const withLegacyField = SUBMIT_APPLICATION_SCHEMA.safeParse({
+    ...validPayload,
+    age18Confirmed: true,
+  });
+  assert.equal(withLegacyField.success, true);
+
+  // Client isFlex: true on a scheduled job must still enforce scheduleAvailability
+  const spoofedFlex = SUBMIT_APPLICATION_SCHEMA.safeParse({
+    ...validPayload,
+    isFlex: true,
+    scheduleAvailability: '',
+    flexPreferredTerminal: '170',
+    flexDaysAvailable: ['Monday'],
+    fedexIdStatus: 'active',
+  });
+  assert.equal(spoofedFlex.success, false);
+});
+
+test('Flex Driver applications require terminal preference, days Sunday-Saturday, and FedEx ID status', () => {
+  const baseValid = {
+    ...EMPTY_APPLICATION_FORM,
+    jobSlug: FLEX_JOB_SLUG,
+    isFlex: true,
+    legalName: 'Casey Morgan',
+    email: 'casey.morgan@example.com',
+    mobilePhone: '717-555-0199',
+    city: 'Middletown',
+    state: 'PA',
+    zip: '17057',
+    preferredContact: 'text' as const,
+    age21Confirmed: true,
+    authorizedToWork: 'yes' as const,
+    cdlStatus: 'active_cdl_a' as const,
+    cdlClass: 'Class A' as const,
+    cdlState: 'PA',
+    commercialDrivingYears: '3',
+    tractorTrailerMonths: '36',
+    startAvailability: 'immediate' as const,
+    meetJobFunctions: 'yes' as const,
+    dotMedicalCardStatus: 'current' as const,
+    dotMedicalExpiration: '11/2027',
+    complySafetyAttendanceDrugAlcohol: true,
+    currentEmployerName: 'Regional Express',
+    currentEmployerRole: 'CDL Driver',
+    currentEmployerStart: '05/2023',
+    permissionToContact: 'after_offer' as const,
+    privacyNoticeAcknowledged: true,
+    electronicConsentAccepted: true,
+    certificationAccepted: true,
+    typedSignature: 'Casey Morgan',
+  };
+
+  const missingFlexFields = SUBMIT_APPLICATION_SCHEMA.safeParse(baseValid);
+  assert.equal(missingFlexFields.success, false);
+
+  const validFlexPayload = {
+    ...baseValid,
+    flexPreferredTerminal: 'either' as const,
+    flexDaysAvailable: ['Saturday', 'Sunday'] as ('Saturday' | 'Sunday')[],
+    flexPreferredHours: 'Daytime 6 AM - 4 PM',
+    flexRestrictions: 'Primary job Mon-Fri',
+    fedexIdStatus: 'none' as const,
+  };
+  const validFlex = SUBMIT_APPLICATION_SCHEMA.safeParse(validFlexPayload);
+  assert.equal(validFlex.success, true);
+
+  const flagsWithoutFedexId = evaluateQualificationFlags(validFlexPayload);
+  assert.ok(flagsWithoutFedexId.some((f) => f.code === 'flex_requires_fadv_fedex_approval'));
+
+  const flagsWithFedexId = evaluateQualificationFlags({
+    ...validFlexPayload,
+    fedexIdStatus: 'active',
+    fedexIdNumber: 'FX-904218',
+  });
+  assert.ok(flagsWithFedexId.some((f) => f.code === 'flex_active_fedex_id'));
+
+  const validFlexWithNumber = SUBMIT_APPLICATION_SCHEMA.safeParse({
+    ...validFlexPayload,
+    fedexIdStatus: 'active',
+    fedexIdNumber: 'FX-904218',
+  });
+  assert.equal(validFlexWithNumber.success, true);
 });
 
 test('CSV cell sanitizer neutralizes spreadsheet formula injection', () => {
   assert.equal(sanitizeCsvCell('=CMD("calc")'), `"'=CMD(""calc"")"`);
   assert.equal(sanitizeCsvCell('+123456'), `"'+123456"`);
-  assert.equal(sanitizeCsvCell('Harrisburg, PA'), `"Harrisburg, PA"`);
+  assert.equal(sanitizeCsvCell('Lewisberry, PA'), `"Lewisberry, PA"`);
 });
 
 test('recruiter cannot mark hired or rejected without authorized_management or admin role', () => {
