@@ -8,12 +8,14 @@ import {
   ArrowLeft,
   ArrowRight,
   BookmarkCheck,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
   FileText,
   Loader2,
   Plus,
+  RefreshCw,
   ShieldAlert,
   Trash2,
   Upload,
@@ -27,23 +29,31 @@ import {
   CDL_CLASSES,
   CDL_STATUSES,
   CONTACT_EMPLOYER_OPTIONS,
+  DOCUMENT_IMAGE_UPLOAD_MIME_TYPES,
   DOT_MEDICAL_STATUSES,
   EMPTY_APPLICATION_FORM,
+  evaluateMissingRequiredDocuments,
   FEDEX_ID_STATUSES,
   FLEX_DAYS,
   FLEX_JOB_SLUG,
   FLEX_TERMINAL_PREFERENCES,
+  formatApplicationFileKindLabel,
+  HOW_HEARD_LABELS,
+  HOW_HEARD_OPTIONS,
   MAX_APPLICATION_FILE_BYTES,
   MAX_RESUME_FILE_BYTES,
   PREFERRED_CONTACTS,
+  resolveUploadMimeType,
   START_AVAILABILITY,
   SUBMIT_APPLICATION_SCHEMA,
+  type ApplicantUploadableFileKind,
+  type ApplicationFileKind,
   type ApplicationFormPayload,
 } from '@/lib/recruiting/validation';
 
 export interface ApplicantFileMeta {
   id: string;
-  file_kind: 'resume' | 'dot_medical_card' | 'docusign_supporting';
+  file_kind: ApplicationFileKind;
   original_filename: string;
   mime_type: string;
   byte_size: number;
@@ -58,6 +68,7 @@ interface ApplicationWizardProps {
   initialFiles?: ApplicantFileMeta[];
   initialResumeToken?: string | null;
   initialReferenceNumber?: string | null;
+  cdlUploadEnabled: boolean;
   dotMedicalUploadEnabled: boolean;
   voluntaryDemographicsEnabled: boolean;
   certificationText: string;
@@ -74,14 +85,26 @@ const STEPS = [
 ] as const;
 
 const STEP_FIELDS: Record<number, (keyof ApplicationFormPayload)[]> = {
-  1: ['jobSlug', 'legalName', 'email', 'mobilePhone', 'city', 'state', 'zip', 'age21Confirmed'],
+  1: [
+    'jobSlug',
+    'legalName',
+    'email',
+    'mobilePhone',
+    'streetAddress',
+    'city',
+    'state',
+    'zip',
+    'age21Confirmed',
+  ],
   2: [
     'authorizedToWork',
     'cdlStatus',
     'cdlClass',
     'cdlState',
+    'cdlExpiration',
     'commercialDrivingYears',
-    'tractorTrailerMonths',
+    'tractorTrailer2of3',
+    'tractorTrailer5of10',
   ],
   3: [
     'scheduleAvailability',
@@ -114,6 +137,7 @@ export function ApplicationWizard({
   initialFiles = [],
   initialResumeToken = null,
   initialReferenceNumber = null,
+  cdlUploadEnabled,
   dotMedicalUploadEnabled,
   voluntaryDemographicsEnabled,
   certificationText,
@@ -139,7 +163,8 @@ export function ApplicationWizard({
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [uploadingKind, setUploadingKind] = useState<'resume' | 'dot_medical_card' | null>(null);
+  const [uploadingKind, setUploadingKind] = useState<ApplicantUploadableFileKind | null>(null);
+  const [removingFileId, setRemovingFileId] = useState<string | null>(null);
   const [saveReceipt, setSaveReceipt] = useState<{
     referenceNumber: string;
     resumeUrl?: string;
@@ -296,6 +321,17 @@ export function ApplicationWizard({
 
   function handleNextStep() {
     if (!validateStep(step)) return;
+    if (step === 5) {
+      const docCheck = evaluateMissingRequiredDocuments({
+        uploadedFileKinds: files.map((f) => f.file_kind),
+        cdlUploadEnabled,
+        dotMedicalUploadEnabled,
+      });
+      if (!docCheck.ok && docCheck.message) {
+        setBannerError(docCheck.message);
+        return;
+      }
+    }
     setStep((prev) => Math.min(6, prev + 1));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -355,17 +391,58 @@ export function ApplicationWizard({
     }
   }
 
+  async function deleteUploadedFile(fileId: string, tokenOverride?: string | null): Promise<boolean> {
+    const token = tokenOverride ?? resumeToken;
+    if (!token) {
+      setBannerError('Unable to remove file without an active draft session.');
+      return false;
+    }
+
+    setRemovingFileId(fileId);
+    try {
+      const res = await fetch('/api/applications/file', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token,
+          purpose: 'resume',
+          fileId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBannerError(data.error || 'Unable to remove uploaded file.');
+        return false;
+      }
+      setFiles((prev) => prev.filter((f) => f.id !== fileId));
+      return true;
+    } catch {
+      setBannerError('Network error while removing file.');
+      return false;
+    } finally {
+      setRemovingFileId(null);
+    }
+  }
+
   async function handleFileUpload(
     event: React.ChangeEvent<HTMLInputElement>,
-    fileKind: 'resume' | 'dot_medical_card'
+    fileKind: ApplicantUploadableFileKind,
+    replaceExisting: boolean = false
   ) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
 
     setBannerError(null);
-    if (!ALLOWED_UPLOAD_MIME_TYPES.includes(file.type as (typeof ALLOWED_UPLOAD_MIME_TYPES)[number])) {
-      setBannerError('Unsupported file format. Upload PDF, DOCX, JPG, or PNG only.');
+    const mimeType = resolveUploadMimeType(file);
+    const allowedMimes =
+      fileKind === 'resume' ? ALLOWED_UPLOAD_MIME_TYPES : DOCUMENT_IMAGE_UPLOAD_MIME_TYPES;
+    if (!allowedMimes.includes(mimeType as never)) {
+      setBannerError(
+        fileKind === 'resume'
+          ? 'Unsupported format for Resume. Upload PDF, DOCX, JPG, PNG, or HEIC.'
+          : `Unsupported format for ${formatApplicationFileKindLabel(fileKind)}. Upload PDF, JPG, PNG, or HEIC.`
+      );
       return;
     }
     const maxBytes = fileKind === 'resume' ? MAX_RESUME_FILE_BYTES : MAX_APPLICATION_FILE_BYTES;
@@ -375,6 +452,10 @@ export function ApplicationWizard({
       );
       return;
     }
+
+    const previousIdsToReplace = replaceExisting
+      ? files.filter((f) => f.file_kind === fileKind).map((f) => f.id)
+      : [];
 
     setUploadingKind(fileKind);
     try {
@@ -396,7 +477,7 @@ export function ApplicationWizard({
           purpose: 'resume',
           fileKind,
           originalFilename: file.name,
-          mimeType: file.type,
+          mimeType,
           byteSize: file.size,
         }),
       });
@@ -419,7 +500,7 @@ export function ApplicationWizard({
       } else {
         const putRes = await fetch(urlData.signedUrl, {
           method: 'PUT',
-          headers: { 'Content-Type': file.type },
+          headers: { 'Content-Type': mimeType },
           body: file,
         });
         if (!putRes.ok) {
@@ -438,7 +519,7 @@ export function ApplicationWizard({
           fileKind,
           storagePath: urlData.storagePath,
           originalFilename: file.name,
-          mimeType: file.type,
+          mimeType,
           byteSize: file.size,
         }),
       });
@@ -448,7 +529,13 @@ export function ApplicationWizard({
         return;
       }
 
-      setFiles((prev) => [confirmData.file as ApplicantFileMeta, ...prev]);
+      const confirmedFile = confirmData.file as ApplicantFileMeta;
+      setFiles((prev) => [confirmedFile, ...prev]);
+
+      // Remove prior files of the same kind only after the replacement succeeds
+      for (const oldId of previousIdsToReplace) {
+        await deleteUploadedFile(oldId, token);
+      }
     } catch {
       setBannerError('Unexpected error during file upload.');
     } finally {
@@ -469,6 +556,17 @@ export function ApplicationWizard({
       }
       setFieldErrors(errors);
       setBannerError(parsed.error.issues[0]?.message || 'Complete all required fields before submitting.');
+      return;
+    }
+
+    const docCheck = evaluateMissingRequiredDocuments({
+      uploadedFileKinds: files.map((f) => f.file_kind),
+      cdlUploadEnabled,
+      dotMedicalUploadEnabled,
+    });
+    if (!docCheck.ok && docCheck.message) {
+      setBannerError(docCheck.message);
+      setStep(5);
       return;
     }
 
@@ -642,9 +740,10 @@ export function ApplicationWizard({
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#B34100]" aria-hidden="true" />
           <span>
             <strong className="text-[#0E0B1F]">Privacy notice:</strong> Never enter your Social
-            Security Number (SSN), date of birth, driver&apos;s license number/image, MVR,
-            Clearinghouse, or drug/background test records on this intake form. If you advance,
-            regulated screening is handled separately through First Advantage.
+            Security Number (SSN), date of birth, driver&apos;s license number, MVR,
+            Clearinghouse, or drug/background test records on this intake form. Required CDL and
+            DOT medical card images are uploaded directly into private recruiting storage in Step 5.
+            If you advance, regulated screening is handled separately through First Advantage.
           </span>
         </p>
       </div>
@@ -974,6 +1073,28 @@ export function ApplicationWizard({
               </div>
             </div>
 
+            <div>
+              <label
+                htmlFor="streetAddress"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+              >
+                Street Address *
+              </label>
+              <input
+                id="streetAddress"
+                type="text"
+                autoComplete="street-address"
+                maxLength={160}
+                value={form.streetAddress}
+                onChange={(e) => updateField('streetAddress', e.target.value)}
+                className={inputBase}
+                placeholder="123 Main St"
+              />
+              {fieldErrors.streetAddress && (
+                <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.streetAddress}</p>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
                 <label htmlFor="city" className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
@@ -1056,6 +1177,53 @@ export function ApplicationWizard({
                     <span>{opt}</span>
                   </label>
                 ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="howHeard"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                >
+                  How Did You Hear About Us? (Optional)
+                </label>
+                <select
+                  id="howHeard"
+                  value={form.howHeard}
+                  onChange={(e) =>
+                    updateField('howHeard', e.target.value as ApplicationFormPayload['howHeard'])
+                  }
+                  className={inputBase}
+                >
+                  <option value="">Select source (optional)...</option>
+                  {HOW_HEARD_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {HOW_HEARD_LABELS[opt]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="howHeardDetail"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                >
+                  Source / Referral Detail (Optional)
+                </label>
+                <input
+                  id="howHeardDetail"
+                  type="text"
+                  maxLength={120}
+                  value={form.howHeardDetail}
+                  onChange={(e) => updateField('howHeardDetail', e.target.value)}
+                  className={inputBase}
+                  placeholder="Optional referrer name, event, or site"
+                />
+                {fieldErrors.howHeardDetail && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.howHeardDetail}</p>
+                )}
               </div>
             </div>
 
@@ -1180,6 +1348,49 @@ export function ApplicationWizard({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="cdlExpiration"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                >
+                  CDL Expiration (MM/YYYY) *
+                </label>
+                <input
+                  id="cdlExpiration"
+                  type="text"
+                  value={form.cdlExpiration}
+                  onChange={(e) => updateField('cdlExpiration', e.target.value)}
+                  className={inputBase}
+                  placeholder="08/2028"
+                />
+                {fieldErrors.cdlExpiration && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.cdlExpiration}</p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="commercialDrivingYears"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                >
+                  Years of Commercial Driving Experience *
+                </label>
+                <input
+                  id="commercialDrivingYears"
+                  type="text"
+                  inputMode="numeric"
+                  value={form.commercialDrivingYears}
+                  onChange={(e) => updateField('commercialDrivingYears', e.target.value)}
+                  className={inputBase}
+                  placeholder="e.g. 3 (enter 0 if none)"
+                />
+                {fieldErrors.commercialDrivingYears && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.commercialDrivingYears}</p>
+                )}
+              </div>
+            </div>
+
             <div>
               <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
                 Current Endorsements (Check all held)
@@ -1209,46 +1420,85 @@ export function ApplicationWizard({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label
-                  htmlFor="commercialDrivingYears"
-                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
-                >
-                  Years of Commercial Driving Experience *
-                </label>
-                <input
-                  id="commercialDrivingYears"
-                  type="text"
-                  inputMode="numeric"
-                  value={form.commercialDrivingYears}
-                  onChange={(e) => updateField('commercialDrivingYears', e.target.value)}
-                  className={inputBase}
-                  placeholder="e.g. 3 (enter 0 if none)"
-                />
-                {fieldErrors.commercialDrivingYears && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.commercialDrivingYears}</p>
+                <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
+                  I have at least 2 years of verifiable tractor-trailer experience in the last 3 years *
+                </span>
+                <div className="mt-2 flex flex-wrap gap-3">
+                  {(['yes', 'no'] as const).map((val) => (
+                    <label
+                      key={val}
+                      className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 border px-4 py-2 text-sm capitalize ${
+                        form.tractorTrailer2of3 === val
+                          ? 'border-[#200C78] bg-[#F7F6F2] font-semibold text-[#200C78]'
+                          : 'border-[#DDD9CF] bg-[#FFFFFF]'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="tractorTrailer2of3"
+                        checked={form.tractorTrailer2of3 === val}
+                        onChange={() => updateField('tractorTrailer2of3', val)}
+                        className="h-4 w-4 accent-[#200C78]"
+                      />
+                      <span>{val === 'yes' ? 'Yes' : 'No'}</span>
+                    </label>
+                  ))}
+                </div>
+                {fieldErrors.tractorTrailer2of3 && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.tractorTrailer2of3}</p>
                 )}
               </div>
 
               <div>
-                <label
-                  htmlFor="tractorTrailerMonths"
-                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
-                >
-                  Months of Tractor-Trailer Experience *
-                </label>
-                <input
-                  id="tractorTrailerMonths"
-                  type="text"
-                  inputMode="numeric"
-                  value={form.tractorTrailerMonths}
-                  onChange={(e) => updateField('tractorTrailerMonths', e.target.value)}
-                  className={inputBase}
-                  placeholder="e.g. 24 (enter 0 if none)"
-                />
-                {fieldErrors.tractorTrailerMonths && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.tractorTrailerMonths}</p>
+                <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
+                  I have at least 5 years of verifiable tractor-trailer experience in the last 10 years *
+                </span>
+                <div className="mt-2 flex flex-wrap gap-3">
+                  {(['yes', 'no'] as const).map((val) => (
+                    <label
+                      key={val}
+                      className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 border px-4 py-2 text-sm capitalize ${
+                        form.tractorTrailer5of10 === val
+                          ? 'border-[#200C78] bg-[#F7F6F2] font-semibold text-[#200C78]'
+                          : 'border-[#DDD9CF] bg-[#FFFFFF]'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="tractorTrailer5of10"
+                        checked={form.tractorTrailer5of10 === val}
+                        onChange={() => updateField('tractorTrailer5of10', val)}
+                        className="h-4 w-4 accent-[#200C78]"
+                      />
+                      <span>{val === 'yes' ? 'Yes' : 'No'}</span>
+                    </label>
+                  ))}
+                </div>
+                {fieldErrors.tractorTrailer5of10 && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.tractorTrailer5of10}</p>
                 )}
               </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="tractorTrailerMonths"
+                className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+              >
+                Approximate Months of Tractor-Trailer Experience (Optional / Informational)
+              </label>
+              <input
+                id="tractorTrailerMonths"
+                type="text"
+                inputMode="numeric"
+                value={form.tractorTrailerMonths}
+                onChange={(e) => updateField('tractorTrailerMonths', e.target.value)}
+                className={inputBase}
+                placeholder="e.g. 24 (optional)"
+              />
+              {fieldErrors.tractorTrailerMonths && (
+                <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.tractorTrailerMonths}</p>
+              )}
             </div>
 
             <div>
@@ -1718,71 +1968,173 @@ export function ApplicationWizard({
         {step === 5 && (
           <div className="space-y-5">
             <h2 className="border-b border-[#DDD9CF] pb-3 text-lg font-bold text-[#0E0B1F]">
-              Step 5: Optional Document Uploads
+              Step 5: Qualification Documents &amp; Resume
             </h2>
 
             <p className="text-sm text-[#5C586E]">
-              Uploading a resume is optional. Files are stored in a private server-verified storage
-              bucket accessible only to authorized recruiting and administrative personnel.
+              Upload photos or PDFs of your required qualification documents directly into our
+              private server-verified storage bucket accessible only to authorized recruiting and
+              administrative personnel. Resume upload is optional.
             </p>
 
             <div className="border border-[#F4640C]/40 bg-[#F7F6F2] p-4 text-xs text-[#0E0B1F]">
-              <strong>Prohibited uploads:</strong> Do NOT upload driver&apos;s license photos,
-              Social Security cards, birth certificates, or MVR/Clearinghouse/drug-test reports.
+              <strong>Prohibited uploads:</strong> Do NOT upload Social Security cards, birth
+              certificates, MVR reports, Clearinghouse queries, or drug/background test records.
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="border border-[#DDD9CF] bg-[#F7F6F2] p-5">
-                <h3 className="text-sm font-bold text-[#0E0B1F]">Resume / Work Summary</h3>
-                <p className="mt-1 text-xs text-[#5C586E]">
-                  Optional · PDF, DOCX, JPG, or PNG · Max 10 MB
-                </p>
-                <label className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#F7F6F2] hover:bg-[#2C1299]">
-                  {uploadingKind === 'resume' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Upload className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  <span>
-                    {uploadingKind === 'resume' ? 'Verifying Upload...' : 'Upload Resume'}
-                  </span>
-                  <input
-                    type="file"
-                    accept=".pdf,.docx,.jpg,.jpeg,.png"
-                    disabled={uploadingKind !== null}
-                    onChange={(e) => handleFileUpload(e, 'resume')}
-                    className="sr-only"
-                  />
-                </label>
-              </div>
+              {(
+                [
+                  {
+                    kind: 'cdl_front' as const,
+                    title: formatApplicationFileKindLabel('cdl_front'),
+                    required: cdlUploadEnabled,
+                    description: 'Front of your current Commercial Driver License',
+                    formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
+                    accept: 'image/*,application/pdf',
+                    allowCamera: true,
+                  },
+                  {
+                    kind: 'cdl_back' as const,
+                    title: formatApplicationFileKindLabel('cdl_back'),
+                    required: cdlUploadEnabled,
+                    description: 'Back of your current Commercial Driver License',
+                    formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
+                    accept: 'image/*,application/pdf',
+                    allowCamera: true,
+                  },
+                  {
+                    kind: 'dot_medical_card' as const,
+                    title: formatApplicationFileKindLabel('dot_medical_card'),
+                    required: dotMedicalUploadEnabled,
+                    description: 'Current valid Medical Examiner Certificate',
+                    formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
+                    accept: 'image/*,application/pdf',
+                    allowCamera: true,
+                  },
+                  {
+                    kind: 'resume' as const,
+                    title: formatApplicationFileKindLabel('resume'),
+                    required: false,
+                    description: 'Work history summary (optional)',
+                    formatNote: 'PDF, DOCX, JPG, PNG, or HEIC · Max 10 MB',
+                    accept: 'image/*,application/pdf,.docx',
+                    allowCamera: true,
+                  },
+                ] as const
+              ).map((card) => {
+                const uploadedForKind = files.filter((f) => f.file_kind === card.kind);
+                const latestFile = uploadedForKind[0];
+                const isUploading = uploadingKind === card.kind;
+                const isRemoving = latestFile && removingFileId === latestFile.id;
+                return (
+                  <div
+                    key={card.kind}
+                    className={`border p-5 space-y-3 ${
+                      latestFile
+                        ? 'border-[#15803D]/50 bg-[#FFFFFF]'
+                        : 'border-[#DDD9CF] bg-[#F7F6F2]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#0E0B1F]">
+                          {card.title}{' '}
+                          <span className="text-xs font-semibold text-[#5C586E]">
+                            {card.required ? '(Required)' : '(Optional)'}
+                          </span>
+                        </h3>
+                        <p className="mt-0.5 text-xs text-[#5C586E]">{card.description}</p>
+                        <p className="mt-0.5 font-mono text-[11px] text-[#5C586E]">
+                          {card.formatNote}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
+                          latestFile
+                            ? 'border-[#15803D]/40 bg-[#DCFCE7] text-[#14532D]'
+                            : card.required
+                              ? 'border-[#B34100]/40 bg-[#FFEDD5] text-[#9A3412]'
+                              : 'border-[#DDD9CF] bg-[#FFFFFF] text-[#5C586E]'
+                        }`}
+                      >
+                        {latestFile ? 'Received' : card.required ? 'Missing' : 'Optional'}
+                      </span>
+                    </div>
 
-              {dotMedicalUploadEnabled && (
-                <div className="border border-[#DDD9CF] bg-[#F7F6F2] p-5">
-                  <h3 className="text-sm font-bold text-[#0E0B1F]">DOT Medical Card (Optional)</h3>
-                  <p className="mt-1 text-xs text-[#5C586E]">
-                    Optional · PDF, JPG, or PNG · Max 15 MB
-                  </p>
-                  <label className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center gap-2 bg-[#0E0B1F] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#F7F6F2] hover:bg-[#200C78]">
-                    {uploadingKind === 'dot_medical_card' ? (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Upload className="h-4 w-4" aria-hidden="true" />
+                    {latestFile && (
+                      <div className="flex items-center justify-between gap-2 border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-xs">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <FileText className="h-4 w-4 shrink-0 text-[#200C78]" aria-hidden="true" />
+                          <span className="truncate font-semibold text-[#0E0B1F]">
+                            {latestFile.original_filename}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] text-[#5C586E] tabular-nums">
+                          {formatBytes(latestFile.byte_size)}
+                        </span>
+                      </div>
                     )}
-                    <span>
-                      {uploadingKind === 'dot_medical_card'
-                        ? 'Verifying Upload...'
-                        : 'Upload Medical Card'}
-                    </span>
-                    <input
-                      type="file"
-                      accept=".pdf,.jpg,.jpeg,.png"
-                      disabled={uploadingKind !== null}
-                      onChange={(e) => handleFileUpload(e, 'dot_medical_card')}
-                      className="sr-only"
-                    />
-                  </label>
-                </div>
-              )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <label className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 bg-[#200C78] px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-[#F7F6F2] hover:bg-[#2C1299]">
+                        {isUploading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : latestFile ? (
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {isUploading
+                            ? 'Verifying...'
+                            : latestFile
+                              ? 'Replace File'
+                              : `Upload ${card.title}`}
+                        </span>
+                        <input
+                          type="file"
+                          accept={card.accept}
+                          disabled={uploadingKind !== null || removingFileId !== null}
+                          onChange={(e) => handleFileUpload(e, card.kind, Boolean(latestFile))}
+                          className="sr-only"
+                        />
+                      </label>
+
+                      {card.allowCamera && (
+                        <label className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 border border-[#0E0B1F] bg-[#FFFFFF] px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#F7F6F2]">
+                          <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Take Photo</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            disabled={uploadingKind !== null || removingFileId !== null}
+                            onChange={(e) => handleFileUpload(e, card.kind, Boolean(latestFile))}
+                            className="sr-only"
+                          />
+                        </label>
+                      )}
+
+                      {latestFile && (
+                        <button
+                          type="button"
+                          disabled={isRemoving || uploadingKind !== null}
+                          onClick={() => deleteUploadedFile(latestFile.id)}
+                          className="inline-flex min-h-[42px] items-center gap-1.5 border border-[#B91C1C]/40 bg-[#FFFFFF] px-3 py-2 text-xs font-bold uppercase tracking-wider text-[#B91C1C] hover:bg-[#FEE2E2] disabled:opacity-50"
+                        >
+                          {isRemoving ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {files.length > 0 && (
@@ -1796,16 +2148,27 @@ export function ApplicationWizard({
                       key={f.id}
                       className="flex flex-wrap items-center justify-between gap-2 bg-[#FFFFFF] px-4 py-3 text-xs"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex min-w-0 items-center gap-2.5">
                         <FileText className="h-4 w-4 shrink-0 text-[#200C78]" aria-hidden="true" />
                         <span className="truncate font-semibold text-[#0E0B1F]">
                           {f.original_filename}
                         </span>
                       </div>
-                      <span className="font-mono text-[#5C586E] tabular-nums">
-                        {f.file_kind === 'resume' ? 'Resume' : 'DOT Medical'} ·{' '}
-                        {formatBytes(f.byte_size)}
-                      </span>
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono text-[#5C586E] tabular-nums">
+                          {formatApplicationFileKindLabel(f.file_kind)} ·{' '}
+                          {formatBytes(f.byte_size)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => deleteUploadedFile(f.id)}
+                          disabled={removingFileId === f.id || uploadingKind !== null}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C1C] hover:underline disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -1839,9 +2202,16 @@ export function ApplicationWizard({
                 <p>Name: {form.legalName}</p>
                 <p>Email: {form.email}</p>
                 <p>Mobile: {form.mobilePhone}</p>
+                <p>Address: {form.streetAddress}</p>
                 <p>
                   Location: {form.city}, {form.state} {form.zip}
                 </p>
+                {form.howHeard && (
+                  <p>
+                    Source: {HOW_HEARD_LABELS[form.howHeard]}
+                    {form.howHeardDetail ? ` (${form.howHeardDetail})` : ''}
+                  </p>
+                )}
               </div>
 
               <div className="border border-[#DDD9CF] bg-[#F7F6F2] p-4 text-xs space-y-1.5">
@@ -1859,12 +2229,17 @@ export function ApplicationWizard({
                 </div>
                 <p>US Work Authorized: {form.authorizedToWork.toUpperCase()}</p>
                 <p>
-                  CDL: {form.cdlStatus} · {form.cdlClass} ({form.cdlState || 'N/A'})
+                  CDL: {form.cdlStatus} · {form.cdlClass} ({form.cdlState || 'N/A'}) · Exp:{' '}
+                  {form.cdlExpiration || 'N/A'}
                 </p>
                 <p>
-                  Commercial Years: {form.commercialDrivingYears} · Tractor-Trailer Months:{' '}
-                  {form.tractorTrailerMonths}
+                  Commercial Years: {form.commercialDrivingYears} · 2+ yrs in last 3 yrs:{' '}
+                  {form.tractorTrailer2of3.toUpperCase()} · 5+ yrs in last 10 yrs:{' '}
+                  {form.tractorTrailer5of10.toUpperCase()}
                 </p>
+                {form.tractorTrailerMonths && (
+                  <p>Approx. Tractor-Trailer Months: {form.tractorTrailerMonths}</p>
+                )}
                 <p>
                   Endorsements:{' '}
                   {form.endorsements.length > 0 ? form.endorsements.join(', ') : 'None listed'}
@@ -1921,17 +2296,25 @@ export function ApplicationWizard({
                   </strong>
                   <button
                     type="button"
-                    onClick={() => setStep(4)}
+                    onClick={() => setStep(5)}
                     className="font-semibold text-[#200C78] underline"
                   >
-                    Edit
+                    Edit Files
                   </button>
                 </div>
                 <p>
                   Employer: {form.currentEmployerName} ({form.currentEmployerRole})
                 </p>
                 <p>Additional Employers Listed: {form.additionalEmployers.length}</p>
-                <p>Uploaded Private Files: {files.length}</p>
+                <p>
+                  Documents:{' '}
+                  {(['cdl_front', 'cdl_back', 'dot_medical_card', 'resume'] as const)
+                    .map((k) => {
+                      const has = files.some((f) => f.file_kind === k);
+                      return `${formatApplicationFileKindLabel(k)}: ${has ? 'Received' : 'Not uploaded'}`;
+                    })
+                    .join(' · ')}
+                </p>
               </div>
             </div>
 

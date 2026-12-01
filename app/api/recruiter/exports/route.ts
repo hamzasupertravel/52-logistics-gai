@@ -3,7 +3,12 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { APPLICATION_STATUS_LABELS, type ApplicationStatus } from '@/lib/domain/rules';
-import { isValidApplicationStatus, sanitizeCsvCell } from '@/lib/recruiting/validation';
+import {
+  HOW_HEARD_LABELS,
+  isValidApplicationStatus,
+  sanitizeCsvCell,
+  type HowHeardOption,
+} from '@/lib/recruiting/validation';
 import { recordAuditEvent } from '@/lib/audit';
 
 export async function GET(request: NextRequest) {
@@ -25,11 +30,11 @@ export async function GET(request: NextRequest) {
   const from = url.searchParams.get('from') || '';
   const to = url.searchParams.get('to') || '';
 
-  // Strictly select approved recruiting fields ONLY — NEVER query voluntary_demographics, notes, or tokens
+  // Strictly select approved recruiting fields ONLY — NEVER query voluntary_demographics, notes, tokens, or file URLs
   let query = admin
     .from('applications')
     .select(
-      'id, reference_number, applicant_name, preferred_name, email, mobile_phone, city, state, zip, status, submitted_at, created_at, qualification_flags, has_missing_items, is_flex, terminal_id, jobs(title, days_schedule), terminals(name, code), fadv_handoffs(handoff_status, external_case_id), assigned:profiles!applications_assigned_recruiter_id_fkey(full_name)'
+      'id, reference_number, applicant_name, preferred_name, email, mobile_phone, city, state, zip, answers, status, submitted_at, created_at, qualification_flags, has_missing_items, is_flex, terminal_id, jobs(title, days_schedule), terminals(name, code), fadv_handoffs(handoff_status, external_case_id), assigned:profiles!applications_assigned_recruiter_id_fkey(full_name)'
     )
     .order('created_at', { ascending: false })
     .limit(500);
@@ -72,6 +77,7 @@ export async function GET(request: NextRequest) {
     city: string;
     state: string;
     zip: string;
+    answers: Record<string, unknown> | null;
     status: ApplicationStatus;
     submitted_at: string | null;
     created_at: string;
@@ -92,6 +98,12 @@ export async function GET(request: NextRequest) {
     const termObj = Array.isArray(r.terminals) ? r.terminals[0] : r.terminals;
     const fadvObj = Array.isArray(r.fadv_handoffs) ? r.fadv_handoffs[0] : r.fadv_handoffs;
     const assignedObj = Array.isArray(r.assigned) ? r.assigned[0] : r.assigned;
+    const ans = (r.answers ?? {}) as Record<string, unknown>;
+    const howHeardRaw = String(ans.howHeard || '');
+    const howHeardLabel =
+      howHeardRaw && (howHeardRaw as HowHeardOption) in HOW_HEARD_LABELS
+        ? HOW_HEARD_LABELS[howHeardRaw as HowHeardOption]
+        : howHeardRaw;
     const flags = Array.isArray(r.qualification_flags)
       ? r.qualification_flags.map((f) => String((f as Record<string, unknown>)?.code || '')).filter(Boolean)
       : [];
@@ -104,7 +116,13 @@ export async function GET(request: NextRequest) {
       preferredName: r.preferred_name || '',
       email: r.email || '',
       mobilePhone: r.mobile_phone || '',
+      streetAddress: String(ans.streetAddress || ''),
       location: [r.city, r.state, r.zip].filter(Boolean).join(', '),
+      cdlExpiration: String(ans.cdlExpiration || ''),
+      tractorTrailer2of3: String(ans.tractorTrailer2of3 || ''),
+      tractorTrailer5of10: String(ans.tractorTrailer5of10 || ''),
+      howHeard: howHeardLabel,
+      howHeardDetail: String(ans.howHeardDetail || ''),
       status: APPLICATION_STATUS_LABELS[r.status] || r.status,
       submittedAt: r.submitted_at ? r.submitted_at.slice(0, 10) : 'Draft',
       assignedRecruiter: assignedObj?.full_name || 'Unassigned',
@@ -142,7 +160,13 @@ export async function GET(request: NextRequest) {
       'Preferred Name',
       'Email',
       'Mobile Phone',
+      'Street Address',
       'City / State / ZIP',
+      'CDL Expiration',
+      'Tractor-Trailer 2+ Yrs (Last 3 Yrs)',
+      'Tractor-Trailer 5+ Yrs (Last 10 Yrs)',
+      'How Heard',
+      'How Heard Detail',
       'Application Status',
       'Submitted Date',
       'Assigned Recruiter',
@@ -163,7 +187,13 @@ export async function GET(request: NextRequest) {
           row.preferredName,
           row.email,
           row.mobilePhone,
+          row.streetAddress,
           row.location,
+          row.cdlExpiration,
+          row.tractorTrailer2of3,
+          row.tractorTrailer5of10,
+          row.howHeard,
+          row.howHeardDetail,
           row.status,
           row.submittedAt,
           row.assignedRecruiter,

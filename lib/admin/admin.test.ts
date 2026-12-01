@@ -65,6 +65,7 @@ test('evaluateAllLaunchGates enforces smtp_live_test and keeps db_security_fix b
       brand_qualifier: { verified: true, value: {} },
       retention_policy: { verified: true, value: {} },
       fadv_portal_config: { verified: true, value: {} },
+      cdl_upload_enabled: { verified: true, value: {} },
       dot_medical_upload_enabled: { verified: true, value: {} },
       voluntary_demographics_enabled: { verified: true, value: {} },
       staging_banner: { verified: true, value: { owner_uat_signed_off: true } },
@@ -250,4 +251,11 @@ test('admin schemas enforce valid inputs including Terminals and Social Link ver
     value: { enabled: true, reason: 'Owner approved conditional upload.' },
   });
   assert.equal(validSetting.success, true);
+
+  const validCdlSetting = adminSettingsUpdateSchema.safeParse({
+    key: 'cdl_upload_enabled',
+    verified: true,
+    value: { enabled: true, reason: 'Owner approved CDL front/back uploads.' },
+  });
+  assert.equal(validCdlSetting.success, true);
 });

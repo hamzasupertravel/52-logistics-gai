@@ -4,15 +4,15 @@ Harrisburg Terminal 170 public recruiting website, employment application pipeli
 
 ## Architecture Overview
 
-- **Public Recruiting Site (`/`):** Home, About, Careers (`6` Harrisburg openings), Driver Resources Preview, Contact, FAQ, Legal drafts, and multi-step Employment Application (`/apply`, `/apply/resume/[token]`, `/apply/missing/[token]`).
+- **Public Recruiting Site (`/`):** Home, About, Careers (`6` Harrisburg openings), Driver Resources Preview, Contact, FAQ, Legal drafts, and multi-step Employment Application (`/apply`, `/apply/resume/[token]`, `/apply/missing/[token]`) with Step 5 private uploads for `CDL front`, `CDL back`, `DOT medical card`, and optional `Resume` (PDF, JPG, PNG, HEIC; plus DOCX for Resume), governed by `cdl_upload_enabled` and `dot_medical_upload_enabled` settings.
 - **Authentication (`/auth`, `/auth/setup`, `/auth/mfa`, `/auth/reset-password`):** Supabase Auth with mandatory MFA (`aal2`) for `admin`, `recruiter`, and `temp_developer` accounts, single-use hashed invitation links, and server-verified role isolation.
 - **Driver Portal (`/portal/*`):** Dashboard, Profile & Emergency Contact, 6-module Driver Academy with server-graded quizzes and signature certification, Required Apps & Systems (Trip Buddy & restricted procedures gated until owner approval), versioned Driver Handbook with electronic acknowledgement receipts, 9+ Safety Center topics, Safety Meetings, Announcements, Acknowledgements ledger, and Contacts.
-- **Recruiter Workspace (`/recruiter/*`):** Pipeline review, status history, missing-item request tokens, manual First Advantage and DocuSign handoff tracking, short-lived signed file downloads, and audited CSV/PDF exports (voluntary demographics excluded).
+- **Recruiter Workspace (`/recruiter/*`):** Pipeline review, status history, missing-item request tokens, manual First Advantage and DocuSign handoff tracking, short-lived signed file downloads, and audited CSV/PDF exports (voluntary demographics and document URLs/paths excluded).
 - **Admin Console (`/admin/*`):** 21 role-scoped tools covering CMS copy, openings, drivers, user invitations & expirations, Academy/Handbook/Safety/Meetings/Announcements authoring, Acknowledgements receipts, Forms & Retention controls, Operational Reports, Media Register (`sharp` SHA-256 + WebP derivative generation), Email Templates & Retry queue, Social/Indeed link checks, Organization Settings, Audit Log, and the 19-Gate Launch Checklist.
 
 ## Database Migrations (`supabase/migrations/`)
 
-Run migrations `0001` through `0012` in numeric order against your Supabase Postgres instance:
+Run migrations `0001` through `0014` in numeric order against your Supabase Postgres instance:
 
 1. `0001_enums_and_helpers.sql` — Enums, immutable audit/acknowledgement guards, Harrisburg-only text checks.
 2. `0002_core_auth_profiles_settings.sql` — `profiles`, `user_invitations`, `settings`, `pages`, `content_blocks`, `social_links`, `rate_limits`, `audit_log`.
@@ -26,6 +26,8 @@ Run migrations `0001` through `0012` in numeric order against your Supabase Post
 10. `0010_srs_v45_terminals_flex_copy.sql` — Terminals (`170` & `176`), Flex columns/copy, SRS v4.5 openings, and social link verification metadata.
 11. `0011_srs_v45_review_fixes.sql` — Verbatim approved copy defaults, unified Flex block key, minimum age 21 checks, and historical unit `338917` media restoration.
 12. `0012_security_hardening.sql` — Revokes direct table write privileges from `anon`/`authenticated`, hardens `SECURITY INVOKER` privilege triggers, restricts `check_rate_limit` to `service_role`, and locks `portal-documents` direct storage downloads.
+13. `0013_application_statuses_v45.sql` — Applied in Supabase: SRS v4.5 14 application statuses.
+14. `0014_application_documents_v45.sql` — Applied in Supabase: adds `cdl_front` and `cdl_back` file kinds and enables `cdl_upload_enabled` and `dot_medical_upload_enabled`.
 
 ## Security model
 

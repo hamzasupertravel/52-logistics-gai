@@ -126,6 +126,7 @@ export default async function ResumeApplicationPage({
               initialFiles={hydratedFiles}
               initialResumeToken={token}
               initialReferenceNumber={referenceNumber}
+              cdlUploadEnabled={applyConfig.cdlUploadEnabled}
               dotMedicalUploadEnabled={applyConfig.dotMedicalUploadEnabled}
               voluntaryDemographicsEnabled={applyConfig.voluntaryDemographicsEnabled}
               certificationText={applyConfig.certificationText}

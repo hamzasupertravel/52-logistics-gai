@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import { fileTypeFromBuffer } from 'file-type';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import {
-  ALLOWED_UPLOAD_MIME_TYPES,
+  DOCUMENT_IMAGE_UPLOAD_MIME_TYPES,
   MAX_APPLICATION_FILE_BYTES,
   MAX_RESUME_FILE_BYTES,
+  type ApplicationFileKind,
 } from '@/lib/recruiting/validation';
 
 export function generateApplicationReference(): string {
@@ -24,17 +25,21 @@ export function extractSafeExtension(filename: string, mimeType: string): string
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
     'image/jpeg': 'jpg',
     'image/png': 'png',
+    'image/heic': 'heic',
+    'image/heif': 'heic',
   };
   if (extFromMime[mimeType]) return extFromMime[mimeType];
   const parts = filename.toLowerCase().split('.');
   const candidate = parts.length > 1 ? parts[parts.length - 1] : '';
-  return ['pdf', 'docx', 'jpg', 'jpeg', 'png'].includes(candidate) ? candidate : 'bin';
+  return ['pdf', 'docx', 'jpg', 'jpeg', 'png', 'heic', 'heif'].includes(candidate)
+    ? candidate
+    : 'bin';
 }
 
 export async function verifyUploadedFileSignature(params: {
   storagePath: string;
   declaredMimeType: string;
-  fileKind: 'resume' | 'dot_medical_card' | 'docusign_supporting';
+  fileKind: ApplicationFileKind;
 }): Promise<
   | { ok: true; detectedMime: string; byteSize: number; sha256: string; scanStatus: 'skipped_no_scanner' }
   | { ok: false; error: string }
@@ -65,12 +70,20 @@ export async function verifyUploadedFileSignature(params: {
   }
 
   const detected = await fileTypeFromBuffer(buffer);
-  // DOCX files are ZIP archives whose magic header may detect as application/zip or application/vnd.openxmlformats-officedocument.wordprocessingml.document
+  const isResume = params.fileKind === 'resume';
+  // DOCX files are ZIP archives whose magic header may detect as application/zip or docx (only allowed for resume).
   const allowedDetectedMimes = new Set<string>([
-    ...ALLOWED_UPLOAD_MIME_TYPES,
-    ...(params.declaredMimeType ===
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-      ? ['application/zip']
+    ...DOCUMENT_IMAGE_UPLOAD_MIME_TYPES,
+    'image/heic-sequence',
+    'image/heif-sequence',
+    ...(isResume
+      ? [
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          ...(params.declaredMimeType ===
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            ? ['application/zip']
+            : []),
+        ]
       : []),
   ]);
 
@@ -78,10 +91,20 @@ export async function verifyUploadedFileSignature(params: {
     await admin.storage.from('applicant-files').remove([params.storagePath]);
     return {
       ok: false,
-      error:
-        'File signature verification failed. Upload only an authentic PDF, DOCX, JPG, or PNG file.',
+      error: isResume
+        ? 'File signature verification failed. Upload only an authentic PDF, DOCX, JPG, PNG, or HEIC file.'
+        : 'File signature verification failed. Upload only an authentic PDF, JPG, PNG, or HEIC file.',
     };
   }
+
+  const normalizedMime =
+    detected.mime === 'application/zip'
+      ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      : detected.mime === 'image/heic-sequence'
+        ? 'image/heic'
+        : detected.mime === 'image/heif-sequence'
+          ? 'image/heif'
+          : detected.mime;
 
   // Pluggable malware-scan hook: external AV engine can be wired here via env later;
   // until an AV scanner is configured, mark explicitly as 'skipped_no_scanner'.
@@ -89,10 +112,7 @@ export async function verifyUploadedFileSignature(params: {
 
   return {
     ok: true,
-    detectedMime:
-      detected.mime === 'application/zip'
-        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-        : detected.mime,
+    detectedMime: normalizedMime,
     byteSize: buffer.length,
     sha256,
     scanStatus: 'skipped_no_scanner',

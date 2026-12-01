@@ -10,6 +10,7 @@ import {
   assertNoProhibitedPayloadKeys,
   BASE_APPLICATION_ANSWERS_SCHEMA,
   DEFAULT_APPLICATION_CERTIFICATION_TEXT,
+  evaluateMissingRequiredDocuments,
   evaluateQualificationFlags,
   FLEX_JOB_SLUG,
   SUBMIT_APPLICATION_SCHEMA,
@@ -229,6 +230,49 @@ export async function POST(request: NextRequest) {
           referenceNumber = existingApp.reference_number;
         }
       }
+    }
+
+    // Enforce required Step 5 document uploads based on admin settings
+    const { data: uploadSettings } = await admin
+      .from('settings')
+      .select('key, value, verified')
+      .in('key', ['cdl_upload_enabled', 'dot_medical_upload_enabled']);
+
+    let cdlUploadEnabled = false;
+    let dotMedicalUploadEnabled = false;
+    for (const row of uploadSettings ?? []) {
+      const val = (row.value ?? {}) as Record<string, unknown>;
+      if (row.key === 'cdl_upload_enabled') {
+        cdlUploadEnabled = Boolean(val.enabled === true && row.verified);
+      }
+      if (row.key === 'dot_medical_upload_enabled') {
+        dotMedicalUploadEnabled = Boolean(val.enabled === true && row.verified);
+      }
+    }
+
+    let uploadedFileKinds: string[] = [];
+    if (applicationId) {
+      const { data: uploadedFiles } = await admin
+        .from('application_files')
+        .select('file_kind')
+        .eq('application_id', applicationId);
+      uploadedFileKinds = (uploadedFiles ?? []).map((f) => String(f.file_kind));
+    }
+
+    const docCheck = evaluateMissingRequiredDocuments({
+      uploadedFileKinds,
+      cdlUploadEnabled,
+      dotMedicalUploadEnabled,
+    });
+    if (!docCheck.ok) {
+      return NextResponse.json(
+        {
+          error: docCheck.message,
+          field: docCheck.missingKinds[0],
+          missingDocuments: docCheck.missingLabels,
+        },
+        { status: 400 }
+      );
     }
 
     if (applicationId && referenceNumber) {

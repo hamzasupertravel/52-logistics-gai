@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  APPLICATION_FILE_KINDS,
   assertNoProhibitedPayloadKeys,
   EMPTY_APPLICATION_FORM,
+  evaluateMissingRequiredDocuments,
   evaluateQualificationFlags,
   FLEX_JOB_SLUG,
+  formatApplicationFileKindLabel,
   isValidApplicationStatus,
+  resolveUploadMimeType,
   sanitizeCsvCell,
   SAVE_APPLICATION_SCHEMA,
   SUBMIT_APPLICATION_SCHEMA,
@@ -18,8 +22,13 @@ import {
 
 test('prohibited identity and screening fields are rejected from application payloads', () => {
   assert.deepEqual(
-    assertNoProhibitedPayloadKeys({ legalName: 'Alex Driver', ssn: '123-45-6789', dl_number: 'PA123' }),
-    ['ssn', 'dl_number']
+    assertNoProhibitedPayloadKeys({
+      legalName: 'Alex Driver',
+      ssn: '123-45-6789',
+      dl_number: 'PA123',
+      drivers_license_image: 'data:image/png;base64,...',
+    }),
+    ['ssn', 'dl_number', 'drivers_license_image']
   );
   assert.deepEqual(
     assertNoProhibitedPayloadKeys({ ...EMPTY_APPLICATION_FORM }),
@@ -36,23 +45,60 @@ test('strict Zod schema rejects unknown prohibited fields cleanly', () => {
   assert.equal(res.success, false);
 });
 
-test('qualification evaluation flags gaps for human review without auto-rejecting', () => {
-  const flags = evaluateQualificationFlags({
-    ...EMPTY_APPLICATION_FORM,
-    authorizedToWork: 'yes',
-    cdlStatus: 'permit',
-    tractorTrailerMonths: '3',
-    dotMedicalCardStatus: 'expired',
-    endorsements: [],
-  });
-  const codes = flags.map((f) => f.code);
+test('qualification evaluation flags gaps (including past CDL expiration and 2-in-3/5-in-10 experience rule) for human review without auto-rejecting', () => {
+  const fixedNow = new Date('2026-12-01T12:00:00Z');
+  const flaggedBothNo = evaluateQualificationFlags(
+    {
+      ...EMPTY_APPLICATION_FORM,
+      authorizedToWork: 'yes',
+      cdlStatus: 'permit',
+      cdlExpiration: '06/2025',
+      tractorTrailer2of3: 'no',
+      tractorTrailer5of10: 'no',
+      tractorTrailerMonths: '3',
+      dotMedicalCardStatus: 'expired',
+      endorsements: [],
+    },
+    fixedNow
+  );
+  const codes = flaggedBothNo.map((f) => f.code);
   assert.ok(codes.includes('cdl_status_review'));
-  assert.ok(codes.includes('tractor_trailer_experience_under_12m'));
+  assert.ok(codes.includes('cdl_expiration_past'));
+  const expFlag = flaggedBothNo.find((f) => f.code === 'experience_requirement_not_met');
+  assert.ok(expFlag);
+  assert.equal(
+    expFlag?.label,
+    'Does not meet the 2-in-3 or 5-in-10 tractor-trailer experience rule - human review'
+  );
   assert.ok(codes.includes('dot_medical_review'));
   assert.ok(codes.includes('no_doubles_triples_listed'));
+
+  // Does NOT flag experience_requirement_not_met if at least one of 2-in-3 or 5-in-10 is "yes"
+  const meets2of3Only = evaluateQualificationFlags(
+    {
+      ...EMPTY_APPLICATION_FORM,
+      authorizedToWork: 'yes',
+      cdlStatus: 'active_cdl_a',
+      cdlExpiration: '08/2028',
+      tractorTrailer2of3: 'yes',
+      tractorTrailer5of10: 'no',
+      tractorTrailerMonths: '0',
+      dotMedicalCardStatus: 'current',
+      endorsements: ['Doubles/Triples (T)'],
+    },
+    fixedNow
+  );
+  assert.equal(
+    meets2of3Only.some((f) => f.code === 'experience_requirement_not_met'),
+    false
+  );
+  assert.equal(
+    meets2of3Only.some((f) => f.code === 'cdl_expiration_past'),
+    false
+  );
 });
 
-test('full submit schema requires certification, signature, 21+ confirmation, and valid PA contact fields', () => {
+test('full submit schema requires streetAddress, cdlExpiration, tractorTrailer2of3/5of10, certification, signature, and 21+ confirmation; allows optional howHeard', () => {
   const incomplete = SUBMIT_APPLICATION_SCHEMA.safeParse(EMPTY_APPLICATION_FORM);
   assert.equal(incomplete.success, false);
 
@@ -62,18 +108,24 @@ test('full submit schema requires certification, signature, 21+ confirmation, an
     legalName: 'Jordan Vance',
     email: 'jordan.vance@example.com',
     mobilePhone: '717-555-0142',
+    streetAddress: '510 Industrial Dr',
     city: 'Lewisberry',
     state: 'PA',
     zip: '17339',
     preferredContact: 'email' as const,
     age21Confirmed: true,
+    howHeard: 'referral' as const,
+    howHeardDetail: 'Referred by senior driver',
     authorizedToWork: 'yes' as const,
     cdlStatus: 'active_cdl_a' as const,
     cdlClass: 'Class A' as const,
     cdlState: 'PA',
+    cdlExpiration: '08/2028',
     endorsements: ['Doubles/Triples (T)'],
     commercialDrivingYears: '4',
-    tractorTrailerMonths: '48',
+    tractorTrailer2of3: 'yes' as const,
+    tractorTrailer5of10: 'no' as const,
+    tractorTrailerMonths: '',
     scheduleAvailability: 'Available Sun-Thu 9:30 AM until finished',
     startAvailability: 'two_weeks' as const,
     meetJobFunctions: 'yes' as const,
@@ -91,6 +143,26 @@ test('full submit schema requires certification, signature, 21+ confirmation, an
   };
   const valid = SUBMIT_APPLICATION_SCHEMA.safeParse(validPayload);
   assert.equal(valid.success, true);
+
+  // streetAddress is optional on save, required on submit
+  const saveWithoutAddress = SAVE_APPLICATION_SCHEMA.safeParse({
+    ...EMPTY_APPLICATION_FORM,
+    email: 'jordan.vance@example.com',
+  });
+  assert.equal(saveWithoutAddress.success, true);
+
+  const submitWithoutAddress = SUBMIT_APPLICATION_SCHEMA.safeParse({
+    ...validPayload,
+    streetAddress: '',
+  });
+  assert.equal(submitWithoutAddress.success, false);
+
+  // Past CDL expiration does NOT block submit (only flags for human review)
+  const submitPastCdlExp = SUBMIT_APPLICATION_SCHEMA.safeParse({
+    ...validPayload,
+    cdlExpiration: '01/2020',
+  });
+  assert.equal(submitPastCdlExp.success, true);
 
   const underage = SUBMIT_APPLICATION_SCHEMA.safeParse({
     ...validPayload,
@@ -131,6 +203,7 @@ test('Flex Driver applications require terminal preference, days Sunday-Saturday
     legalName: 'Casey Morgan',
     email: 'casey.morgan@example.com',
     mobilePhone: '717-555-0199',
+    streetAddress: '111 Fulling Mill Rd',
     city: 'Middletown',
     state: 'PA',
     zip: '17057',
@@ -140,7 +213,10 @@ test('Flex Driver applications require terminal preference, days Sunday-Saturday
     cdlStatus: 'active_cdl_a' as const,
     cdlClass: 'Class A' as const,
     cdlState: 'PA',
+    cdlExpiration: '09/2028',
     commercialDrivingYears: '3',
+    tractorTrailer2of3: 'yes' as const,
+    tractorTrailer5of10: 'yes' as const,
     tractorTrailerMonths: '36',
     startAvailability: 'immediate' as const,
     meetJobFunctions: 'yes' as const,
@@ -187,6 +263,48 @@ test('Flex Driver applications require terminal preference, days Sunday-Saturday
     fedexIdNumber: 'FX-904218',
   });
   assert.equal(validFlexWithNumber.success, true);
+});
+
+test('Step 5 required document rules, HEIC mime fallback, and exact labels', () => {
+  assert.ok(APPLICATION_FILE_KINDS.includes('cdl_front'));
+  assert.ok(APPLICATION_FILE_KINDS.includes('cdl_back'));
+  assert.equal(formatApplicationFileKindLabel('cdl_front'), 'CDL front');
+  assert.equal(formatApplicationFileKindLabel('cdl_back'), 'CDL back');
+  assert.equal(formatApplicationFileKindLabel('dot_medical_card'), 'DOT medical card');
+  assert.equal(formatApplicationFileKindLabel('resume'), 'Resume');
+
+  assert.equal(resolveUploadMimeType({ name: 'cdl.heic', type: '' }), 'image/heic');
+  assert.equal(resolveUploadMimeType({ name: 'card.HEIF', type: '' }), 'image/heif');
+
+  const missingAll = evaluateMissingRequiredDocuments({
+    uploadedFileKinds: ['resume'],
+    cdlUploadEnabled: true,
+    dotMedicalUploadEnabled: true,
+  });
+  assert.equal(missingAll.ok, false);
+  assert.deepEqual(missingAll.missingLabels, ['CDL front', 'CDL back', 'DOT medical card']);
+
+  const partial = evaluateMissingRequiredDocuments({
+    uploadedFileKinds: ['cdl_front', 'dot_medical_card'],
+    cdlUploadEnabled: true,
+    dotMedicalUploadEnabled: true,
+  });
+  assert.equal(partial.ok, false);
+  assert.deepEqual(partial.missingLabels, ['CDL back']);
+
+  const allPresent = evaluateMissingRequiredDocuments({
+    uploadedFileKinds: ['cdl_front', 'cdl_back', 'dot_medical_card'],
+    cdlUploadEnabled: true,
+    dotMedicalUploadEnabled: true,
+  });
+  assert.equal(allPresent.ok, true);
+
+  const disabledSettings = evaluateMissingRequiredDocuments({
+    uploadedFileKinds: [],
+    cdlUploadEnabled: false,
+    dotMedicalUploadEnabled: false,
+  });
+  assert.equal(disabledSettings.ok, true);
 });
 
 test('CSV cell sanitizer neutralizes spreadsheet formula injection', () => {

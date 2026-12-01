@@ -73,6 +73,7 @@ export default async function ApplyPage({
           <ApplicationWizard
             jobs={jobs}
             initialJobSlug={initialJobSlug}
+            cdlUploadEnabled={applyConfig.cdlUploadEnabled}
             dotMedicalUploadEnabled={applyConfig.dotMedicalUploadEnabled}
             voluntaryDemographicsEnabled={applyConfig.voluntaryDemographicsEnabled}
             certificationText={applyConfig.certificationText}

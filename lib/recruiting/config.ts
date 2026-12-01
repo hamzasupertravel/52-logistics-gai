@@ -2,6 +2,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { DEFAULT_APPLICATION_CERTIFICATION_TEXT } from '@/lib/recruiting/validation';
 
 export interface ApplyRuntimeConfig {
+  cdlUploadEnabled: boolean;
   dotMedicalUploadEnabled: boolean;
   voluntaryDemographicsEnabled: boolean;
   certificationText: string;
@@ -9,6 +10,7 @@ export interface ApplyRuntimeConfig {
 
 export async function getApplyRuntimeConfig(): Promise<ApplyRuntimeConfig> {
   const defaults: ApplyRuntimeConfig = {
+    cdlUploadEnabled: false,
     dotMedicalUploadEnabled: false,
     voluntaryDemographicsEnabled: false,
     certificationText: DEFAULT_APPLICATION_CERTIFICATION_TEXT,
@@ -21,7 +23,11 @@ export async function getApplyRuntimeConfig(): Promise<ApplyRuntimeConfig> {
     admin
       .from('settings')
       .select('key, value, verified')
-      .in('key', ['dot_medical_upload_enabled', 'voluntary_demographics_enabled']),
+      .in('key', [
+        'cdl_upload_enabled',
+        'dot_medical_upload_enabled',
+        'voluntary_demographics_enabled',
+      ]),
     admin
       .from('content_blocks')
       .select('body')
@@ -32,6 +38,9 @@ export async function getApplyRuntimeConfig(): Promise<ApplyRuntimeConfig> {
 
   for (const row of settings ?? []) {
     const val = (row.value ?? {}) as Record<string, unknown>;
+    if (row.key === 'cdl_upload_enabled') {
+      defaults.cdlUploadEnabled = Boolean(val.enabled === true && row.verified);
+    }
     if (row.key === 'dot_medical_upload_enabled') {
       defaults.dotMedicalUploadEnabled = Boolean(val.enabled === true && row.verified);
     }

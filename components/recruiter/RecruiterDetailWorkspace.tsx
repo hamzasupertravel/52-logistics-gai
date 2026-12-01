@@ -30,7 +30,12 @@ import {
   isManagementOnlyStatus,
   type ApplicationStatus,
 } from '@/lib/domain/rules';
-import type { ApplicationFormPayload, QualificationFlag } from '@/lib/recruiting/validation';
+import {
+  formatApplicationFileKindLabel,
+  HOW_HEARD_LABELS,
+  type ApplicationFormPayload,
+  type QualificationFlag,
+} from '@/lib/recruiting/validation';
 
 export interface RecruiterDetailApplication {
   id: string;
@@ -765,9 +770,26 @@ export function RecruiterDetailWorkspace({
                 </strong>
               </div>
               <div>
-                <span className="block text-[#5C586E]">Location</span>
+                <span className="block text-[#5C586E]">Address &amp; Location</span>
                 <strong className="text-[#0E0B1F]">
-                  {[application.city, application.state, application.zip].filter(Boolean).join(', ') || 'N/A'}
+                  {[
+                    answers.streetAddress ? String(answers.streetAddress) : '',
+                    [application.city, application.state, application.zip].filter(Boolean).join(', '),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'N/A'}
+                </strong>
+              </div>
+              <div>
+                <span className="block text-[#5C586E]">How Applicant Heard About Us</span>
+                <strong className="text-[#0E0B1F]">
+                  {answers.howHeard
+                    ? `${(HOW_HEARD_LABELS as Record<string, string>)[String(answers.howHeard)] ?? String(answers.howHeard)}${
+                        answers.howHeardDetail ? ` (${String(answers.howHeardDetail)})` : ''
+                      }`
+                    : answers.howHeardDetail
+                      ? String(answers.howHeardDetail)
+                      : 'Not specified'}
                 </strong>
               </div>
               <div>
@@ -784,17 +806,22 @@ export function RecruiterDetailWorkspace({
                 </strong>
               </div>
               <div>
-                <span className="block text-[#5C586E]">CDL Status / Class / State</span>
+                <span className="block text-[#5C586E]">CDL Status / Class / State / Expiration</span>
                 <strong className="text-[#0E0B1F]">
                   {String(answers.cdlStatus || 'N/A')} · {String(answers.cdlClass || 'N/A')} (
-                  {String(answers.cdlState || 'N/A')})
+                  {String(answers.cdlState || 'N/A')}) · Exp:{' '}
+                  {String(answers.cdlExpiration || 'N/A')}
                 </strong>
               </div>
               <div>
-                <span className="block text-[#5C586E]">Commercial Experience</span>
+                <span className="block text-[#5C586E]">Commercial &amp; Tractor-Trailer Experience</span>
                 <strong className="text-[#0E0B1F]">
-                  {String(answers.commercialDrivingYears || '0')} yrs commercial ·{' '}
-                  {String(answers.tractorTrailerMonths || '0')} mos tractor-trailer
+                  {String(answers.commercialDrivingYears || '0')} yrs commercial · 2-in-3 yrs:{' '}
+                  {String(answers.tractorTrailer2of3 || 'N/A').toUpperCase()} · 5-in-10 yrs:{' '}
+                  {String(answers.tractorTrailer5of10 || 'N/A').toUpperCase()}
+                  {answers.tractorTrailerMonths
+                    ? ` · ${String(answers.tractorTrailerMonths)} mos (info)`
+                    : ''}
                 </strong>
               </div>
               <div className="sm:col-span-2">
@@ -886,6 +913,28 @@ export function RecruiterDetailWorkspace({
             <h2 className="text-sm font-bold uppercase tracking-wider text-[#0E0B1F]">
               Private Applicant Files ({files.length})
             </h2>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {(['cdl_front', 'cdl_back', 'dot_medical_card'] as const).map((reqKind) => {
+                const hasKind = files.some((f) => f.file_kind === reqKind);
+                return (
+                  <div
+                    key={reqKind}
+                    className={`flex items-center justify-between border px-3 py-2 text-xs ${
+                      hasKind
+                        ? 'border-[#15803D]/40 bg-[#DCFCE7] text-[#14532D]'
+                        : 'border-[#B34100]/40 bg-[#FFEDD5] text-[#9A3412]'
+                    }`}
+                  >
+                    <span className="font-semibold">
+                      {formatApplicationFileKindLabel(reqKind)}
+                    </span>
+                    <span className="font-mono font-bold uppercase">
+                      {hasKind ? 'Received' : 'Missing'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
             {fileErr && <p className="text-xs text-[#B91C1C]">{fileErr}</p>}
             {files.length === 0 ? (
               <p className="text-xs text-[#5C586E]">No files uploaded with this application.</p>
@@ -902,8 +951,8 @@ export function RecruiterDetailWorkspace({
                         <span className="truncate">{f.original_filename}</span>
                       </p>
                       <p className="mt-0.5 font-mono text-[11px] text-[#5C586E] tabular-nums">
-                        {f.file_kind} · {Math.max(1, Math.round(f.byte_size / 1024))} KB · scan:{' '}
-                        {f.scan_status}
+                        {formatApplicationFileKindLabel(f.file_kind)} ·{' '}
+                        {Math.max(1, Math.round(f.byte_size / 1024))} KB · scan: {f.scan_status}
                       </p>
                     </div>
                     <button

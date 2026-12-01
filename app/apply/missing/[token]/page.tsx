@@ -120,6 +120,7 @@ export default async function MissingItemPage({
               referenceNumber={validContext.referenceNumber}
               applicantName={validContext.applicantName}
               requestedItems={validContext.requestedItems}
+              cdlUploadEnabled={applyConfig.cdlUploadEnabled}
               dotMedicalUploadEnabled={applyConfig.dotMedicalUploadEnabled}
               existingFiles={validContext.existingFiles}
             />

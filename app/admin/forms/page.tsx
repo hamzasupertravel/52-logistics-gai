@@ -20,6 +20,7 @@ export default async function AdminFormsPage() {
       .from('settings')
       .select('key, value, verified')
       .in('key', [
+        'cdl_upload_enabled',
         'dot_medical_upload_enabled',
         'voluntary_demographics_enabled',
         'retention_policy',
@@ -35,6 +36,7 @@ export default async function AdminFormsPage() {
     }
   }
 
+  const cdlVal = settingsMap.cdl_upload_enabled?.value || {};
   const dotVal = settingsMap.dot_medical_upload_enabled?.value || {};
   const demoVal = settingsMap.voluntary_demographics_enabled?.value || {};
   const retVal = settingsMap.retention_policy?.value || {};
@@ -46,8 +48,8 @@ export default async function AdminFormsPage() {
           Application Forms &amp; Retention Controls
         </h1>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Control optional Step 5 DOT Medical Card uploads, legal-gated voluntary demographics,
-          and automated application anonymization windows.
+          Control Step 5 CDL front/back and DOT Medical Card uploads, legal-gated voluntary
+          demographics, and automated application anonymization windows.
         </p>
       </div>
 
@@ -58,11 +60,19 @@ export default async function AdminFormsPage() {
         />
       ) : (
         <FormsRetentionClient
+          cdlUpload={{
+            enabled: Boolean(cdlVal.enabled),
+            reason: String(
+              cdlVal.reason ||
+                'Enabled for required Step 5 CDL front and back private storage uploads.'
+            ),
+            verified: settingsMap.cdl_upload_enabled?.verified ?? false,
+          }}
           dotMedical={{
             enabled: Boolean(dotVal.enabled),
             reason: String(
               dotVal.reason ||
-                'Pending owner/HR approval before collecting DOT medical card uploads.'
+                'Enabled for required Step 5 DOT medical card private storage uploads.'
             ),
             verified: settingsMap.dot_medical_upload_enabled?.verified ?? false,
           }}

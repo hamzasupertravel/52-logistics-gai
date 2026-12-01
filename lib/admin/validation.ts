@@ -489,6 +489,14 @@ export const adminSettingsUpdateSchema = z.discriminatedUnion('key', [
     }),
   }),
   z.object({
+    key: z.literal('cdl_upload_enabled'),
+    verified: z.boolean(),
+    value: z.object({
+      enabled: z.boolean(),
+      reason: z.string().trim().max(400),
+    }),
+  }),
+  z.object({
     key: z.literal('dot_medical_upload_enabled'),
     verified: z.boolean(),
     value: z.object({

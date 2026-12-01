@@ -6,6 +6,7 @@ import { Save, ShieldAlert, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface FormsRetentionClientProps {
+  cdlUpload: { enabled: boolean; reason: string; verified: boolean };
   dotMedical: { enabled: boolean; reason: string; verified: boolean };
   voluntaryDemographics: { enabled: boolean; reason: string; verified: boolean };
   retention: {
@@ -20,11 +21,16 @@ interface FormsRetentionClientProps {
 }
 
 export function FormsRetentionClient({
+  cdlUpload,
   dotMedical,
   voluntaryDemographics,
   retention,
 }: FormsRetentionClientProps) {
   const router = useRouter();
+  const [cdlEnabled, setCdlEnabled] = useState(cdlUpload.enabled);
+  const [cdlReason, setCdlReason] = useState(cdlUpload.reason);
+  const [cdlVerified, setCdlVerified] = useState(cdlUpload.verified);
+
   const [dotEnabled, setDotEnabled] = useState(dotMedical.enabled);
   const [dotReason, setDotReason] = useState(dotMedical.reason);
   const [dotVerified, setDotVerified] = useState(dotMedical.verified);
@@ -41,7 +47,11 @@ export function FormsRetentionClient({
   const [busy, setBusy] = useState(false);
 
   async function saveSetting(
-    key: 'dot_medical_upload_enabled' | 'voluntary_demographics_enabled' | 'retention_policy',
+    key:
+      | 'cdl_upload_enabled'
+      | 'dot_medical_upload_enabled'
+      | 'voluntary_demographics_enabled'
+      | 'retention_policy',
     verified: boolean,
     value: Record<string, unknown>
   ) {
@@ -93,15 +103,63 @@ export function FormsRetentionClient({
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 lg:grid-cols-3">
+        <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
+          <h2 className="text-base font-bold text-[#0E0B1F]">
+            CDL Front &amp; Back Upload Control (Step 5)
+          </h2>
+          <p className="text-xs text-[#5C586E]">
+            Controls whether CDL front and CDL back images/PDFs are required during Step 5 intake.
+            Files remain isolated in the private bucket and are never emailed or publicly linked.
+          </p>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
+            <input
+              type="checkbox"
+              checked={cdlEnabled}
+              onChange={(e) => setCdlEnabled(e.target.checked)}
+              className="h-4 w-4 accent-[#200C78]"
+            />
+            <span>Require CDL Front &amp; Back Uploads</span>
+          </label>
+          <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
+            <input
+              type="checkbox"
+              checked={cdlVerified}
+              onChange={(e) => setCdlVerified(e.target.checked)}
+              className="h-4 w-4 accent-[#200C78]"
+            />
+            <span>HR / Owner Configuration Confirmed (Launch Gate)</span>
+          </label>
+          <input
+            type="text"
+            value={cdlReason}
+            onChange={(e) => setCdlReason(e.target.value)}
+            placeholder="Configuration note..."
+            className="min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-xs"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              saveSetting('cdl_upload_enabled', cdlVerified, {
+                enabled: cdlEnabled,
+                reason: cdlReason,
+              })
+            }
+            className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2]"
+          >
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Save CDL Upload Control</span>
+          </button>
+        </section>
+
         <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
           <h2 className="text-base font-bold text-[#0E0B1F]">
             DOT Medical Card Upload Control (Step 5)
           </h2>
           <p className="text-xs text-[#5C586E]">
-            Controls whether applicants can upload a DOT medical certificate PDF/image inside the
-            private recruiting intake flow. Driver&apos;s license images remain permanently
-            prohibited.
+            Controls whether a current DOT medical card upload is required in Step 5. If disabled,
+            the medical card upload becomes optional in the application wizard.
           </p>
           <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
             <input
@@ -110,7 +168,7 @@ export function FormsRetentionClient({
               onChange={(e) => setDotEnabled(e.target.checked)}
               className="h-4 w-4 accent-[#200C78]"
             />
-            <span>Enable Optional/Conditional DOT Medical Card Upload Field</span>
+            <span>Require DOT Medical Card Upload</span>
           </label>
           <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
             <input

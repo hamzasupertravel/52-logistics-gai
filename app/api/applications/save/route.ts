@@ -323,7 +323,9 @@ export async function POST(request: NextRequest) {
       if (data.email) {
         const tpl = EMAIL_TEMPLATE_CATALOG.find((t) => t.event_key === 'incomplete_application')!;
         const missingCategories: string[] = [];
-        if (!data.legalName || !data.mobilePhone) missingCategories.push('Identity & Contact');
+        if (!data.legalName || !data.streetAddress || !data.mobilePhone) {
+          missingCategories.push('Identity & Contact');
+        }
         if (!data.cdlStatus) missingCategories.push('CDL & Eligibility');
         if (!data.dotMedicalCardStatus) missingCategories.push('Safety & Availability');
         if (!data.currentEmployerName) missingCategories.push('Employment History');

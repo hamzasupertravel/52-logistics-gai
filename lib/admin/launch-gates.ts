@@ -67,6 +67,7 @@ export function evaluateAllLaunchGates(snapshot: LaunchChecklistSnapshot): {
   const retentionSetting = snapshot.settingsMap.retention_policy;
   const fadvSetting = snapshot.settingsMap.fadv_portal_config;
   const stagingSetting = snapshot.settingsMap.staging_banner;
+  const cdlSetting = snapshot.settingsMap.cdl_upload_enabled;
   const dotSetting = snapshot.settingsMap.dot_medical_upload_enabled;
   const demoSetting = snapshot.settingsMap.voluntary_demographics_enabled;
 
@@ -197,13 +198,16 @@ export function evaluateAllLaunchGates(snapshot: LaunchChecklistSnapshot): {
     },
     {
       id: 'legal_retention_forms',
-      title: 'Retention Policy, DOT Medical Upload & Voluntary EEO Gate Configured',
+      title: 'Retention Policy, CDL / DOT Medical Uploads & Voluntary EEO Gate Configured',
       category: 'recruiting_legal',
       status:
-        retentionSetting?.verified && dotSetting?.verified && demoSetting?.verified
+        retentionSetting?.verified &&
+        cdlSetting?.verified &&
+        dotSetting?.verified &&
+        demoSetting?.verified
           ? 'pass'
           : 'pending',
-      detail: `Retention: ${retentionSetting?.verified ? 'Approved' : 'Pending'} · DOT Upload: ${dotSetting?.verified ? 'Confirmed' : 'Pending'} · Demographics: ${demoSetting?.verified ? 'Confirmed' : 'Pending'}.`,
+      detail: `Retention: ${retentionSetting?.verified ? 'Approved' : 'Pending'} · CDL Upload: ${cdlSetting?.verified ? 'Confirmed' : 'Pending'} · DOT Upload: ${dotSetting?.verified ? 'Confirmed' : 'Pending'} · Demographics: ${demoSetting?.verified ? 'Confirmed' : 'Pending'}.`,
       href: '/admin/forms',
       actionLabel: 'Forms & Retention',
     },

@@ -15,7 +15,7 @@ import { recordAuditEvent } from '@/lib/audit';
 const confirmUploadSchema = z.object({
   token: z.string().min(32),
   purpose: z.enum(['resume', 'missing_item']).default('resume'),
-  fileKind: z.enum(['resume', 'dot_medical_card']),
+  fileKind: z.enum(['resume', 'dot_medical_card', 'cdl_front', 'cdl_back']),
   storagePath: z.string().min(10).max(240),
   originalFilename: z.string().trim().min(1).max(160),
   mimeType: z.enum(ALLOWED_UPLOAD_MIME_TYPES),
@@ -52,6 +52,48 @@ export async function POST(request: NextRequest) {
     }
 
     const { token, purpose, fileKind, storagePath, originalFilename, mimeType } = parsed.data;
+
+    if (
+      fileKind !== 'resume' &&
+      mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    ) {
+      return NextResponse.json(
+        { error: 'Upload CDL and DOT medical card documents as PDF, JPG, PNG, or HEIC images.' },
+        { status: 400 }
+      );
+    }
+
+    if (fileKind === 'cdl_front' || fileKind === 'cdl_back') {
+      const { data: setting } = await admin
+        .from('settings')
+        .select('value, verified')
+        .eq('key', 'cdl_upload_enabled')
+        .maybeSingle();
+      const enabled = Boolean(
+        setting?.value && (setting.value as Record<string, unknown>).enabled === true && setting.verified
+      );
+      if (!enabled) {
+        return NextResponse.json(
+          { error: 'CDL document uploads are disabled pending owner and HR approval.' },
+          { status: 403 }
+        );
+      }
+    } else if (fileKind === 'dot_medical_card') {
+      const { data: setting } = await admin
+        .from('settings')
+        .select('value, verified')
+        .eq('key', 'dot_medical_upload_enabled')
+        .maybeSingle();
+      const enabled = Boolean(
+        setting?.value && (setting.value as Record<string, unknown>).enabled === true && setting.verified
+      );
+      if (!enabled) {
+        return NextResponse.json(
+          { error: 'DOT medical card uploads are disabled pending owner and HR approval.' },
+          { status: 403 }
+        );
+      }
+    }
 
     const tokenHash = hashToken(token);
     const { data: tokenRow } = await admin
