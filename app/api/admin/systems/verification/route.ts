@@ -155,7 +155,7 @@ export async function POST(request: NextRequest) {
       vendor_evidence_confirmed_at: transition.nextProgress.vendor_evidence_confirmed_at,
       practical_verified_by: transition.nextProgress.practical_verified_by,
       practical_verified_at: transition.nextProgress.practical_verified_at,
-      practical_notes: transition.nextProgress.practical_notes,
+      practical_notes: transition.nextProgress.practical_notes ?? '',
       completed_at: transition.nextProgress.completed_at,
       expires_at: transition.nextProgress.expires_at,
       reset_reason: transition.nextProgress.reset_reason,

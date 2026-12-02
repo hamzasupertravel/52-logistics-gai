@@ -291,18 +291,102 @@ export function evaluateModuleEligibility(params: {
   };
 }
 
+export type Module3LessonChecklistStatus =
+  | 'not_started'
+  | 'in_progress'
+  | 'passed'
+  | 'failed'
+  | 'awaiting_practical'
+  | 'complete'
+  | 'expired';
+
+export interface Module3SystemChecklistItem {
+  systemResourceId: string;
+  slug: string;
+  name: string;
+  lessonId: string;
+  versionNumber: number;
+  status: Module3LessonChecklistStatus;
+  dueAt: string | null;
+  expiresAt: string | null;
+}
+
+export interface Module3CompletionEvaluation {
+  totalAssigned: number;
+  completedCount: number;
+  expiredCount: number;
+  allComplete: boolean;
+  hasExpired: boolean;
+  statusLabel: 'Complete' | 'Renewal needed' | 'In Progress' | 'Not Started' | 'No Systems Assigned';
+}
+
+export function evaluateModule3Completion(
+  items: ReadonlyArray<Pick<Module3SystemChecklistItem, 'status'>>
+): Module3CompletionEvaluation {
+  const totalAssigned = items.length;
+  const completedCount = items.filter((item) => item.status === 'complete').length;
+  const expiredCount = items.filter((item) => item.status === 'expired').length;
+  const hasExpired = expiredCount > 0;
+  const allComplete = totalAssigned > 0 && completedCount === totalAssigned;
+
+  let statusLabel: Module3CompletionEvaluation['statusLabel'] = 'Not Started';
+  if (hasExpired) {
+    statusLabel = 'Renewal needed';
+  } else if (totalAssigned === 0) {
+    statusLabel = 'No Systems Assigned';
+  } else if (allComplete) {
+    statusLabel = 'Complete';
+  } else if (items.some((item) => item.status !== 'not_started')) {
+    statusLabel = 'In Progress';
+  }
+
+  return {
+    totalAssigned,
+    completedCount,
+    expiredCount,
+    allComplete,
+    hasExpired,
+    statusLabel,
+  };
+}
+
 export function canDriverCertifyModule(params: {
   eligibility: ModuleEligibility;
   contentReviewedAt: string | null | undefined;
   hasQuiz: boolean;
   quizPassedAt: string | null | undefined;
   linksOpened?: unknown[];
+  moduleNumber?: number;
+  module3Evaluation?: Module3CompletionEvaluation | null;
 }): { allowed: boolean; reason?: string } {
   if (!params.eligibility.completable) {
     return {
       allowed: false,
       reason: params.eligibility.lockMessage || 'This module is currently locked.',
     };
+  }
+
+  if (params.moduleNumber === 3) {
+    const eval3 = params.module3Evaluation;
+    if (!eval3 || eval3.totalAssigned === 0) {
+      return {
+        allowed: false,
+        reason: 'Module 3 completion requires assigned approved system orientation lessons.',
+      };
+    }
+    if (eval3.hasExpired) {
+      return {
+        allowed: false,
+        reason: 'Renewal needed: one or more assigned system orientation lessons have expired.',
+      };
+    }
+    if (!eval3.allComplete) {
+      return {
+        allowed: false,
+        reason:
+          'Module 3 cannot be completed until every approved, assigned system orientation lesson is complete.',
+      };
+    }
   }
 
   // Opening external links alone NEVER counts as reviewing content or completing training.

@@ -42,6 +42,8 @@ export async function getLaunchChecklistEvaluation() {
   let totalSafetyTopics = 0;
   let requiredSystemsCount = 0;
   let requiredSystemsApprovedAndTested = 0;
+  let approvedSystemsWithLinksCount = 0;
+  let approvedSystemsTestedWithin30Days = 0;
   let tripBuddyApproved = false;
   let avrApproved = false;
   let gateAccessApproved = false;
@@ -60,6 +62,7 @@ export async function getLaunchChecklistEvaluation() {
       handbooksRes,
       safetyRes,
       systemsRes,
+      systemLessonsRes,
       socialsRes,
       emailTplsRes,
     ] = await Promise.all([
@@ -72,7 +75,12 @@ export async function getLaunchChecklistEvaluation() {
       admin.from('safety_resources').select('status'),
       admin
         .from('system_resources')
-        .select('slug, is_required, owner_approved, last_link_test_ok, web_url, ios_url, android_url'),
+        .select(
+          'id, slug, is_required, owner_approved, last_link_test_at, last_link_test_ok, web_url, ios_url, android_url'
+        ),
+      admin
+        .from('system_lessons')
+        .select('system_resource_id, approval_state, source_url, visual_walkthrough_url'),
       admin.from('social_links').select('is_active, owner_approved, last_check_status'),
       admin.from('email_templates').select('is_active, owner_approved'),
     ]);
@@ -87,6 +95,7 @@ export async function getLaunchChecklistEvaluation() {
         handbooksRes.error,
         safetyRes.error,
         systemsRes.error,
+        systemLessonsRes.error,
         socialsRes.error,
         emailTplsRes.error,
       ],
@@ -101,6 +110,7 @@ export async function getLaunchChecklistEvaluation() {
     const handbooks = handbooksRes.data;
     const safety = safetyRes.data;
     const systems = systemsRes.data;
+    const systemLessons = systemLessonsRes.data;
     const socials = socialsRes.data;
     const emailTpls = emailTplsRes.data;
 
@@ -147,14 +157,40 @@ export async function getLaunchChecklistEvaluation() {
     totalSafetyTopics = safety?.length ?? 0;
     approvedSafetyTopics = (safety ?? []).filter((s) => s.status === 'approved').length;
 
+    const lessonBySysId = new Map<
+      string,
+      { approval_state?: string | null; source_url?: string | null; visual_walkthrough_url?: string | null }
+    >();
+    for (const l of systemLessons ?? []) {
+      lessonBySysId.set(String(l.system_resource_id), l);
+    }
+
+    const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+
     for (const sys of systems ?? []) {
+      const lesson = sys.id ? lessonBySysId.get(String(sys.id)) : undefined;
       const hasAnyUrl = Boolean(sys.web_url || sys.ios_url || sys.android_url);
+      const hasAnySysOrLessonUrl = Boolean(
+        hasAnyUrl || lesson?.source_url || lesson?.visual_walkthrough_url
+      );
+
       if (sys.is_required) {
         requiredSystemsCount += 1;
         if (sys.owner_approved && (!hasAnyUrl || sys.last_link_test_ok === true)) {
           requiredSystemsApprovedAndTested += 1;
         }
       }
+
+      const isSystemApproved =
+        Boolean(sys.owner_approved) || lesson?.approval_state === 'approved';
+      if (isSystemApproved && hasAnySysOrLessonUrl) {
+        approvedSystemsWithLinksCount += 1;
+        const testedMs = sys.last_link_test_at ? new Date(sys.last_link_test_at).getTime() : NaN;
+        if (sys.last_link_test_ok === true && Number.isFinite(testedMs) && testedMs >= thirtyDaysAgoMs) {
+          approvedSystemsTestedWithin30Days += 1;
+        }
+      }
+
       if (sys.slug === 'trip-buddy') tripBuddyApproved = Boolean(sys.owner_approved);
       if (sys.slug === 'fedex-avr') avrApproved = Boolean(sys.owner_approved);
       if (sys.slug === 'gate-access') gateAccessApproved = Boolean(sys.owner_approved);
@@ -199,6 +235,8 @@ export async function getLaunchChecklistEvaluation() {
       totalSafetyTopics,
       requiredSystemsCount,
       requiredSystemsApprovedAndTested,
+      approvedSystemsWithLinksCount,
+      approvedSystemsTestedWithin30Days,
       tripBuddyApproved,
       avrApproved,
       gateAccessApproved,

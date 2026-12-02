@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
+  ArrowRight,
+  BookOpen,
   CheckCircle2,
   ExternalLink,
   Lock,
@@ -23,6 +25,7 @@ import {
   type ModuleProgressStatus,
   type QuizQuestionDriver,
 } from '@/lib/portal/academy';
+import { SYSTEM_LESSON_STATUS_LABELS } from '@/lib/domain/system-lessons';
 import type { PortalModuleOverview, PortalSystemResource } from '@/lib/portal/data';
 
 interface ModuleWorkspaceProps {
@@ -84,6 +87,17 @@ export function ModuleWorkspace({
   const driverCertified = Boolean(
     progress?.driver_certified_at && (status === 'completed' || status === 'verified')
   );
+
+  const isModule3 = module.module_number === 3;
+  const module3Eval = module.module3Evaluation ?? null;
+  const module3Done = Boolean(module3Eval?.allComplete && !module3Eval?.hasExpired);
+  const effectiveModuleStatusLabel = isModule3 && module3Eval
+    ? module3Eval.hasExpired
+      ? 'Renewal needed'
+      : module3Done
+        ? 'Complete'
+        : module3Eval.statusLabel
+    : MODULE_STATUS_LABELS[status];
 
   async function runModuleAction(payload: Record<string, unknown>, successMsg?: string) {
     const res = await fetch(`/api/portal/academy/${encodeURIComponent(module.slug)}/action`, {
@@ -251,42 +265,82 @@ export function ModuleWorkspace({
             </p>
             <h2 className="mt-1 text-lg font-bold text-[#0E0B1F]">{module.title}</h2>
           </div>
-          <span className="font-mono text-xs font-semibold uppercase text-[#200C78]">
-            {MODULE_STATUS_LABELS[status]}
+          <span
+            className={`font-mono text-xs font-semibold uppercase ${
+              module3Done
+                ? 'text-[#15803D]'
+                : module3Eval?.hasExpired
+                  ? 'text-[#B91C1C]'
+                  : 'text-[#200C78]'
+            }`}
+          >
+            {effectiveModuleStatusLabel}
           </span>
         </div>
 
         <p className="mt-4 text-sm leading-relaxed text-[#5C586E]">{module.objective}</p>
 
         {/* Requirements Tracker */}
-        <div className="mt-5 grid gap-3 border-t border-[#DDD9CF] pt-5 sm:grid-cols-3">
-          <div className="text-sm">
-            <p className="font-mono text-xs uppercase text-[#5C586E]">Step 1</p>
-            <p className="mt-0.5 font-semibold text-[#0E0B1F]">
-              {contentReviewed ? 'Materials Reviewed' : 'Review Materials'}
-            </p>
+        {isModule3 ? (
+          <div className="mt-5 grid gap-3 border-t border-[#DDD9CF] pt-5 sm:grid-cols-3">
+            <div className="text-sm">
+              <p className="font-mono text-xs uppercase text-[#5C586E]">Assigned Systems</p>
+              <p className="mt-0.5 font-semibold text-[#0E0B1F]">
+                {module3Eval?.totalAssigned ?? 0} Orientation Lessons
+              </p>
+            </div>
+            <div className="text-sm">
+              <p className="font-mono text-xs uppercase text-[#5C586E]">Completion Progress</p>
+              <p className="mt-0.5 font-semibold text-[#0E0B1F]">
+                {module3Eval?.completedCount ?? 0} of {module3Eval?.totalAssigned ?? 0} Complete
+                {module3Eval?.hasExpired ? ` (${module3Eval.expiredCount} Expired)` : ''}
+              </p>
+            </div>
+            <div className="text-sm">
+              <p className="font-mono text-xs uppercase text-[#5C586E]">Module Status</p>
+              <p
+                className={`mt-0.5 font-semibold ${
+                  module3Done
+                    ? 'text-[#15803D]'
+                    : module3Eval?.hasExpired
+                      ? 'text-[#B91C1C]'
+                      : 'text-[#200C78]'
+                }`}
+              >
+                {effectiveModuleStatusLabel}
+              </p>
+            </div>
           </div>
-          <div className="text-sm">
-            <p className="font-mono text-xs uppercase text-[#5C586E]">Step 2</p>
-            <p className="mt-0.5 font-semibold text-[#0E0B1F]">
-              {hasQuiz
-                ? quizPassed
-                  ? 'Knowledge Check Passed'
-                  : `Knowledge Check (${quiz?.passingScore ?? 80}% required)`
-                : 'No Quiz Required'}
-            </p>
+        ) : (
+          <div className="mt-5 grid gap-3 border-t border-[#DDD9CF] pt-5 sm:grid-cols-3">
+            <div className="text-sm">
+              <p className="font-mono text-xs uppercase text-[#5C586E]">Step 1</p>
+              <p className="mt-0.5 font-semibold text-[#0E0B1F]">
+                {contentReviewed ? 'Materials Reviewed' : 'Review Materials'}
+              </p>
+            </div>
+            <div className="text-sm">
+              <p className="font-mono text-xs uppercase text-[#5C586E]">Step 2</p>
+              <p className="mt-0.5 font-semibold text-[#0E0B1F]">
+                {hasQuiz
+                  ? quizPassed
+                    ? 'Knowledge Check Passed'
+                    : `Knowledge Check (${quiz?.passingScore ?? 80}% required)`
+                  : 'No Quiz Required'}
+              </p>
+            </div>
+            <div className="text-sm">
+              <p className="font-mono text-xs uppercase text-[#5C586E]">Step 3</p>
+              <p className="mt-0.5 font-semibold text-[#0E0B1F]">
+                {driverCertified
+                  ? status === 'verified'
+                    ? 'Verified by Management'
+                    : 'Driver Certified'
+                  : 'Electronic Certification'}
+              </p>
+            </div>
           </div>
-          <div className="text-sm">
-            <p className="font-mono text-xs uppercase text-[#5C586E]">Step 3</p>
-            <p className="mt-0.5 font-semibold text-[#0E0B1F]">
-              {driverCertified
-                ? status === 'verified'
-                  ? 'Verified by Management'
-                  : 'Driver Certified'
-                : 'Electronic Certification'}
-            </p>
-          </div>
-        </div>
+        )}
       </section>
 
       {/* Module Training Content, Media & Transcript */}
@@ -336,7 +390,11 @@ export function ModuleWorkspace({
           </div>
         )}
 
-        {module.eligibility.completable && (
+        {isModule3 ? (
+          <div className="mt-5 border-t border-[#DDD9CF] pt-4 text-xs text-[#5C586E]">
+            Module 3 completion is derived automatically once all assigned approved system orientation lessons are Complete. It has no manual click-to-complete button.
+          </div>
+        ) : module.eligibility.completable && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-[#DDD9CF] pt-5">
             {contentReviewed ? (
               <p className="inline-flex items-center gap-2 text-sm font-semibold text-[#15803D]">
@@ -357,16 +415,16 @@ export function ModuleWorkspace({
         )}
       </section>
 
-      {/* Module 3: Required Apps & Systems Links (Interaction Tracked Only — Never Auto-Completes) */}
-      {module.module_number === 3 && systems.length > 0 && (
+      {/* Module 3: Required Apps & Systems Orientation Lessons & Links */}
+      {isModule3 && (
         <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#DDD9CF] pb-4">
             <div>
               <h2 className="text-base font-bold text-[#0E0B1F]">
-                Official Systems &amp; App Access Links
+                Assigned System Orientation Lessons
               </h2>
               <p className="mt-1 text-xs text-[#5C586E]">
-                Opening external app stores records link access only. Complete the review confirmation, knowledge check, and certification signature to finish Module 3.
+                Module 3 requires completing each assigned system orientation lesson below. If any lesson expires, Module 3 shows &quot;Renewal needed&quot; and is no longer complete.
               </p>
             </div>
             <Link
@@ -377,76 +435,146 @@ export function ModuleWorkspace({
             </Link>
           </div>
 
-          <div className="mt-4 divide-y divide-[#DDD9CF]">
-            {systems.map((sys) => {
-              const opened = progress?.links_opened.includes(sys.slug);
-              return (
-                <div key={sys.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="text-sm font-semibold text-[#0E0B1F]">
-                      {sys.name}
-                      {opened ? (
-                        <span className="ml-2 font-mono text-xs text-[#15803D]">Opened</span>
-                      ) : null}
-                    </p>
-                    <p className="text-xs text-[#5C586E]">
-                      {sys.owner_approved
-                        ? 'Approved operational link'
-                        : 'Pending owner/FedEx confirmation — restricted'}
-                    </p>
+          {module.module3Checklist && module.module3Checklist.length > 0 ? (
+            <div className="mt-4 divide-y divide-[#DDD9CF]">
+              {module.module3Checklist.map((item) => {
+                const isItemComplete = item.status === 'complete';
+                const isItemExpired = item.status === 'expired';
+                const buttonLabel = isItemComplete
+                  ? 'Review Lesson'
+                  : item.status === 'not_started'
+                    ? 'Start lesson'
+                    : 'Continue';
+                return (
+                  <div
+                    key={item.lessonId}
+                    className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-[#0E0B1F]">{item.name}</p>
+                        <span className="font-mono text-xs text-[#5C586E]">v{item.versionNumber}</span>
+                        <span
+                          className={`border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                            isItemComplete
+                              ? 'border-[#15803D]/30 bg-[#F0FDF4] text-[#15803D]'
+                              : isItemExpired
+                                ? 'border-[#B91C1C]/30 bg-[#FEF2F2] text-[#B91C1C]'
+                                : item.status === 'in_progress'
+                                  ? 'border-[#200C78]/30 bg-[#EEF2FF] text-[#200C78]'
+                                  : 'border-[#DDD9CF] bg-[#F7F6F2] text-[#5C586E]'
+                          }`}
+                        >
+                          {isItemExpired ? 'Renewal needed' : SYSTEM_LESSON_STATUS_LABELS[item.status]}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[#5C586E]">
+                        {item.dueAt && !isItemComplete
+                          ? `Due ${new Date(item.dueAt).toLocaleDateString()}`
+                          : item.expiresAt && isItemComplete
+                            ? `Renewal due ${new Date(item.expiresAt).toLocaleDateString()}`
+                            : 'Required operational orientation'}
+                      </p>
+                    </div>
+
+                    <Link
+                      href={`/portal/systems/${encodeURIComponent(item.slug)}/lesson`}
+                      className="inline-flex min-h-[38px] items-center gap-2 self-start border border-[#DDD9CF] bg-[#F7F6F2] px-3.5 py-1.5 text-xs font-semibold text-[#0E0B1F] transition-colors hover:border-[#200C78] sm:self-center"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{buttonLabel}</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {sys.owner_approved && sys.ios_url && (
-                      <a
-                        href={sys.ios_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => handleExternalSystemOpen(sys.slug)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 border border-[#DDD9CF] px-3 py-1.5 text-xs font-semibold text-[#0E0B1F] hover:border-[#200C78]"
-                      >
-                        <span>iOS App</span>
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    )}
-                    {sys.owner_approved && sys.android_url && (
-                      <a
-                        href={sys.android_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => handleExternalSystemOpen(sys.slug)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 border border-[#DDD9CF] px-3 py-1.5 text-xs font-semibold text-[#0E0B1F] hover:border-[#200C78]"
-                      >
-                        <span>Android App</span>
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    )}
-                    {sys.owner_approved && sys.web_url && (
-                      <a
-                        href={sys.web_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => handleExternalSystemOpen(sys.slug)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 border border-[#DDD9CF] px-3 py-1.5 text-xs font-semibold text-[#0E0B1F] hover:border-[#200C78]"
-                      >
-                        <span>Web Link</span>
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    )}
-                    {sys.phone_number && (
-                      <a
-                        href={`tel:${sys.phone_number.replace(/[^0-9+]/g, '')}`}
-                        onClick={() => handleExternalSystemOpen(sys.slug)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 border border-[#DDD9CF] px-3 py-1.5 text-xs font-semibold text-[#0E0B1F] hover:border-[#200C78]"
-                      >
-                        <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{sys.phone_number}</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-4 text-sm text-[#5C586E]">
+              No system orientation lessons are currently assigned to your driver profile.
+            </p>
+          )}
+
+          {systems.length > 0 && (
+            <div className="mt-6 border-t border-[#DDD9CF] pt-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#5C586E]">
+                Official App Access Channels
+              </p>
+              <div className="mt-3 divide-y divide-[#DDD9CF]">
+                {systems.map((sys) => {
+                  const opened = progress?.links_opened.includes(sys.slug);
+                  return (
+                    <div
+                      key={sys.id}
+                      className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div>
+                        <p className="text-xs font-semibold text-[#0E0B1F]">
+                          {sys.name}
+                          {opened ? (
+                            <span className="ml-2 font-mono text-[10px] text-[#15803D]">Opened</span>
+                          ) : null}
+                        </p>
+                        <p className="text-[11px] text-[#5C586E]">
+                          {sys.owner_approved
+                            ? 'Approved operational link'
+                            : 'Pending owner/FedEx confirmation — restricted'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {sys.owner_approved && sys.ios_url && (
+                          <a
+                            href={sys.ios_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => handleExternalSystemOpen(sys.slug)}
+                            className="inline-flex min-h-[34px] items-center gap-1 border border-[#DDD9CF] px-2.5 py-1 text-[11px] font-semibold text-[#0E0B1F] hover:border-[#200C78]"
+                          >
+                            <span>iOS</span>
+                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          </a>
+                        )}
+                        {sys.owner_approved && sys.android_url && (
+                          <a
+                            href={sys.android_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => handleExternalSystemOpen(sys.slug)}
+                            className="inline-flex min-h-[34px] items-center gap-1 border border-[#DDD9CF] px-2.5 py-1 text-[11px] font-semibold text-[#0E0B1F] hover:border-[#200C78]"
+                          >
+                            <span>Android</span>
+                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          </a>
+                        )}
+                        {sys.owner_approved && sys.web_url && (
+                          <a
+                            href={sys.web_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => handleExternalSystemOpen(sys.slug)}
+                            className="inline-flex min-h-[34px] items-center gap-1 border border-[#DDD9CF] px-2.5 py-1 text-[11px] font-semibold text-[#0E0B1F] hover:border-[#200C78]"
+                          >
+                            <span>Web</span>
+                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          </a>
+                        )}
+                        {sys.phone_number && (
+                          <a
+                            href={`tel:${sys.phone_number.replace(/[^0-9+]/g, '')}`}
+                            onClick={() => handleExternalSystemOpen(sys.slug)}
+                            className="inline-flex min-h-[34px] items-center gap-1 border border-[#DDD9CF] px-2.5 py-1 text-[11px] font-semibold text-[#0E0B1F] hover:border-[#200C78]"
+                          >
+                            <PhoneCall className="h-3 w-3" aria-hidden="true" />
+                            <span>{sys.phone_number}</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -542,7 +670,46 @@ export function ModuleWorkspace({
           Driver Certification &amp; Electronic Signature
         </h2>
 
-        {driverCertified ? (
+        {isModule3 ? (
+          <div className="mt-4">
+            {module3Done ? (
+              <div className="flex flex-wrap items-center justify-between gap-4 border border-[#15803D]/30 bg-[#F0FDF4] p-4">
+                <div>
+                  <p className="text-sm font-bold text-[#15803D]">
+                    Module 3 Complete — All Assigned System Lessons Verified
+                  </p>
+                  <p className="mt-1 text-xs text-[#5C586E]">
+                    All assigned approved system orientation lessons are complete and current. Module 3 completion is derived automatically; no manual signature is required.
+                  </p>
+                </div>
+                <Link
+                  href="/portal/systems"
+                  className="inline-flex min-h-[40px] items-center border border-[#DDD9CF] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#0E0B1F] hover:border-[#200C78]"
+                >
+                  View Systems Directory
+                </Link>
+              </div>
+            ) : module3Eval?.hasExpired ? (
+              <div className="border border-[#B91C1C]/30 bg-[#FEF2F2] p-4">
+                <p className="text-sm font-bold text-[#B91C1C]">
+                  Renewal Needed — One or More System Lessons Expired
+                </p>
+                <p className="mt-1 text-xs text-[#5C586E]">
+                  Module 3 is no longer complete because {module3Eval.expiredCount} assigned system lesson(s) have expired. Complete and renew each expired lesson above to restore Module 3 completion.
+                </p>
+              </div>
+            ) : (
+              <div className="border border-[#DDD9CF] bg-[#F7F6F2] p-4 text-sm text-[#0E0B1F]">
+                <p className="font-semibold text-[#0E0B1F]">
+                  Automatic Derived Completion
+                </p>
+                <p className="mt-1 text-xs text-[#5C586E]">
+                  Module 3 does not use a signature pad. Complete each assigned system orientation lesson listed above ({module3Eval?.completedCount ?? 0} of {module3Eval?.totalAssigned ?? 0} completed).
+                </p>
+              </div>
+            )}
+          </div>
+        ) : driverCertified ? (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border border-[#15803D]/30 bg-[#F0FDF4] p-4">
             <div>
               <p className="text-sm font-bold text-[#15803D]">

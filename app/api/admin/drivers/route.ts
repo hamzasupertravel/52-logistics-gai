@@ -7,6 +7,194 @@ import { renderAndSendTemplateEmail } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 import { getSiteUrl } from '@/lib/env';
 import { resolveTerminalName, terminalApplies } from '@/lib/domain/terminals';
+import {
+  calculateDueAt,
+  lessonVisibleToDriver,
+  type DriverVisibilityContext,
+} from '@/lib/domain/system-lessons';
+
+type AdminClient = NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
+
+async function assignApprovedSystemLessonsToDrivers(
+  admin: AdminClient,
+  targetDrivers: Array<{
+    id: string;
+    terminal_id: string | null;
+    disabled_at: string | null;
+    account_status?: string | null;
+  }>
+): Promise<{
+  assignedRowsCount: number;
+  createdCount: number;
+  skippedExistingCount: number;
+  preservedCount: number;
+  eligibleDriversCount: number;
+  approvedLessonsCount: number;
+  error?: string;
+}> {
+  if (targetDrivers.length === 0) {
+    return {
+      assignedRowsCount: 0,
+      createdCount: 0,
+      skippedExistingCount: 0,
+      preservedCount: 0,
+      eligibleDriversCount: 0,
+      approvedLessonsCount: 0,
+    };
+  }
+
+  const [{ data: approvedLessons, error: lessonsErr }, { data: sysResources, error: sysErr }] =
+    await Promise.all([
+      admin
+        .from('system_lessons')
+        .select(
+          'id, system_resource_id, version_number, due_days, is_restricted, terminal_ids, approval_state'
+        )
+        .eq('approval_state', 'approved'),
+      admin
+        .from('system_resources')
+        .select('id, is_restricted, owner_approved, terminal_ids'),
+    ]);
+
+  if (lessonsErr || sysErr) {
+    return {
+      assignedRowsCount: 0,
+      createdCount: 0,
+      skippedExistingCount: 0,
+      preservedCount: 0,
+      eligibleDriversCount: targetDrivers.length,
+      approvedLessonsCount: 0,
+      error: lessonsErr?.message || sysErr?.message || 'Unable to load system lessons.',
+    };
+  }
+
+  const lessons = approvedLessons ?? [];
+  if (lessons.length === 0) {
+    return {
+      assignedRowsCount: 0,
+      createdCount: 0,
+      skippedExistingCount: 0,
+      preservedCount: 0,
+      eligibleDriversCount: targetDrivers.length,
+      approvedLessonsCount: 0,
+    };
+  }
+
+  const sysById = new Map<
+    string,
+    { id: string; is_restricted: boolean; owner_approved: boolean; terminal_ids: string[] | null }
+  >();
+  for (const s of sysResources ?? []) {
+    sysById.set(String(s.id), {
+      id: String(s.id),
+      is_restricted: Boolean(s.is_restricted),
+      owner_approved: Boolean(s.owner_approved),
+      terminal_ids: (s.terminal_ids as string[] | null) ?? [],
+    });
+  }
+
+  const driverIds = targetDrivers.map((d) => d.id);
+  const lessonIds = lessons.map((l) => String(l.id));
+  const { data: existingProg, error: existingErr } = await admin
+    .from('system_lesson_progress')
+    .select('driver_id, system_lesson_id, lesson_version')
+    .in('driver_id', driverIds)
+    .in('system_lesson_id', lessonIds);
+
+  if (existingErr) {
+    return {
+      assignedRowsCount: 0,
+      createdCount: 0,
+      skippedExistingCount: 0,
+      preservedCount: 0,
+      eligibleDriversCount: targetDrivers.length,
+      approvedLessonsCount: lessons.length,
+      error: existingErr.message,
+    };
+  }
+
+  const existingKeys = new Set<string>();
+  for (const row of existingProg ?? []) {
+    existingKeys.add(
+      `${String(row.driver_id)}:${String(row.system_lesson_id)}:${Number(row.lesson_version || 1)}`
+    );
+  }
+
+  const now = new Date();
+  const rowsToInsert: Array<Record<string, unknown>> = [];
+  let skippedExistingCount = 0;
+
+  for (const driver of targetDrivers) {
+    const driverCtx: DriverVisibilityContext = {
+      id: driver.id,
+      terminal_id: driver.terminal_id,
+      disabled_at: driver.disabled_at,
+      account_status: driver.account_status ?? 'active',
+    };
+
+    for (const lesson of lessons) {
+      const sys = sysById.get(String(lesson.system_resource_id));
+      if (!sys) continue;
+      if (
+        !lessonVisibleToDriver(
+          {
+            approval_state: String(lesson.approval_state),
+            terminal_ids: (lesson.terminal_ids as string[] | null) ?? [],
+            is_restricted: Boolean(lesson.is_restricted),
+          },
+          driverCtx,
+          sys
+        )
+      ) {
+        continue;
+      }
+
+      const versionNumber = Number(lesson.version_number ?? 1) || 1;
+      const key = `${driver.id}:${String(lesson.id)}:${versionNumber}`;
+      if (existingKeys.has(key)) {
+        skippedExistingCount += 1;
+        continue;
+      }
+      existingKeys.add(key);
+
+      rowsToInsert.push({
+        driver_id: driver.id,
+        system_lesson_id: String(lesson.id),
+        lesson_version: versionNumber,
+        status: 'not_started',
+        links_opened: [],
+        due_at: calculateDueAt(
+          typeof lesson.due_days === 'number' ? lesson.due_days : null,
+          now
+        ),
+      });
+    }
+  }
+
+  if (rowsToInsert.length > 0) {
+    const { error: insertErr } = await admin.from('system_lesson_progress').insert(rowsToInsert);
+    if (insertErr) {
+      return {
+        assignedRowsCount: 0,
+        createdCount: 0,
+        skippedExistingCount,
+        preservedCount: skippedExistingCount,
+        eligibleDriversCount: targetDrivers.length,
+        approvedLessonsCount: lessons.length,
+        error: insertErr.message,
+      };
+    }
+  }
+
+  return {
+    assignedRowsCount: rowsToInsert.length,
+    createdCount: rowsToInsert.length,
+    skippedExistingCount,
+    preservedCount: skippedExistingCount,
+    eligibleDriversCount: targetDrivers.length,
+    approvedLessonsCount: lessons.length,
+  };
+}
 
 export async function PATCH(request: NextRequest) {
   const guard = await requireApiRole(['admin'], { requireMfa: true });
@@ -39,6 +227,81 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });
   }
 
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+
+  if (d.action === 'bulk_assign_systems_orientation') {
+    if (d.terminalId) {
+      const { data: termRow } = await admin
+        .from('terminals')
+        .select('id')
+        .eq('id', d.terminalId)
+        .maybeSingle();
+      if (!termRow) {
+        return NextResponse.json({ error: 'Selected terminal was not found.' }, { status: 400 });
+      }
+    }
+
+    let driversQuery = admin
+      .from('drivers')
+      .select('id, terminal_id, disabled_at, profiles(account_status)')
+      .is('disabled_at', null);
+
+    if (d.terminalId) {
+      driversQuery = driversQuery.eq('terminal_id', d.terminalId);
+    }
+
+    const { data: driverRows, error: driversErr } = await driversQuery;
+    if (driversErr) {
+      return NextResponse.json({ error: driversErr.message }, { status: 500 });
+    }
+
+    const activeDrivers = (driverRows ?? [])
+      .map((row) => {
+        const pRaw = row.profiles as unknown as
+          | { account_status?: string }
+          | Array<{ account_status?: string }>
+          | null;
+        const p = Array.isArray(pRaw) ? pRaw[0] : pRaw;
+        return {
+          id: String(row.id),
+          terminal_id: (row.terminal_id as string | null) ?? null,
+          disabled_at: (row.disabled_at as string | null) ?? null,
+          account_status: p?.account_status ?? 'active',
+        };
+      })
+      .filter((dr) => !dr.disabled_at && dr.account_status === 'active');
+
+    const result = await assignApprovedSystemLessonsToDrivers(admin, activeDrivers);
+    if (result.error) {
+      return NextResponse.json({ error: result.error }, { status: 500 });
+    }
+
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'admin_bulk_systems_orientation_assigned',
+      entityType: 'system_lesson_progress',
+      entityId: d.terminalId || 'all_terminals',
+      metadata: {
+        terminalId: d.terminalId || 'all',
+        eligibleDriversCount: result.eligibleDriversCount,
+        assignedRowsCount: result.assignedRowsCount,
+        skippedExistingCount: result.skippedExistingCount,
+      },
+      ip,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      ...result,
+    });
+  }
+
+  if (!d.driverId) {
+    return NextResponse.json({ error: 'Driver ID is required for this action.' }, { status: 400 });
+  }
+
   const { data: driver } = await admin
     .from('drivers')
     .select(
@@ -56,7 +319,46 @@ export async function PATCH(request: NextRequest) {
     | Array<{ email?: string; full_name?: string; role?: string; account_status?: string }>
     | null;
   const prof = Array.isArray(pRaw) ? pRaw[0] : pRaw;
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+
+  if (d.action === 'assign_systems_orientation') {
+    if (driver.disabled_at || prof?.account_status === 'inactive_disabled') {
+      return NextResponse.json(
+        { error: 'Disabled drivers cannot be assigned systems orientation.' },
+        { status: 400 }
+      );
+    }
+
+    const result = await assignApprovedSystemLessonsToDrivers(admin, [
+      {
+        id: driver.id,
+        terminal_id: driver.terminal_id ?? null,
+        disabled_at: driver.disabled_at ?? null,
+        account_status: prof?.account_status ?? 'active',
+      },
+    ]);
+    if (result.error) {
+      return NextResponse.json({ error: result.error }, { status: 500 });
+    }
+
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'admin_driver_systems_orientation_assigned',
+      entityType: 'drivers',
+      entityId: driver.id,
+      metadata: {
+        assignedRowsCount: result.assignedRowsCount,
+        skippedExistingCount: result.skippedExistingCount,
+      },
+      ip,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      ...result,
+    });
+  }
 
   if (d.action === 'update_details') {
     let resolvedTerminalId = driver.terminal_id ?? null;
@@ -273,3 +575,5 @@ export async function PATCH(request: NextRequest) {
     emailNotice: mailRes?.error ?? null,
   });
 }
+
+export const POST = PATCH;

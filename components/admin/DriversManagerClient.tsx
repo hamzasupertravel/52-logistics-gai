@@ -60,6 +60,7 @@ export function DriversManagerClient({
   const [employeeCode, setEmployeeCode] = useState(selected?.employee_code || '');
   const [hireDate, setHireDate] = useState(selected?.hire_date || '');
   const [terminalId, setTerminalId] = useState(selected?.terminal_id || '');
+  const [bulkTerminalId, setBulkTerminalId] = useState<string>('all');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -77,7 +78,12 @@ export function DriversManagerClient({
   }
 
   async function runAction(
-    action: 'update_details' | 'disable_access' | 'reactivate_access' | 'assign_onboarding'
+    action:
+      | 'update_details'
+      | 'disable_access'
+      | 'reactivate_access'
+      | 'assign_onboarding'
+      | 'assign_systems_orientation'
   ) {
     if (!selected) return;
     if (action === 'disable_access' && reason.trim().length < 3) {
@@ -104,13 +110,39 @@ export function DriversManagerClient({
         action === 'disable_access'
           ? 'Driver portal access disabled & active sessions revoked.'
           : action === 'assign_onboarding'
-          ? `Assigned ${json.modulesAssigned ?? 0} onboarding module(s). ${json.emailNotice || ''}`
-          : 'Driver record updated.'
+            ? `Assigned ${json.modulesAssigned ?? 0} onboarding module(s). ${json.emailNotice || ''}`
+            : action === 'assign_systems_orientation'
+              ? `Assigned ${json.assignedRowsCount ?? 0} new system lesson(s) (${json.skippedExistingCount ?? 0} already assigned).`
+              : 'Driver record updated.'
       );
       setReason('');
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Request failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runBulkAssignSystemsOrientation() {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/admin/drivers', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'bulk_assign_systems_orientation',
+          terminalId: bulkTerminalId === 'all' ? null : bulkTerminalId,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Bulk systems orientation assignment failed.');
+      toast.success(
+        `Bulk assignment complete: ${json.assignedRowsCount ?? 0} lesson assignment(s) created across ${json.eligibleDriversCount ?? 0} active driver(s).`
+      );
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Bulk assignment failed.');
     } finally {
       setBusy(false);
     }
@@ -128,7 +160,46 @@ export function DriversManagerClient({
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-12">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border border-[#DDD9CF] bg-[#FFFFFF] p-4">
+        <div>
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
+            Bulk Assign Systems Orientation by Terminal
+          </h2>
+          <p className="mt-0.5 text-xs text-[#5C586E]">
+            Creates missing orientation assignments for every approved lesson matching each active
+            driver&apos;s terminal without modifying existing progress.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Bulk assign systems orientation terminal scope"
+            value={bulkTerminalId}
+            onChange={(e) => setBulkTerminalId(e.target.value)}
+            className="min-h-[38px] border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-1.5 text-xs text-[#0E0B1F]"
+          >
+            <option value="all">All Active Terminals</option>
+            {terminals
+              .filter((t) => t.is_active)
+              .map((t) => (
+                <option key={t.id} value={t.id}>
+                  Terminal {t.code} — {t.city}
+                </option>
+              ))}
+          </select>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={runBulkAssignSystemsOrientation}
+            className="inline-flex min-h-[38px] items-center gap-2 bg-[#200C78] px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#F7F6F2] hover:bg-[#160755] disabled:opacity-60"
+          >
+            <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Assign by terminal</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-5 border border-[#DDD9CF] bg-[#FFFFFF]">
         <div className="space-y-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
@@ -284,6 +355,16 @@ export function DriversManagerClient({
               <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Assign All 6 Onboarding Modules</span>
             </button>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => runAction('assign_systems_orientation')}
+              className="inline-flex min-h-[40px] items-center gap-2 border border-[#200C78] bg-[#FFFFFF] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#200C78] hover:bg-[#F7F6F2] disabled:opacity-60"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Assign systems orientation</span>
+            </button>
           </div>
 
           <div className="border-t border-[#DDD9CF] pt-4 space-y-3">
@@ -327,6 +408,7 @@ export function DriversManagerClient({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

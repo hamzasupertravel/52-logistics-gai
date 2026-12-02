@@ -195,7 +195,17 @@ function createHarnessState() {
         ],
       },
     ],
-    progress: [] as Array<Record<string, unknown>>,
+    progress: [
+      {
+        id: '77770000-7777-4777-8777-000000000001',
+        driver_id: DRIVER_170_ID,
+        system_lesson_id: '44440001-4444-4444-8444-444444444001',
+        lesson_version: 1,
+        status: 'not_started',
+        links_opened: [],
+        due_at: '2026-04-08T12:00:00Z',
+      },
+    ] as Array<Record<string, unknown>>,
     quizAttempts: [] as Array<Record<string, unknown>>,
     auditLogs: [] as Array<Record<string, unknown>>,
   };
@@ -634,12 +644,13 @@ test('quiz unlock rules, attempt limits, and no-answer-leak enforcement', async 
 
 test('version bump creates new not_started row while keeping old progress row intact', async () => {
   const state = createHarnessState();
-  state.progress.push({
-    id: '77770000-7777-4777-8777-000000000001',
-    driver_id: DRIVER_170_ID,
-    system_lesson_id: state.lessons[0].id,
-    lesson_version: 1,
-    status: 'complete',
+  state.progress = [
+    {
+      id: '77770000-7777-4777-8777-000000000001',
+      driver_id: DRIVER_170_ID,
+      system_lesson_id: state.lessons[0].id,
+      lesson_version: 1,
+      status: 'complete',
     links_opened: ['ios'],
     content_reviewed_at: '2026-04-01T10:00:00Z',
     driver_confirmed_access_at: '2026-04-01T10:05:00Z',
@@ -653,7 +664,7 @@ test('version bump creates new not_started row while keeping old progress row in
     due_at: '2026-04-08T10:10:00Z',
     expires_at: null,
     reset_reason: null,
-  });
+  }];
   // Bump lesson version to 2
   state.lessons[0].version_number = 2;
 
@@ -745,6 +756,48 @@ test('draft/restricted visibility returns 404 for drivers, while admin/content_m
       (req) => getLesson(req, { params: Promise.resolve({ slug: 'gate-restricted' }) })
     );
     assert.equal(d176Res.status, 404);
+  } finally {
+    restore();
+  }
+});
+
+test('unassigned driver receives 404 on lesson detail, event, and quiz until assigned', async () => {
+  const state = createHarnessState();
+  const restore = installFetchMock(state);
+  try {
+    // DRIVER_176_ID is an active driver but has no assignment row for Motive
+    const detailRes = await runApi(
+      '/api/portal/systems/[slug]/lesson',
+      'GET',
+      'https://staging.52logistics.test/api/portal/systems/motive/lesson',
+      DRIVER_176_ID,
+      'd176@52logisticsinc.com',
+      undefined,
+      (req) => getLesson(req, { params: Promise.resolve({ slug: 'motive' }) })
+    );
+    assert.equal(detailRes.status, 404);
+
+    const eventRes = await runApi(
+      '/api/portal/systems/[slug]/lesson/event',
+      'POST',
+      'https://staging.52logistics.test/api/portal/systems/motive/lesson/event',
+      DRIVER_176_ID,
+      'd176@52logisticsinc.com',
+      { event: 'opened' },
+      (req) => postEvent(req, { params: Promise.resolve({ slug: 'motive' }) })
+    );
+    assert.equal(eventRes.status, 404);
+
+    const quizRes = await runApi(
+      '/api/portal/systems/[slug]/lesson/quiz',
+      'POST',
+      'https://staging.52logistics.test/api/portal/systems/motive/lesson/quiz',
+      DRIVER_176_ID,
+      'd176@52logisticsinc.com',
+      { answers: { q1: 1 } },
+      (req) => postQuiz(req, { params: Promise.resolve({ slug: 'motive' }) })
+    );
+    assert.equal(quizRes.status, 404);
   } finally {
     restore();
   }

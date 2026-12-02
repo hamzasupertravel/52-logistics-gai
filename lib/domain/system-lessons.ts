@@ -42,6 +42,25 @@ export const COMPLETION_EVIDENCE_LABELS: Record<CompletionEvidenceType, string> 
   checklist_only: 'Review & Access Confirmation Checklist',
 };
 
+export const SYSTEM_LESSON_SOURCE_VALUES = [
+  'official_provider_instruction',
+  'company_requirement',
+  'restricted_fedex_terminal',
+  'troubleshooting_escalation',
+] as const;
+
+export type SystemLessonSourceValue = (typeof SYSTEM_LESSON_SOURCE_VALUES)[number];
+
+export const SYSTEM_LESSON_SOURCE_LABELS: Record<SystemLessonSourceValue, string> = {
+  official_provider_instruction: 'Official provider instruction',
+  company_requirement: '52 Logistics requirement',
+  restricted_fedex_terminal: 'FedEx/terminal-restricted instruction',
+  troubleshooting_escalation: 'Troubleshooting and escalation',
+};
+
+export const RESTRICTED_SYSTEM_BANNER_TEXT =
+  'Restricted: only for approved, assigned, active drivers; excluded from search, email and downloads.';
+
 export const SOURCE_LABELS = [
   'Official provider instruction',
   '52 Logistics requirement',
@@ -59,6 +78,7 @@ const SOURCE_LABEL_ALIASES: Record<string, (typeof SOURCE_LABELS)[number]> = {
   '52 logistics requirement': '52 Logistics requirement',
   fedex_restricted: 'FedEx/terminal-restricted instruction',
   fedex_terminal_restricted: 'FedEx/terminal-restricted instruction',
+  restricted_fedex_terminal: 'FedEx/terminal-restricted instruction',
   'fedex/terminal-restricted instruction': 'FedEx/terminal-restricted instruction',
   troubleshooting_escalation: 'Troubleshooting and escalation',
   troubleshooting_and_escalation: 'Troubleshooting and escalation',
@@ -70,6 +90,107 @@ export function formatSourceLabel(raw: string | null | undefined): string {
   if (!trimmed) return 'Official provider instruction';
   const normalized = trimmed.toLowerCase();
   return SOURCE_LABEL_ALIASES[normalized] ?? trimmed;
+}
+
+const CANONICAL_SOURCE_VALUE_BY_LABEL: Record<(typeof SOURCE_LABELS)[number], SystemLessonSourceValue> = {
+  'Official provider instruction': 'official_provider_instruction',
+  '52 Logistics requirement': 'company_requirement',
+  'FedEx/terminal-restricted instruction': 'restricted_fedex_terminal',
+  'Troubleshooting and escalation': 'troubleshooting_escalation',
+};
+
+export function normalizeSystemLessonSourceValue(
+  raw: string | null | undefined
+): SystemLessonSourceValue {
+  const trimmed = (raw ?? '').trim();
+  if ((SYSTEM_LESSON_SOURCE_VALUES as readonly string[]).includes(trimmed)) {
+    return trimmed as SystemLessonSourceValue;
+  }
+  const formatted = formatSourceLabel(trimmed) as (typeof SOURCE_LABELS)[number];
+  return CANONICAL_SOURCE_VALUE_BY_LABEL[formatted] ?? 'official_provider_instruction';
+}
+
+export interface SystemLessonQuizQuestionInput {
+  id: string;
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+}
+
+export function getSystemLessonApprovalUnmetRequirements(
+  lesson: Pick<
+    SystemLessonRecord,
+    | 'owner_id'
+    | 'backup_owner_id'
+    | 'source_url'
+    | 'source_title'
+    | 'effective_date'
+    | 'written_steps_markdown'
+    | 'completion_evidence'
+  >,
+  quizQuestions: readonly SystemLessonQuizQuestionInput[]
+): string[] {
+  const unmet: string[] = [];
+  if (!lesson.owner_id || !lesson.owner_id.trim()) {
+    unmet.push('An owner must be assigned.');
+  }
+  if (!lesson.backup_owner_id || !lesson.backup_owner_id.trim()) {
+    unmet.push('A backup owner must be assigned.');
+  }
+  if (!(lesson.source_url && lesson.source_url.trim()) && !(lesson.source_title && lesson.source_title.trim())) {
+    unmet.push('A source URL or source title is required.');
+  }
+  if (!lesson.effective_date || !lesson.effective_date.trim()) {
+    unmet.push('An effective date is required.');
+  }
+  if (/content\s+pending/i.test(lesson.written_steps_markdown || '')) {
+    unmet.push('Written steps cannot contain "Content pending".');
+  }
+  if (lessonRequiresQuiz(lesson.completion_evidence) && quizQuestions.length < 1) {
+    unmet.push('At least one quiz question is required when completion evidence uses a quiz.');
+  }
+  return unmet;
+}
+
+function normalizeQuizQuestionsForDiff(
+  questions: readonly SystemLessonQuizQuestionInput[]
+): string {
+  return JSON.stringify(
+    questions.map((q) => ({
+      id: q.id.trim(),
+      prompt: q.prompt.trim(),
+      options: q.options.map((o) => o.trim()),
+      correctIndex: q.correctIndex,
+    }))
+  );
+}
+
+export function shouldBumpSystemLessonVersion(params: {
+  existingLesson: Pick<
+    SystemLessonRecord,
+    'approval_state' | 'written_steps_markdown' | 'troubleshooting_markdown' | 'version_number'
+  > | null;
+  incomingWrittenSteps: string;
+  incomingTroubleshooting: string;
+  existingQuizQuestions: readonly SystemLessonQuizQuestionInput[];
+  incomingQuizQuestions: readonly SystemLessonQuizQuestionInput[];
+}): boolean {
+  const { existingLesson } = params;
+  if (!existingLesson || existingLesson.approval_state !== 'approved') {
+    return false;
+  }
+
+  const stepsChanged =
+    (existingLesson.written_steps_markdown || '').trim() !==
+    (params.incomingWrittenSteps || '').trim();
+  const troubleshootingChanged =
+    (existingLesson.troubleshooting_markdown || '').trim() !==
+    (params.incomingTroubleshooting || '').trim();
+  const quizChanged =
+    normalizeQuizQuestionsForDiff(params.existingQuizQuestions) !==
+    normalizeQuizQuestionsForDiff(params.incomingQuizQuestions);
+
+  return stepsChanged || troubleshootingChanged || quizChanged;
 }
 
 export interface SystemLessonRecord {
@@ -114,6 +235,7 @@ export interface SystemLessonProgressRecord {
   system_lesson_id: string;
   lesson_version: number;
   status: SystemLessonStatus;
+  started_at?: string | null;
   links_opened: string[];
   content_reviewed_at: string | null;
   driver_confirmed_access_at: string | null;
@@ -127,6 +249,106 @@ export interface SystemLessonProgressRecord {
   due_at: string | null;
   expires_at: string | null;
   reset_reason: string | null;
+}
+
+export function resolveEffectiveLessonStatus(
+  progress: Pick<SystemLessonProgressRecord, 'status' | 'expires_at'> | null | undefined,
+  now: Date = new Date()
+): SystemLessonStatus {
+  if (!progress) return 'not_started';
+  if (
+    progress.status === 'complete' &&
+    progress.expires_at &&
+    new Date(progress.expires_at).getTime() <= now.getTime()
+  ) {
+    return 'expired';
+  }
+  return progress.status;
+}
+
+export function mapSystemLessonRow(raw: Record<string, unknown>): SystemLessonRecord {
+  const evidenceRaw = String(raw.completion_evidence || 'quiz');
+  const completionEvidence: CompletionEvidenceType = (
+    COMPLETION_EVIDENCE_TYPES as readonly string[]
+  ).includes(evidenceRaw)
+    ? (evidenceRaw as CompletionEvidenceType)
+    : 'quiz';
+
+  return {
+    id: String(raw.id),
+    system_resource_id: String(raw.system_resource_id),
+    audience: String(raw.audience ?? ''),
+    device_requirements: String(raw.device_requirements ?? ''),
+    estimated_minutes:
+      typeof raw.estimated_minutes === 'number' ? raw.estimated_minutes : null,
+    prerequisites: String(raw.prerequisites ?? ''),
+    help_contact: String(raw.help_contact ?? ''),
+    privacy_notice: String(raw.privacy_notice ?? ''),
+    written_steps_markdown: String(raw.written_steps_markdown ?? ''),
+    visual_walkthrough_url: (raw.visual_walkthrough_url as string | null) ?? null,
+    visual_transcript_markdown: String(raw.visual_transcript_markdown ?? ''),
+    troubleshooting_markdown: String(raw.troubleshooting_markdown ?? ''),
+    before_operate_markdown: String(raw.before_operate_markdown ?? ''),
+    parked_use_warning: String(raw.parked_use_warning ?? ''),
+    source_label: String(raw.source_label ?? 'Official provider instruction'),
+    source_title: String(raw.source_title ?? ''),
+    source_url: (raw.source_url as string | null) ?? null,
+    source_publisher: String(raw.source_publisher ?? ''),
+    source_checked_at: (raw.source_checked_at as string | null) ?? null,
+    company_policy_overlay: String(raw.company_policy_overlay ?? ''),
+    owner_id: (raw.owner_id as string | null) ?? null,
+    backup_owner_id: (raw.backup_owner_id as string | null) ?? null,
+    effective_date: (raw.effective_date as string | null) ?? null,
+    change_summary: String(raw.change_summary ?? ''),
+    completion_evidence: completionEvidence,
+    passing_score: Number(raw.passing_score ?? 80) || 80,
+    max_attempts: Number(raw.max_attempts ?? 5) || 5,
+    due_days: typeof raw.due_days === 'number' ? raw.due_days : null,
+    renewal_days: typeof raw.renewal_days === 'number' ? raw.renewal_days : null,
+    is_restricted: Boolean(raw.is_restricted),
+    terminal_ids: Array.isArray(raw.terminal_ids)
+      ? raw.terminal_ids.map((id) => String(id))
+      : [],
+    approval_state: String(raw.approval_state ?? 'draft'),
+    version_number: Number(raw.version_number ?? 1) || 1,
+  };
+}
+
+export function mapSystemLessonProgressRow(
+  raw: Record<string, unknown>
+): SystemLessonProgressRecord {
+  const statusRaw = String(raw.status || 'not_started');
+  const status: SystemLessonStatus = (SYSTEM_LESSON_STATUSES as readonly string[]).includes(
+    statusRaw
+  )
+    ? (statusRaw as SystemLessonStatus)
+    : 'not_started';
+
+  return {
+    id: raw.id ? String(raw.id) : undefined,
+    driver_id: String(raw.driver_id),
+    system_lesson_id: String(raw.system_lesson_id),
+    lesson_version: Number(raw.lesson_version ?? 1) || 1,
+    status,
+    started_at: (raw.started_at as string | null) ?? null,
+    links_opened: Array.isArray(raw.links_opened)
+      ? raw.links_opened.map((x) => String(x))
+      : [],
+    content_reviewed_at: (raw.content_reviewed_at as string | null) ?? null,
+    driver_confirmed_access_at:
+      (raw.driver_confirmed_access_at as string | null) ?? null,
+    quiz_attempts_used: Number(raw.quiz_attempts_used ?? 0) || 0,
+    quiz_passed_at: (raw.quiz_passed_at as string | null) ?? null,
+    vendor_evidence_confirmed_at:
+      (raw.vendor_evidence_confirmed_at as string | null) ?? null,
+    practical_verified_by: (raw.practical_verified_by as string | null) ?? null,
+    practical_verified_at: (raw.practical_verified_at as string | null) ?? null,
+    practical_notes: (raw.practical_notes as string | null) ?? null,
+    completed_at: (raw.completed_at as string | null) ?? null,
+    due_at: (raw.due_at as string | null) ?? null,
+    expires_at: (raw.expires_at as string | null) ?? null,
+    reset_reason: (raw.reset_reason as string | null) ?? null,
+  };
 }
 
 export interface DriverVisibilityContext {

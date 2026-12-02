@@ -17,11 +17,36 @@ export default async function AdminSystemsPage() {
   let resources: AdminSystemResourceRow[] = [];
   let terminals: TerminalSummary[] = [];
   if (admin) {
-    const [{ data }, terminalRows] = await Promise.all([
+    const [{ data }, { data: lessonRows }, terminalRows] = await Promise.all([
       admin.from('system_resources').select('*').order('sort_order', { ascending: true }),
+      admin
+        .from('system_lessons')
+        .select('system_resource_id, version_number, approval_state, source_url, visual_walkthrough_url'),
       listAllTerminalsForAdmin(admin),
     ]);
-    resources = (data as AdminSystemResourceRow[] | null) ?? [];
+
+    const lessonBySysId = new Map<
+      string,
+      {
+        version_number: number;
+        approval_state: string;
+        source_url: string | null;
+        visual_walkthrough_url: string | null;
+      }
+    >();
+    for (const l of lessonRows ?? []) {
+      lessonBySysId.set(String(l.system_resource_id), {
+        version_number: Number(l.version_number ?? 1),
+        approval_state: String(l.approval_state ?? 'draft'),
+        source_url: (l.source_url as string | null) ?? null,
+        visual_walkthrough_url: (l.visual_walkthrough_url as string | null) ?? null,
+      });
+    }
+
+    resources = ((data as AdminSystemResourceRow[] | null) ?? []).map((r) => ({
+      ...r,
+      lessonSummary: lessonBySysId.get(r.id) ?? null,
+    }));
     terminals = terminalRows as TerminalSummary[];
   }
 
@@ -34,16 +59,24 @@ export default async function AdminSystemsPage() {
           </h1>
           <p className="mt-1 text-sm text-[#5C586E]">
             Configure Motive, Whip Around, MyFleetAI, Trip Buddy, FedEx AVR, and Terminal Gate
-            Access. Restricted procedures remain invisible to public routes and emails.
+            Access, edit guided orientation lessons and quizzes, and test external links.
           </p>
         </div>
         {session.role === 'admin' && (
-          <Link
-            href="/admin/systems/verification"
-            className="inline-flex min-h-[40px] items-center bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2] hover:bg-[#160755]"
-          >
-            Practical Verification Queue
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/admin/systems/progress"
+              className="inline-flex min-h-[40px] items-center border border-[#200C78] bg-[#FFFFFF] px-4 py-2 text-xs font-bold uppercase text-[#200C78] hover:bg-[#F7F6F2]"
+            >
+              Systems Progress Board
+            </Link>
+            <Link
+              href="/admin/systems/verification"
+              className="inline-flex min-h-[40px] items-center bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2] hover:bg-[#160755]"
+            >
+              Practical Verification Queue
+            </Link>
+          </div>
         )}
       </div>
 

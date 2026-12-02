@@ -36,6 +36,8 @@ export interface LaunchChecklistSnapshot {
     totalSafetyTopics: number;
     requiredSystemsCount: number;
     requiredSystemsApprovedAndTested: number;
+    approvedSystemsWithLinksCount?: number;
+    approvedSystemsTestedWithin30Days?: number;
     tripBuddyApproved: boolean;
     avrApproved: boolean;
     gateAccessApproved: boolean;
@@ -281,6 +283,22 @@ export function evaluateAllLaunchGates(snapshot: LaunchChecklistSnapshot): {
       detail: `${snapshot.counts.requiredSystemsApprovedAndTested}/${snapshot.counts.requiredSystemsCount} required systems approved with passing link checks.`,
       href: '/admin/systems',
       actionLabel: 'Apps & Systems',
+    },
+    {
+      id: 'approved_system_links_30d',
+      title: 'All approved system links tested within 30 days',
+      category: 'driver_operations',
+      status:
+        (snapshot.counts.approvedSystemsWithLinksCount ?? 0) > 0 &&
+        (snapshot.counts.approvedSystemsTestedWithin30Days ?? 0) >=
+          (snapshot.counts.approvedSystemsWithLinksCount ?? 0)
+          ? 'pass'
+          : 'pending',
+      detail: `${snapshot.counts.approvedSystemsTestedWithin30Days ?? 0}/${
+        snapshot.counts.approvedSystemsWithLinksCount ?? 0
+      } approved systems with external links passed link verification within the last 30 days.`,
+      href: '/admin/systems',
+      actionLabel: 'Test System Links',
     },
     {
       id: 'trip_buddy_avr_gate',

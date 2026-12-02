@@ -5,11 +5,21 @@ import {
   type AnnouncementPriority,
   type ApprovalStatus,
   type MeetingDriverState,
+  type Module3CompletionEvaluation,
+  type Module3SystemChecklistItem,
   type ModuleProgressStatus,
   type QuizQuestionDriver,
+  evaluateModule3Completion,
   evaluateModuleEligibility,
   sanitizeQuizForDriver,
 } from '@/lib/portal/academy';
+import {
+  lessonVisibleToDriver,
+  mapSystemLessonProgressRow,
+  mapSystemLessonRow,
+  resolveEffectiveLessonStatus,
+  type SystemLessonProgressRecord,
+} from '@/lib/domain/system-lessons';
 import { resolveTerminalName, terminalApplies } from '@/lib/domain/terminals';
 
 export interface DriverRecord {
@@ -71,6 +81,124 @@ export interface PortalModuleOverview {
   } | null;
   dueDate: string | null;
   eligibility: ReturnType<typeof evaluateModuleEligibility>;
+  module3Checklist?: Module3SystemChecklistItem[];
+  module3Evaluation?: Module3CompletionEvaluation | null;
+}
+
+export function isModuleEffectivelyCompleted(
+  mod: Pick<PortalModuleOverview, 'module_number' | 'progress' | 'module3Evaluation'>
+): boolean {
+  if (mod.module_number === 3 && mod.module3Evaluation) {
+    return mod.module3Evaluation.allComplete && !mod.module3Evaluation.hasExpired;
+  }
+  return mod.progress?.status === 'completed' || mod.progress?.status === 'verified';
+}
+
+export async function getModule3SystemLessonsChecklist(
+  admin: NonNullable<ReturnType<typeof createSupabaseAdminClient>>,
+  driver: { id: string; terminal_id: string | null; disabled_at: string | null },
+  accountStatus: string | null | undefined,
+  now: Date = new Date()
+): Promise<{
+  items: Module3SystemChecklistItem[];
+  evaluation: Module3CompletionEvaluation;
+}> {
+  const { data: rawProgressRows } = await admin
+    .from('system_lesson_progress')
+    .select('*')
+    .eq('driver_id', driver.id);
+
+  const progressRows = (rawProgressRows ?? []).map((row) =>
+    mapSystemLessonProgressRow(row as Record<string, unknown>)
+  );
+
+  if (progressRows.length === 0) {
+    return { items: [], evaluation: evaluateModule3Completion([]) };
+  }
+
+  const assignedLessonIds = Array.from(new Set(progressRows.map((p) => p.system_lesson_id)));
+  const { data: rawLessons } = await admin
+    .from('system_lessons')
+    .select('*')
+    .in('id', assignedLessonIds);
+
+  const lessons = (rawLessons ?? []).map((row) =>
+    mapSystemLessonRow(row as Record<string, unknown>)
+  );
+
+  if (lessons.length === 0) {
+    return { items: [], evaluation: evaluateModule3Completion([]) };
+  }
+
+  const systemIds = Array.from(new Set(lessons.map((l) => l.system_resource_id)));
+  const { data: rawSystems } = await admin
+    .from('system_resources')
+    .select('id, slug, name, sort_order, is_restricted, owner_approved, terminal_ids')
+    .in('id', systemIds);
+
+  const systemById = new Map<
+    string,
+    Pick<
+      PortalSystemResource,
+      'id' | 'slug' | 'name' | 'sort_order' | 'is_restricted' | 'owner_approved' | 'terminal_ids'
+    >
+  >();
+  for (const s of rawSystems ?? []) {
+    systemById.set(
+      String(s.id),
+      s as Pick<
+        PortalSystemResource,
+        'id' | 'slug' | 'name' | 'sort_order' | 'is_restricted' | 'owner_approved' | 'terminal_ids'
+      >
+    );
+  }
+
+  const progressByLessonVersion = new Map<string, SystemLessonProgressRecord>();
+  for (const p of progressRows) {
+    progressByLessonVersion.set(`${p.system_lesson_id}:${p.lesson_version}`, p);
+  }
+
+  const paired: Array<{ sortOrder: number; item: Module3SystemChecklistItem }> = [];
+  for (const lesson of lessons) {
+    const sys = systemById.get(lesson.system_resource_id);
+    if (!sys) continue;
+    const visible = lessonVisibleToDriver(
+      lesson,
+      {
+        id: driver.id,
+        terminal_id: driver.terminal_id,
+        disabled_at: driver.disabled_at,
+        account_status: accountStatus ?? 'active',
+      },
+      sys
+    );
+    if (!visible) continue;
+
+    const currentProg = progressByLessonVersion.get(`${lesson.id}:${lesson.version_number}`);
+    const status = resolveEffectiveLessonStatus(currentProg, now);
+    paired.push({
+      sortOrder: sys.sort_order ?? 999,
+      item: {
+        systemResourceId: sys.id,
+        slug: sys.slug,
+        name: sys.name,
+        lessonId: lesson.id,
+        versionNumber: lesson.version_number,
+        status,
+        dueAt: currentProg?.due_at ?? null,
+        expiresAt: currentProg?.expires_at ?? null,
+      },
+    });
+  }
+
+  paired.sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.item.name.localeCompare(b.item.name)
+  );
+  const items = paired.map((entry) => entry.item);
+  return {
+    items,
+    evaluation: evaluateModule3Completion(items),
+  };
 }
 
 export interface PortalSystemResource {
@@ -356,6 +484,12 @@ export async function getAcademyOverviewData(session: SessionContext): Promise<{
     isDriverViewer ? terminalApplies(mod.terminal_ids as string[] | null, driverRecord?.terminal_id) : true
   );
 
+  const module3Row = visibleRawModules.find((m) => m.module_number === 3) ?? null;
+  const module3Data =
+    isDriverViewer && driverRecord && module3Row
+      ? await getModule3SystemLessonsChecklist(admin, driverRecord, session.accountStatus)
+      : null;
+
   const modules: PortalModuleOverview[] = visibleRawModules.map((mod) => {
     const currentVersion = mod.current_version_id
       ? versionMap.get(mod.current_version_id) ?? null
@@ -369,13 +503,21 @@ export async function getAcademyOverviewData(session: SessionContext): Promise<{
     const prereqId = prereqApplies ? rawPrereqId : null;
     const prereqProgress = prereqId ? progressMap.get(prereqId) ?? null : null;
 
+    let effectivePrereqStatus: ModuleProgressStatus | null = prereqProgress?.status ?? null;
+    if (prereqId && module3Row && prereqId === module3Row.id && module3Data) {
+      effectivePrereqStatus =
+        module3Data.evaluation.allComplete && !module3Data.evaluation.hasExpired
+          ? 'completed'
+          : 'in_progress';
+    }
+
     const eligibility = evaluateModuleEligibility({
       moduleApprovalState: mod.approval_state,
       currentVersionId: mod.current_version_id,
       versionApprovalState: currentVersion?.approval_state ?? null,
       prerequisiteModuleId: prereqId,
       prerequisiteTitle: prereqId ? moduleTitleMap.get(prereqId) ?? null : null,
-      prerequisiteStatus: prereqProgress?.status ?? null,
+      prerequisiteStatus: effectivePrereqStatus,
       isDriverAccount: Boolean(driverRecord),
     });
 
@@ -394,6 +536,8 @@ export async function getAcademyOverviewData(session: SessionContext): Promise<{
       progress,
       dueDate: dueDateMap.get(mod.id) ?? null,
       eligibility,
+      module3Checklist: mod.module_number === 3 ? (module3Data?.items ?? []) : undefined,
+      module3Evaluation: mod.module_number === 3 ? (module3Data?.evaluation ?? null) : null,
     };
   });
 
@@ -1073,9 +1217,7 @@ export async function getPortalDashboardData(session: SessionContext) {
   ]);
 
   const approvedModules = academy.modules.filter((m) => m.approval_state === 'approved');
-  const completedModules = academy.modules.filter(
-    (m) => m.progress?.status === 'completed' || m.progress?.status === 'verified'
-  );
+  const completedModules = academy.modules.filter((m) => isModuleEffectivelyCompleted(m));
   const verifiedModules = academy.modules.filter((m) => m.progress?.status === 'verified');
 
   const pendingHandbookAction =

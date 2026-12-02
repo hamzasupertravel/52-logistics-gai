@@ -11,7 +11,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { getCurrentSessionContext } from '@/lib/auth/guards';
-import { getPortalDashboardData } from '@/lib/portal/data';
+import { getPortalDashboardData, isModuleEffectivelyCompleted } from '@/lib/portal/data';
 import {
   ANNOUNCEMENT_CATEGORY_LABELS,
   MEETING_STATE_LABELS,
@@ -129,6 +129,20 @@ export default async function PortalHomePage() {
           <div className="divide-y divide-[#DDD9CF]">
             {academy.modules.map((mod) => {
               const status = mod.progress?.status ?? 'not_started';
+              const isDone = isModuleEffectivelyCompleted(mod);
+              const isExpired =
+                mod.module_number === 3 && Boolean(mod.module3Evaluation?.hasExpired);
+              const statusLabel =
+                mod.approval_state !== 'approved'
+                  ? 'Pending Approval'
+                  : isExpired
+                    ? 'Renewal needed'
+                    : isDone
+                      ? 'Completed'
+                      : mod.module_number === 3 && mod.module3Evaluation
+                        ? mod.module3Evaluation.statusLabel
+                        : MODULE_STATUS_LABELS[status];
+
               return (
                 <div
                   key={mod.id}
@@ -139,16 +153,22 @@ export default async function PortalHomePage() {
                     <p className="truncate text-xs text-[#5C586E]">{mod.objective}</p>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    <span className="font-mono text-xs text-[#5C586E]">
-                      {mod.approval_state !== 'approved'
-                        ? 'Pending Approval'
-                        : MODULE_STATUS_LABELS[status]}
+                    <span
+                      className={`font-mono text-xs ${
+                        isDone
+                          ? 'font-semibold text-[#15803D]'
+                          : isExpired
+                            ? 'font-semibold text-[#B91C1C]'
+                            : 'text-[#5C586E]'
+                      }`}
+                    >
+                      {statusLabel}
                     </span>
                     <Link
                       href={`/portal/academy/${mod.slug}`}
                       className="inline-flex min-h-[36px] items-center gap-1 border border-[#DDD9CF] px-3 py-1 text-xs font-semibold text-[#0E0B1F] hover:border-[#200C78]"
                     >
-                      <span>Open</span>
+                      <span>{isDone ? 'Review' : 'Open'}</span>
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
                   </div>

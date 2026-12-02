@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { containsForbiddenLocation } from '@/lib/domain/rules';
+import {
+  COMPLETION_EVIDENCE_TYPES,
+  SYSTEM_LESSON_SOURCE_VALUES,
+} from '@/lib/domain/system-lessons';
 
 export const APPROVAL_STATUS_VALUES = [
   'draft',
@@ -173,8 +177,15 @@ export const adminJobMutationSchema = z.object({
 });
 
 export const adminDriverUpdateSchema = z.object({
-  driverId: z.string().uuid(),
-  action: z.enum(['update_details', 'disable_access', 'reactivate_access', 'assign_onboarding']),
+  driverId: z.string().uuid().optional(),
+  action: z.enum([
+    'update_details',
+    'disable_access',
+    'reactivate_access',
+    'assign_onboarding',
+    'assign_systems_orientation',
+    'bulk_assign_systems_orientation',
+  ]),
   employeeCode: z.string().trim().max(40).optional().nullable(),
   hireDate: z
     .string()
@@ -300,6 +311,93 @@ export const adminSystemResourceSchema = z.object({
   ownerApproved: z.boolean().default(false),
   sortOrder: z.coerce.number().int().min(0).max(100).default(0),
   terminalIds: z.array(z.string().uuid()).default([]),
+});
+
+const optionalDateStringSchema = z
+  .string()
+  .trim()
+  .optional()
+  .nullable()
+  .transform((val) => (val && val.length > 0 ? val : null))
+  .refine((val) => val === null || /^\d{4}-\d{2}-\d{2}$/.test(val), {
+    message: 'Dates must use YYYY-MM-DD format.',
+  });
+
+const systemLessonQuizQuestionSchema = z
+  .object({
+    id: z.string().trim().min(1).max(60),
+    prompt: z.string().trim().min(3, 'Question prompt must be at least 3 characters.').max(600),
+    options: z.array(z.string().trim().min(1, 'Answer options cannot be blank.').max(300)).min(2).max(6),
+    correctIndex: z.coerce.number().int().min(0).max(5),
+  })
+  .superRefine((q, ctx) => {
+    if (q.correctIndex >= q.options.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['correctIndex'],
+        message: 'Selected correct option is out of range for this question.',
+      });
+    }
+  });
+
+export const adminSystemLessonSchema = z.object({
+  audience: z.string().trim().max(400).default(''),
+  deviceRequirements: z.string().trim().max(600).default(''),
+  estimatedMinutes: z
+    .union([z.coerce.number().int().min(1).max(600), z.null(), z.literal('')])
+    .optional()
+    .transform((val) => (val === '' || val === undefined ? null : val)),
+  prerequisites: z.string().trim().max(1000).default(''),
+  helpContact: z.string().trim().max(400).default(''),
+  privacyNotice: z.string().trim().max(2000).default(''),
+  writtenStepsMarkdown: z.string().trim().max(40_000).default(''),
+  visualWalkthroughUrl: optionalHttpsUrlSchema,
+  visualTranscriptMarkdown: z.string().trim().max(20_000).default(''),
+  troubleshootingMarkdown: z.string().trim().max(20_000).default(''),
+  beforeOperateMarkdown: z.string().trim().max(20_000).default(''),
+  parkedUseWarning: z.string().trim().max(1000).default(''),
+  sourceLabel: z.enum(SYSTEM_LESSON_SOURCE_VALUES).default('official_provider_instruction'),
+  sourceTitle: z.string().trim().max(300).default(''),
+  sourceUrl: optionalHttpsUrlSchema,
+  sourcePublisher: z.string().trim().max(200).default(''),
+  sourceCheckedAt: optionalDateStringSchema,
+  companyPolicyOverlay: z.string().trim().max(4000).default(''),
+  ownerId: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((val) => (val && val.length > 0 ? val : null))
+    .refine((val) => val === null || z.string().uuid().safeParse(val).success, {
+      message: 'Owner selection must be a valid user.',
+    }),
+  backupOwnerId: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((val) => (val && val.length > 0 ? val : null))
+    .refine((val) => val === null || z.string().uuid().safeParse(val).success, {
+      message: 'Backup owner selection must be a valid user.',
+    }),
+  effectiveDate: optionalDateStringSchema,
+  changeSummary: z.string().trim().max(1000).default(''),
+  completionEvidence: z.enum(COMPLETION_EVIDENCE_TYPES).default('quiz'),
+  passingScore: z.coerce.number().int().min(1).max(100).default(80),
+  maxAttempts: z.coerce.number().int().min(1).max(20).default(5),
+  dueDays: z
+    .union([z.coerce.number().int().min(1).max(365), z.null(), z.literal('')])
+    .optional()
+    .transform((val) => (val === '' || val === undefined ? null : val)),
+  renewalDays: z
+    .union([z.coerce.number().int().min(1).max(3650), z.null(), z.literal('')])
+    .optional()
+    .transform((val) => (val === '' || val === undefined ? null : val)),
+  isRestricted: z.boolean().default(false),
+  terminalIds: z.array(z.string().uuid()).default([]),
+  approvalState: z.enum(APPROVAL_STATUS_VALUES).default('draft'),
+  quizTitle: z.string().trim().max(160).default('Knowledge Check'),
+  quizQuestions: z.array(systemLessonQuizQuestionSchema).max(30).default([]),
 });
 
 export const adminSafetyResourceSchema = z.object({

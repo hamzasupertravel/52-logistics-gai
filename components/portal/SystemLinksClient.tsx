@@ -57,11 +57,15 @@ export function SystemLinksClient({
             ? `Preview Lesson (${lessonSummary.approvalState})`
             : lessonSummary.status === 'complete'
               ? 'Review Lesson'
-              : lessonSummary.status === 'in_progress' ||
-                  lessonSummary.status === 'awaiting_practical' ||
-                  lessonSummary.status === 'failed'
-                ? 'Continue Lesson'
-                : 'Start Lesson';
+              : lessonSummary.status === 'not_started'
+                ? 'Start lesson'
+                : 'Continue';
+
+        const lessonBadgeLabel = !lessonSummary
+          ? null
+          : lessonSummary.status === 'expired'
+            ? 'Renewal needed'
+            : SYSTEM_LESSON_STATUS_LABELS[lessonSummary.status];
 
         return (
           <article key={sys.id} className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
@@ -75,13 +79,13 @@ export function SystemLinksClient({
                 <h2 className="mt-1 text-lg font-bold text-[#0E0B1F]">{sys.name}</h2>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                {lessonSummary && (
+                {lessonSummary && lessonBadgeLabel && (
                   <span
                     className={`border px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${statusBadgeClasses(
                       lessonSummary.status
                     )}`}
                   >
-                    {SYSTEM_LESSON_STATUS_LABELS[lessonSummary.status]}
+                    {lessonBadgeLabel}
                   </span>
                 )}
                 <span
@@ -122,11 +126,13 @@ export function SystemLinksClient({
                       <span>{lessonButtonLabel}</span>
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
-                    {lessonSummary.estimatedMinutes ? (
-                      <span className="ml-3 font-mono text-xs text-[#5C586E]">
-                        ~{lessonSummary.estimatedMinutes} min · v{lessonSummary.versionNumber}
-                      </span>
-                    ) : null}
+                    <span className="ml-3 font-mono text-xs text-[#5C586E]">
+                      {lessonSummary.estimatedMinutes ? `~${lessonSummary.estimatedMinutes} min · ` : ''}
+                      v{lessonSummary.versionNumber}
+                      {lessonSummary.dueAt && lessonSummary.status !== 'complete'
+                        ? ` · Due ${new Date(lessonSummary.dueAt).toLocaleDateString()}`
+                        : ''}
+                    </span>
                   </div>
                 )}
               </div>

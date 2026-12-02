@@ -125,6 +125,24 @@ test('evaluateAllLaunchGates enforces smtp_live_test and keeps db_security_fix b
     'blocked'
   );
   assert.equal(withSmtpPassed.productionBlocked, true);
+
+  // approved_system_links_30d: passes when approved systems tested in 30d >= total with links; pending otherwise
+  assert.equal(
+    withSmtpPassed.items.find((i) => i.id === 'approved_system_links_30d')?.status,
+    'pending'
+  );
+  const withLinksTested = evaluateAllLaunchGates({
+    ...baseSnapshot,
+    counts: {
+      ...baseSnapshot.counts,
+      approvedSystemsWithLinksCount: 5,
+      approvedSystemsTestedWithin30Days: 5,
+    },
+  });
+  assert.equal(
+    withLinksTested.items.find((i) => i.id === 'approved_system_links_30d')?.status,
+    'pass'
+  );
 });
 
 test('CSV formula escaping neutralizes formula injection and buildReportPdf outputs valid PDF bytes', async () => {

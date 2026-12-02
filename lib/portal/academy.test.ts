@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   canDownloadHandbook,
   canDriverCertifyModule,
+  evaluateModule3Completion,
   evaluateModuleEligibility,
   gradeQuizSubmission,
   parseMarkdownBlocks,
@@ -182,4 +183,100 @@ test('parseMarkdownBlocks converts headings and lists cleanly without HTML injec
   assert.equal(blocks[0].type, 'h2');
   assert.equal(blocks[1].type, 'p');
   assert.equal(blocks[2].type, 'ul');
+});
+
+test('evaluateModule3Completion evaluates empty, partial, all-complete, and expired states', () => {
+  const empty = evaluateModule3Completion([]);
+  assert.equal(empty.totalAssigned, 0);
+  assert.equal(empty.allComplete, false);
+  assert.equal(empty.hasExpired, false);
+  assert.equal(empty.statusLabel, 'No Systems Assigned');
+
+  const partial = evaluateModule3Completion([
+    { status: 'complete' },
+    { status: 'in_progress' },
+    { status: 'not_started' },
+  ]);
+  assert.equal(partial.totalAssigned, 3);
+  assert.equal(partial.completedCount, 1);
+  assert.equal(partial.allComplete, false);
+  assert.equal(partial.hasExpired, false);
+  assert.equal(partial.statusLabel, 'In Progress');
+
+  const allComplete = evaluateModule3Completion([
+    { status: 'complete' },
+    { status: 'complete' },
+  ]);
+  assert.equal(allComplete.totalAssigned, 2);
+  assert.equal(allComplete.completedCount, 2);
+  assert.equal(allComplete.allComplete, true);
+  assert.equal(allComplete.hasExpired, false);
+  assert.equal(allComplete.statusLabel, 'Complete');
+
+  const withExpired = evaluateModule3Completion([
+    { status: 'complete' },
+    { status: 'expired' },
+  ]);
+  assert.equal(withExpired.totalAssigned, 2);
+  assert.equal(withExpired.completedCount, 1);
+  assert.equal(withExpired.expiredCount, 1);
+  assert.equal(withExpired.allComplete, false);
+  assert.equal(withExpired.hasExpired, true);
+  assert.equal(withExpired.statusLabel, 'Renewal needed');
+});
+
+test('canDriverCertifyModule enforces Module 3 derived completion rules', () => {
+  const eligibility = evaluateModuleEligibility({
+    moduleApprovalState: 'approved',
+    currentVersionId: 'ver-3',
+    versionApprovalState: 'approved',
+    prerequisiteModuleId: null,
+    isDriverAccount: true,
+  });
+
+  // Empty assignments fails
+  const emptyRes = canDriverCertifyModule({
+    eligibility,
+    contentReviewedAt: '2026-04-01T10:00:00Z',
+    hasQuiz: false,
+    quizPassedAt: null,
+    moduleNumber: 3,
+    module3Evaluation: evaluateModule3Completion([]),
+  });
+  assert.equal(emptyRes.allowed, false);
+
+  // Incomplete lessons fails
+  const incompleteRes = canDriverCertifyModule({
+    eligibility,
+    contentReviewedAt: '2026-04-01T10:00:00Z',
+    hasQuiz: false,
+    quizPassedAt: null,
+    moduleNumber: 3,
+    module3Evaluation: evaluateModule3Completion([{ status: 'complete' }, { status: 'in_progress' }]),
+  });
+  assert.equal(incompleteRes.allowed, false);
+  assert.ok(incompleteRes.reason?.includes('every approved, assigned system orientation lesson is complete'));
+
+  // Expired lesson fails with Renewal needed
+  const expiredRes = canDriverCertifyModule({
+    eligibility,
+    contentReviewedAt: '2026-04-01T10:00:00Z',
+    hasQuiz: false,
+    quizPassedAt: null,
+    moduleNumber: 3,
+    module3Evaluation: evaluateModule3Completion([{ status: 'complete' }, { status: 'expired' }]),
+  });
+  assert.equal(expiredRes.allowed, false);
+  assert.ok(expiredRes.reason?.includes('Renewal needed'));
+
+  // All complete succeeds
+  const allCompleteRes = canDriverCertifyModule({
+    eligibility,
+    contentReviewedAt: '2026-04-01T10:00:00Z',
+    hasQuiz: false,
+    quizPassedAt: null,
+    moduleNumber: 3,
+    module3Evaluation: evaluateModule3Completion([{ status: 'complete' }, { status: 'complete' }]),
+  });
+  assert.equal(allCompleteRes.allowed, true);
 });

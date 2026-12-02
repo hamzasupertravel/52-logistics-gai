@@ -374,6 +374,16 @@ export async function POST(
   }
 
   if (payload.action === 'mark_reviewed') {
+    if (mod.module_number === 3) {
+      return NextResponse.json(
+        {
+          error:
+            'Module 3 cannot be manually marked reviewed; complete each assigned System Orientation lesson instead.',
+        },
+        { status: 409 }
+      );
+    }
+
     const { error } = await admin.from('progress').upsert(
       {
         driver_id: driverRecord.id,
@@ -405,6 +415,16 @@ export async function POST(
   }
 
   // action === 'certify'
+  if (mod.module_number === 3) {
+    return NextResponse.json(
+      {
+        error:
+          'Module 3 completion is derived automatically once all assigned System Orientation lessons are complete and does not use manual certification signatures.',
+      },
+      { status: 409 }
+    );
+  }
+
   const sigCheck = SIGNATURE_INPUT_SCHEMA.safeParse({
     signatureName: payload.signatureName,
     confirmedStatement: payload.confirmedStatement,
@@ -430,6 +450,7 @@ export async function POST(
     hasQuiz,
     quizPassedAt: existingProgress?.quiz_passed_at ?? null,
     linksOpened: Array.isArray(existingProgress?.links_opened) ? existingProgress.links_opened : [],
+    moduleNumber: mod.module_number,
   });
 
   if (!canCertify.allowed) {

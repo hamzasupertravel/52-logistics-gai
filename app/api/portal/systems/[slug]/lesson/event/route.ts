@@ -107,6 +107,18 @@ export async function POST(
     return NextResponse.json({ error: 'System lesson not found.' }, { status: 404 });
   }
 
+  // Drivers may only post events for lessons that have been assigned to them
+  const { data: assignedRows } = await admin
+    .from('system_lesson_progress')
+    .select('id')
+    .eq('driver_id', session.userId)
+    .eq('system_lesson_id', lesson.id)
+    .limit(1);
+
+  if (!assignedRows || assignedRows.length === 0) {
+    return NextResponse.json({ error: 'System lesson not found.' }, { status: 404 });
+  }
+
   const currentProgress = await ensureCurrentLessonVersionProgress(
     admin,
     session.userId,

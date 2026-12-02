@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ArrowRight, CheckCircle2, Clock, Lock } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Lock } from 'lucide-react';
 import { getCurrentSessionContext } from '@/lib/auth/guards';
-import { getAcademyOverviewData } from '@/lib/portal/data';
+import { getAcademyOverviewData, isModuleEffectivelyCompleted } from '@/lib/portal/data';
 import { MODULE_STATUS_LABELS } from '@/lib/portal/academy';
 
 export const dynamic = 'force-dynamic';
@@ -12,9 +12,7 @@ export default async function PortalAcademyPage() {
   if (!session) redirect('/auth');
 
   const { driverRecord, modules } = await getAcademyOverviewData(session);
-  const completedCount = modules.filter(
-    (m) => m.progress?.status === 'completed' || m.progress?.status === 'verified'
-  ).length;
+  const completedCount = modules.filter((m) => isModuleEffectivelyCompleted(m)).length;
   const approvedCount = modules.filter((m) => m.approval_state === 'approved').length;
 
   return (
@@ -46,7 +44,20 @@ export default async function PortalAcademyPage() {
         {modules.map((mod) => {
           const status = mod.progress?.status ?? 'not_started';
           const isApproved = mod.approval_state === 'approved' && Boolean(mod.currentVersion);
-          const isDone = status === 'completed' || status === 'verified';
+          const isDone = isModuleEffectivelyCompleted(mod);
+          const isExpired = mod.module_number === 3 && Boolean(mod.module3Evaluation?.hasExpired);
+
+          const statusLabel = !isApproved
+            ? 'Pending Approval'
+            : isExpired
+              ? 'Renewal needed'
+              : mod.eligibility.lockReason === 'prerequisite_incomplete'
+                ? 'Prerequisite Locked'
+                : mod.module_number === 3 && mod.module3Evaluation
+                  ? isDone
+                    ? 'Complete'
+                    : mod.module3Evaluation.statusLabel
+                  : MODULE_STATUS_LABELS[status];
 
           return (
             <article key={mod.id} className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
@@ -66,25 +77,23 @@ export default async function PortalAcademyPage() {
                     className={`inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase ${
                       isDone
                         ? 'text-[#15803D]'
-                        : !mod.eligibility.completable
-                          ? 'text-[#B45309]'
-                          : 'text-[#200C78]'
+                        : isExpired
+                          ? 'text-[#B91C1C]'
+                          : !mod.eligibility.completable
+                            ? 'text-[#B45309]'
+                            : 'text-[#200C78]'
                     }`}
                   >
                     {isDone ? (
                       <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    ) : isExpired ? (
+                      <AlertTriangle className="h-4 w-4" aria-hidden="true" />
                     ) : !mod.eligibility.completable ? (
                       <Lock className="h-4 w-4" aria-hidden="true" />
                     ) : (
                       <Clock className="h-4 w-4" aria-hidden="true" />
                     )}
-                    <span>
-                      {!isApproved
-                        ? 'Pending Approval'
-                        : mod.eligibility.lockReason === 'prerequisite_incomplete'
-                          ? 'Prerequisite Locked'
-                          : MODULE_STATUS_LABELS[status]}
-                    </span>
+                    <span>{statusLabel}</span>
                   </span>
 
                   <Link
