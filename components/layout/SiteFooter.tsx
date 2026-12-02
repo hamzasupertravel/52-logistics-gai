@@ -2,6 +2,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { ExternalLink, Mail, MapPin } from 'lucide-react';
 import type { PublicTerminal } from '@/lib/public/content';
+import { shouldShowTerminalMapPin } from '@/lib/domain/terminals';
 
 export interface ApprovedSocialLink {
   id: string;
@@ -19,6 +20,7 @@ interface SiteFooterProps {
   terminals?: PublicTerminal[];
   brandQualifierText?: string;
   brandQualifierVerified?: boolean;
+  isStaging?: boolean;
 }
 
 const DEFAULT_FOOTER_TERMINALS: Array<{
@@ -29,7 +31,9 @@ const DEFAULT_FOOTER_TERMINALS: Array<{
   state: string;
   zip: string;
   operation_types: string;
+  is_active: boolean;
   address_verified: boolean;
+  map_pin_enabled: boolean;
 }> = [
   {
     code: '170',
@@ -39,7 +43,9 @@ const DEFAULT_FOOTER_TERMINALS: Array<{
     state: 'PA',
     zip: '17339',
     operation_types: 'Linehaul URR',
+    is_active: true,
     address_verified: false,
+    map_pin_enabled: false,
   },
   {
     code: '176',
@@ -49,7 +55,9 @@ const DEFAULT_FOOTER_TERMINALS: Array<{
     state: 'PA',
     zip: '17057',
     operation_types: 'Hybrid and P&D URR',
+    is_active: true,
     address_verified: false,
+    map_pin_enabled: false,
   },
 ];
 
@@ -58,9 +66,19 @@ export function SiteFooter({
   terminals,
   brandQualifierText = '52 Logistics, Inc. is an independent contracted service provider. FedEx names and marks remain the property of their respective owner.',
   brandQualifierVerified = false,
+  isStaging = false,
 }: SiteFooterProps) {
   const displayTerminals =
-    terminals && terminals.length > 0 ? terminals : DEFAULT_FOOTER_TERMINALS;
+    terminals !== undefined
+      ? terminals.filter((t) => t.is_active)
+      : DEFAULT_FOOTER_TERMINALS;
+
+  const terminalSummaryText =
+    displayTerminals.length > 0
+      ? `Operating across ${displayTerminals
+          .map((t) => `${t.name} (${t.city}, ${t.state})`)
+          .join(' and ')}, supporting Linehaul URR, Hybrid and P&D URR, and Flex operations with safety and accountability.`
+      : 'Supporting Linehaul URR, Hybrid and P&D URR, and Flex operations with safety and accountability.';
 
   return (
     <footer className="relative overflow-hidden border-t-4 border-[#F4640C] bg-[#0E0B1F] text-[#F7F6F2]">
@@ -85,27 +103,56 @@ export function SiteFooter({
             </Link>
 
             <p className="mt-5 max-w-md text-sm leading-relaxed text-[#A9A5BA]">
-              Operating across Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA),
-              supporting Linehaul URR, Hybrid and P&amp;D URR, and Flex operations with safety and
-              accountability.
+              {terminalSummaryText}
             </p>
 
-            <div className="mt-4 space-y-2.5 text-sm text-[#F7F6F2]">
-              {displayTerminals.map((t) => (
-                <div key={t.code} className="flex items-start gap-2">
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#F4640C]" aria-hidden="true" />
-                  <div>
-                    <p className="font-medium">
-                      {t.name} ({t.operation_types || 'Operations'})
-                    </p>
-                    <p className="text-xs text-[#A9A5BA]">
-                      {t.street}, {t.city}, {t.state} {t.zip}
-                      {!t.address_verified ? ' · Map pin unverified' : ''}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
+            {displayTerminals.length > 0 && (
+              <div className="mt-4 space-y-2.5 text-sm text-[#F7F6F2]">
+                {displayTerminals.map((t) => {
+                  const showPin = shouldShowTerminalMapPin(t);
+                  const mapsHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                    `${t.street}, ${t.city}, ${t.state} ${t.zip}`
+                  )}`;
+                  return (
+                    <div key={t.code} className="flex items-start gap-2">
+                      {showPin ? (
+                        <MapPin
+                          className="mt-0.5 h-4 w-4 shrink-0 text-[#F4640C]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="mt-1.5 h-2 w-2 shrink-0 bg-[#F4640C]"
+                        />
+                      )}
+                      <div>
+                        <p className="font-medium">
+                          {t.name} ({t.operation_types || 'Operations'})
+                        </p>
+                        <p className="text-xs text-[#A9A5BA]">
+                          {t.street}, {t.city}, {t.state} {t.zip}
+                        </p>
+                        {showPin ? (
+                          <a
+                            href={mapsHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-0.5 inline-block text-[11px] font-semibold text-[#F4640C] underline underline-offset-2 hover:text-[#FF7824]"
+                          >
+                            View Terminal Map Pin
+                          </a>
+                        ) : !t.address_verified && isStaging ? (
+                          <p className="mt-0.5 text-[11px] text-[#F4640C]">
+                            Address pending owner verification
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Navigation column */}

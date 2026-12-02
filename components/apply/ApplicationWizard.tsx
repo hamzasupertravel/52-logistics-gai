@@ -21,7 +21,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
-import type { PublicJob } from '@/lib/public/content';
+import type { PublicJob, PublicTerminal } from '@/lib/public/content';
 import {
   ACCOMMODATION_OPTIONS,
   ALLOWED_ENDORSEMENTS,
@@ -63,6 +63,7 @@ export interface ApplicantFileMeta {
 
 interface ApplicationWizardProps {
   jobs: PublicJob[];
+  activeTerminals?: PublicTerminal[];
   initialJobSlug: string;
   initialData?: Partial<ApplicationFormPayload>;
   initialFiles?: ApplicantFileMeta[];
@@ -132,6 +133,7 @@ function formatBytes(bytes: number): string {
 
 export function ApplicationWizard({
   jobs,
+  activeTerminals,
   initialJobSlug,
   initialData,
   initialFiles = [],
@@ -143,6 +145,10 @@ export function ApplicationWizard({
   certificationText,
   isStaging,
 }: ApplicationWizardProps) {
+  const selectableFlexTerminals =
+    activeTerminals !== undefined
+      ? activeTerminals.filter((t) => t.is_active)
+      : null;
   const router = useRouter();
   const [step, setStep] = useState<number>(1);
   const [form, setForm] = useState<ApplicationFormPayload>(() => {
@@ -817,19 +823,43 @@ export function ApplicationWizard({
                   <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
                     Preferred Terminal *
                   </span>
-                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    {FLEX_TERMINAL_PREFERENCES.map((termOpt) => {
-                      const label =
-                        termOpt === '170'
-                          ? 'Terminal 170 (Lewisberry)'
-                          : termOpt === '176'
-                            ? 'Terminal 176 (Middletown)'
-                            : 'Either Terminal (170 or 176)';
-                      return (
+                  {selectableFlexTerminals !== null && selectableFlexTerminals.length === 0 ? (
+                    <p className="mt-2 border border-[#B91C1C]/30 bg-[#FFFFFF] px-3 py-2 text-xs text-[#B91C1C]">
+                      No terminals are currently active for Flex assignments.
+                    </p>
+                  ) : (
+                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      {(selectableFlexTerminals !== null
+                        ? [
+                            ...selectableFlexTerminals.map((t) => ({
+                              value: t.code,
+                              label: `${t.name} (${t.city})`,
+                            })),
+                            ...(selectableFlexTerminals.length >= 2
+                              ? [
+                                  {
+                                    value: 'either',
+                                    label: `Either Terminal (${selectableFlexTerminals
+                                      .map((t) => t.code)
+                                      .join(' or ')})`,
+                                  },
+                                ]
+                              : []),
+                          ]
+                        : FLEX_TERMINAL_PREFERENCES.map((termOpt) => ({
+                            value: termOpt,
+                            label:
+                              termOpt === '170'
+                                ? 'Terminal 170 (Lewisberry)'
+                                : termOpt === '176'
+                                  ? 'Terminal 176 (Middletown)'
+                                  : 'Either Terminal (170 or 176)',
+                          }))
+                      ).map((opt) => (
                         <label
-                          key={termOpt}
+                          key={opt.value}
                           className={`flex min-h-[44px] cursor-pointer items-center gap-2 border px-3 py-2 text-xs font-medium ${
-                            form.flexPreferredTerminal === termOpt
+                            form.flexPreferredTerminal === opt.value
                               ? 'border-[#200C78] bg-[#FFFFFF] font-semibold text-[#200C78]'
                               : 'border-[#DDD9CF] bg-[#FFFFFF] text-[#0E0B1F]'
                           }`}
@@ -837,16 +867,16 @@ export function ApplicationWizard({
                           <input
                             type="radio"
                             name="flexPreferredTerminal"
-                            value={termOpt}
-                            checked={form.flexPreferredTerminal === termOpt}
-                            onChange={() => updateField('flexPreferredTerminal', termOpt)}
+                            value={opt.value}
+                            checked={form.flexPreferredTerminal === opt.value}
+                            onChange={() => updateField('flexPreferredTerminal', opt.value)}
                             className="h-4 w-4 accent-[#200C78]"
                           />
-                          <span>{label}</span>
+                          <span>{opt.label}</span>
                         </label>
-                      );
-                    })}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                   {fieldErrors.flexPreferredTerminal && (
                     <p className="mt-1 text-xs text-[#B91C1C]">
                       {fieldErrors.flexPreferredTerminal}
@@ -2264,9 +2294,14 @@ export function ApplicationWizard({
                     <p>
                       Flex Preferred Terminal:{' '}
                       {form.flexPreferredTerminal === 'either'
-                        ? 'Either (170 or 176)'
+                        ? `Either (${
+                            selectableFlexTerminals && selectableFlexTerminals.length > 0
+                              ? selectableFlexTerminals.map((t) => t.code).join(' or ')
+                              : '170 or 176'
+                          })`
                         : form.flexPreferredTerminal
-                          ? `Terminal ${form.flexPreferredTerminal}`
+                          ? selectableFlexTerminals?.find((t) => t.code === form.flexPreferredTerminal)
+                              ?.name || `Terminal ${form.flexPreferredTerminal}`
                           : 'Not specified'}
                     </p>
                     <p>

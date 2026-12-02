@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { ensureDriverRecord } from '@/lib/portal/data';
+import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
 
 export async function POST(
@@ -21,11 +23,21 @@ export async function POST(
 
   const { data: system } = await admin
     .from('system_resources')
-    .select('id, slug, name, owner_approved')
+    .select('id, slug, name, owner_approved, terminal_ids')
     .eq('slug', slug)
     .maybeSingle();
 
   if (!system) {
+    return NextResponse.json({ error: 'System resource not found.' }, { status: 404 });
+  }
+
+  const driverRecord =
+    session.role === 'driver' ? await ensureDriverRecord(session) : null;
+
+  if (
+    session.role === 'driver' &&
+    !terminalApplies(system.terminal_ids as string[] | null, driverRecord?.terminal_id)
+  ) {
     return NextResponse.json({ error: 'System resource not found.' }, { status: 404 });
   }
 
@@ -45,11 +57,15 @@ export async function POST(
   if (session.role === 'driver') {
     const { data: mod3 } = await admin
       .from('modules')
-      .select('id, approval_state, current_version_id')
+      .select('id, approval_state, current_version_id, terminal_ids')
       .eq('module_number', 3)
       .maybeSingle();
 
-    if (mod3?.approval_state === 'approved' && mod3.current_version_id) {
+    if (
+      mod3?.approval_state === 'approved' &&
+      mod3.current_version_id &&
+      terminalApplies(mod3.terminal_ids as string[] | null, driverRecord?.terminal_id)
+    ) {
       const { data: prog } = await admin
         .from('progress')
         .select('id, links_opened, started_at, status')

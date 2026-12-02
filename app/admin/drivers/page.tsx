@@ -10,6 +10,7 @@ import {
   type AdminDriverRow,
   type AdminDriverTerminalOption,
 } from '@/components/admin/DriversManagerClient';
+import { resolveTerminalName } from '@/lib/domain/terminals';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +27,7 @@ export default async function AdminDriversPage() {
       admin
         .from('drivers')
         .select(
-          'id, employee_code, terminal, terminal_id, hire_date, disabled_at, disabled_reason, profiles(email, full_name, account_status)'
+          'id, employee_code, terminal_id, hire_date, disabled_at, disabled_reason, terminals(name), profiles(email, full_name, account_status)'
         )
         .order('created_at', { ascending: false }),
       admin.from('modules').select('id'),
@@ -61,7 +62,9 @@ export default async function AdminDriversPage() {
       return {
         id: row.id,
         employee_code: row.employee_code,
-        terminal: row.terminal,
+        terminalName: resolveTerminalName(
+          row.terminals as unknown as { name?: string | null } | Array<{ name?: string | null }> | null
+        ),
         terminal_id: row.terminal_id ?? null,
         hire_date: row.hire_date,
         disabled_at: row.disabled_at,

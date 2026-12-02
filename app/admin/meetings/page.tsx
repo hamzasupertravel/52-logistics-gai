@@ -6,6 +6,8 @@ import {
 } from '@/components/admin/MeetingsManagerClient';
 import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
 import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
+import { listAllTerminalsForAdmin } from '@/lib/admin/terminals';
+import type { TerminalSummary } from '@/lib/domain/terminals';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,16 +16,22 @@ export default async function AdminMeetingsPage() {
   const admin = createSupabaseAdminClient();
 
   let meetings: AdminMeetingRow[] = [];
+  let terminals: TerminalSummary[] = [];
   let queryError: string | null = null;
 
   if (!admin) {
     queryError = MISSING_SUPABASE_SECRET_ERROR;
   } else {
-    const [{ data: meetingRows, error: meetingErr }, { data: attendanceRows, error: attErr }] =
-      await Promise.all([
-        admin.from('safety_meetings').select('*').order('scheduled_at', { ascending: false }),
-        admin.from('meeting_attendance').select('meeting_id, state'),
-      ]);
+    const [
+      { data: meetingRows, error: meetingErr },
+      { data: attendanceRows, error: attErr },
+      terminalRows,
+    ] = await Promise.all([
+      admin.from('safety_meetings').select('*').order('scheduled_at', { ascending: false }),
+      admin.from('meeting_attendance').select('meeting_id, state'),
+      listAllTerminalsForAdmin(admin),
+    ]);
+    terminals = terminalRows as TerminalSummary[];
 
     queryError = firstQueryErrorMessage(
       [meetingErr, attErr],
@@ -73,7 +81,11 @@ export default async function AdminMeetingsPage() {
       {queryError ? (
         <DatabaseQueryErrorAlert title="Unable to load safety meetings" message={queryError} />
       ) : (
-        <MeetingsManagerClient meetings={meetings} isAdmin={session.role === 'admin'} />
+        <MeetingsManagerClient
+          meetings={meetings}
+          terminals={terminals}
+          isAdmin={session.role === 'admin'}
+        />
       )}
     </div>
   );

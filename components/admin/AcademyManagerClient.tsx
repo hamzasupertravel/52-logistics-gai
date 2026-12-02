@@ -4,6 +4,13 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, RotateCcw, Save, Send, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import type { TerminalSummary } from '@/lib/domain/terminals';
+import {
+  TerminalChips,
+  TerminalFilterSelect,
+  TerminalIdsField,
+  matchesAdminTerminalFilter,
+} from '@/components/admin/TerminalAssignmentControls';
 
 export interface QuizQuestionEditable {
   id: string;
@@ -21,6 +28,7 @@ export interface AdminModuleItem {
   is_restricted: boolean;
   approval_state: 'draft' | 'under_review' | 'approved' | 'retired';
   current_version_id: string | null;
+  terminal_ids?: string[];
   currentVersion: {
     id: string;
     version_number: number;
@@ -50,15 +58,21 @@ export interface AdminDriverProgressRow {
 interface AcademyManagerClientProps {
   modules: AdminModuleItem[];
   driverRoster: AdminDriverProgressRow[];
+  terminals?: TerminalSummary[];
 }
 
 export function AcademyManagerClient({
   modules,
   driverRoster,
+  terminals = [],
 }: AcademyManagerClientProps) {
   const router = useRouter();
+  const [terminalFilter, setTerminalFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(modules[0]?.id || '');
   const selected = modules.find((m) => m.id === selectedId) || modules[0];
+  const filteredModules = modules.filter((m) =>
+    matchesAdminTerminalFilter(m.terminal_ids, terminalFilter)
+  );
 
   const [moduleTitle, setModuleTitle] = useState(selected?.title || '');
   const [objective, setObjective] = useState(selected?.objective || '');
@@ -93,6 +107,7 @@ export function AcademyManagerClient({
   const [quizQuestions, setQuizQuestions] = useState<QuizQuestionEditable[]>(
     selected?.quizQuestions || []
   );
+  const [terminalIds, setTerminalIds] = useState<string[]>(selected?.terminal_ids ?? []);
 
   const [resetDriverId, setResetDriverId] = useState(driverRoster[0]?.driverId || '');
   const [resetReason, setResetReason] = useState('');
@@ -119,6 +134,7 @@ export function AcademyManagerClient({
     setVersionApprovalState(m.currentVersion?.approval_state || 'draft');
     setQuizTitle(m.quizTitle || 'Knowledge Check');
     setQuizQuestions(m.quizQuestions || []);
+    setTerminalIds(m.terminal_ids ?? []);
   }
 
   function addQuestion() {
@@ -168,6 +184,7 @@ export function AcademyManagerClient({
           versionApprovalState,
           quizTitle,
           quizQuestions: cleanedQuestions,
+          terminalIds,
         }),
       });
       const json = await res.json();
@@ -240,13 +257,19 @@ export function AcademyManagerClient({
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-4 border border-[#DDD9CF] bg-[#FFFFFF]">
-        <div className="border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
+        <div className="space-y-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
-            6 Academy Modules
+            {filteredModules.length} of {modules.length} Academy Modules
           </h2>
+          <TerminalFilterSelect
+            id="academyTerminalFilter"
+            terminals={terminals}
+            value={terminalFilter}
+            onChange={setTerminalFilter}
+          />
         </div>
         <div className="divide-y divide-[#DDD9CF]">
-          {modules.map((m) => (
+          {filteredModules.map((m) => (
             <button
               key={m.id}
               type="button"
@@ -264,6 +287,7 @@ export function AcademyManagerClient({
                 {m.approval_state.replace('_', ' ')}
                 {m.currentVersion ? ` · v${m.currentVersion.version_number}` : ' · No Version'}
               </p>
+              <TerminalChips terminalIds={m.terminal_ids} terminals={terminals} />
             </button>
           ))}
         </div>
@@ -491,6 +515,12 @@ export function AcademyManagerClient({
                 className="mt-1 w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
               />
             </div>
+
+            <TerminalIdsField
+              terminals={terminals}
+              value={terminalIds}
+              onChange={setTerminalIds}
+            />
 
             <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
               <input

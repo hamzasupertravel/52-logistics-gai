@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Download, FileSpreadsheet } from 'lucide-react';
+import { APPLICATION_STATUSES, APPLICATION_STATUS_LABELS } from '@/lib/domain/rules';
 import type { AdminReportResult, AdminReportType } from '@/lib/admin/reports';
 
 const REPORT_TABS: Array<{ type: AdminReportType; shortLabel: string }> = [
@@ -19,16 +20,19 @@ export interface ReportTerminalOption {
   name: string;
   city: string;
   state: string;
+  is_active?: boolean;
 }
 
 export function ReportsClient({
   reports,
   terminals,
   selectedTerminalId,
+  selectedStatus,
 }: {
   reports: Record<AdminReportType, AdminReportResult>;
   terminals: ReportTerminalOption[];
   selectedTerminalId: string;
+  selectedStatus: string;
 }) {
   const router = useRouter();
   const [activeType, setActiveType] = useState<AdminReportType>('applications');
@@ -36,6 +40,16 @@ export function ReportsClient({
   const terminalQuery = selectedTerminalId
     ? `&terminalId=${encodeURIComponent(selectedTerminalId)}`
     : '';
+  const statusQuery = selectedStatus ? `&status=${encodeURIComponent(selectedStatus)}` : '';
+  const exportFilterQuery = `${terminalQuery}${statusQuery}`;
+
+  function pushFilters(nextTerminalId: string, nextStatus: string) {
+    const params = new URLSearchParams();
+    if (nextTerminalId) params.set('terminalId', nextTerminalId);
+    if (nextStatus) params.set('status', nextStatus);
+    const qs = params.toString();
+    router.push(qs ? `/admin/reports?${qs}` : '/admin/reports');
+  }
 
   return (
     <div className="space-y-6">
@@ -60,26 +74,52 @@ export function ReportsClient({
           })}
         </div>
 
-        <div className="flex items-center gap-2 px-2">
-          <label htmlFor="reports-terminal-filter" className="text-xs font-semibold text-[#5C586E]">
-            Terminal:
-          </label>
-          <select
-            id="reports-terminal-filter"
-            value={selectedTerminalId}
-            onChange={(e) => {
-              const next = e.target.value;
-              router.push(next ? `/admin/reports?terminalId=${encodeURIComponent(next)}` : '/admin/reports');
-            }}
-            className="min-h-[36px] border border-[#DDD9CF] bg-[#F7F6F2] px-2.5 py-1 text-xs text-[#0E0B1F]"
-          >
-            <option value="">All Terminals</option>
-            {terminals.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name} ({t.city}, {t.state})
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center gap-3 px-2">
+          <div className="flex items-center gap-2">
+            <label htmlFor="reports-terminal-filter" className="text-xs font-semibold text-[#5C586E]">
+              Terminal:
+            </label>
+            <select
+              id="reports-terminal-filter"
+              value={selectedTerminalId}
+              onChange={(e) => pushFilters(e.target.value, selectedStatus)}
+              className="min-h-[36px] border border-[#DDD9CF] bg-[#F7F6F2] px-2.5 py-1 text-xs text-[#0E0B1F]"
+            >
+              <option value="">All Terminals</option>
+              {terminals.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} ({t.city}, {t.state}){t.is_active === false ? ' (Inactive)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor="reports-status-filter" className="text-xs font-semibold text-[#5C586E]">
+              Status:
+            </label>
+            <select
+              id="reports-status-filter"
+              value={selectedStatus}
+              onChange={(e) => pushFilters(selectedTerminalId, e.target.value)}
+              className="min-h-[36px] border border-[#DDD9CF] bg-[#F7F6F2] px-2.5 py-1 text-xs text-[#0E0B1F]"
+            >
+              <option value="">All Statuses</option>
+              {activeType === 'academy_completion' ? (
+                <>
+                  <option value="active">Driver: Active</option>
+                  <option value="invited">Driver: Invited</option>
+                  <option value="inactive_disabled">Driver: Inactive / Disabled</option>
+                </>
+              ) : (
+                APPLICATION_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {APPLICATION_STATUS_LABELS[st]}
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -91,14 +131,14 @@ export function ReportsClient({
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
             <a
-              href={`/api/admin/reports?type=${active.type}&format=csv${terminalQuery}`}
+              href={`/api/admin/reports?type=${active.type}&format=csv${exportFilterQuery}`}
               className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#200C78] bg-[#FFFFFF] px-3.5 py-2 text-xs font-bold uppercase text-[#200C78] hover:bg-[#F7F6F2]"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Export CSV</span>
             </a>
             <a
-              href={`/api/admin/reports?type=${active.type}&format=pdf${terminalQuery}`}
+              href={`/api/admin/reports?type=${active.type}&format=pdf${exportFilterQuery}`}
               className="inline-flex min-h-[40px] items-center gap-1.5 bg-[#200C78] px-3.5 py-2 text-xs font-bold uppercase text-[#F7F6F2] hover:bg-[#160755]"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />

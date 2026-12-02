@@ -114,13 +114,16 @@ export default async function ResumeApplicationPage({
               <span>Home</span>
             </Link>
             <span className="font-mono text-xs text-[#5C586E]">
-              Terminal 170 (Lewisberry) &amp; Terminal 176 (Middletown)
+              {terminals.length > 0
+                ? terminals.map((t) => `${t.name} (${t.city})`).join(' & ')
+                : '52 Logistics Operations'}
             </span>
           </div>
 
           {hydratedData ? (
             <ApplicationWizard
               jobs={jobs}
+              activeTerminals={terminals}
               initialJobSlug={hydratedData.jobSlug || jobs[0]?.slug || 't170-linehaul-sun-thu'}
               initialData={hydratedData}
               initialFiles={hydratedFiles}
@@ -169,6 +172,7 @@ export default async function ResumeApplicationPage({
         terminals={terminals}
         brandQualifierText={siteSettings.brandQualifier.text}
         brandQualifierVerified={siteSettings.brandQualifier.verified}
+        isStaging={isStaging()}
       />
     </div>
   );

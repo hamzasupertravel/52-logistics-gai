@@ -26,6 +26,7 @@ export default async function PublicLayout({ children }: { children: React.React
         terminals={terminals}
         brandQualifierText={siteSettings.brandQualifier.text}
         brandQualifierVerified={siteSettings.brandQualifier.verified}
+        isStaging={isStaging()}
       />
     </div>
   );

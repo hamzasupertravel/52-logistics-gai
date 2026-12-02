@@ -4,6 +4,7 @@ import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { evaluateModuleEligibility, gradeQuizSubmission } from '@/lib/portal/academy';
 import { ensureDriverRecord } from '@/lib/portal/data';
+import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
 
 const quizSubmitSchema = z
@@ -51,12 +52,23 @@ export async function POST(
   const isNumeric = /^\d+$/.test(moduleParam);
   const modQuery = admin
     .from('modules')
-    .select('id, slug, module_number, approval_state, current_version_id');
+    .select('id, slug, module_number, approval_state, current_version_id, terminal_ids');
   const { data: mod } = isNumeric
     ? await modQuery.eq('module_number', Number.parseInt(moduleParam, 10)).maybeSingle()
     : await modQuery.eq('slug', moduleParam).maybeSingle();
 
-  if (!mod || !mod.current_version_id) {
+  if (!mod) {
+    return NextResponse.json({ error: 'Academy module not found.' }, { status: 404 });
+  }
+
+  if (
+    session.role === 'driver' &&
+    !terminalApplies(mod.terminal_ids as string[] | null, driverRecord.terminal_id)
+  ) {
+    return NextResponse.json({ error: 'Academy module not found.' }, { status: 404 });
+  }
+
+  if (!mod.current_version_id) {
     return NextResponse.json(
       { error: 'Pending Owner Approval: Module quiz is unavailable until approved.' },
       { status: 409 }

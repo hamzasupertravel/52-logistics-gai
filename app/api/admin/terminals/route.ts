@@ -121,3 +121,13 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   return saveTerminal(request, false);
 }
+
+export async function DELETE() {
+  return NextResponse.json(
+    {
+      error:
+        'Operating terminals cannot be deleted. Deactivate a terminal instead to preserve historical jobs, drivers, and applications.',
+    },
+    { status: 405 }
+  );
+}

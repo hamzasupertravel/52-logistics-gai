@@ -6,6 +6,8 @@ import {
 } from '@/components/admin/AnnouncementsManagerClient';
 import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
 import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
+import { listAllTerminalsForAdmin } from '@/lib/admin/terminals';
+import type { TerminalSummary } from '@/lib/domain/terminals';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,21 +16,25 @@ export default async function AdminAnnouncementsPage() {
   const admin = createSupabaseAdminClient();
 
   let rows: AdminAnnouncementRow[] = [];
+  let terminals: TerminalSummary[] = [];
   let queryError: string | null = null;
 
   if (!admin) {
     queryError = MISSING_SUPABASE_SECRET_ERROR;
   } else {
-    const [{ data: list, error: listErr }, { data: acks, error: ackErr }] = await Promise.all([
-      admin
-        .from('announcements')
-        .select('*')
-        .order('updated_at', { ascending: false }),
-      admin
-        .from('acknowledgements')
-        .select('object_id, object_version')
-        .eq('object_type', 'announcement'),
-    ]);
+    const [{ data: list, error: listErr }, { data: acks, error: ackErr }, terminalRows] =
+      await Promise.all([
+        admin
+          .from('announcements')
+          .select('*')
+          .order('updated_at', { ascending: false }),
+        admin
+          .from('acknowledgements')
+          .select('object_id, object_version')
+          .eq('object_type', 'announcement'),
+        listAllTerminalsForAdmin(admin),
+      ]);
+    terminals = terminalRows as TerminalSummary[];
 
     queryError = firstQueryErrorMessage([listErr, ackErr], 'Failed to load announcements');
 
@@ -57,6 +63,7 @@ export default async function AdminAnnouncementsPage() {
         expire_at: item.expire_at,
         version: Number(item.version ?? 1),
         status: item.status,
+        terminal_ids: (item.terminal_ids as string[] | null) ?? [],
         ackCount: ackCountMap.get(`${item.id}:${item.version ?? 1}`) ?? 0,
       }));
     }
@@ -79,6 +86,7 @@ export default async function AdminAnnouncementsPage() {
       ) : (
         <AnnouncementsManagerClient
           announcements={rows}
+          terminals={terminals}
           isAdmin={session.role === 'admin'}
           queryError={queryError}
         />

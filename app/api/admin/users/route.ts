@@ -229,13 +229,14 @@ export async function PATCH(request: NextRequest) {
     } else {
       const { data: t170 } = await admin
         .from('terminals')
-        .select('id, name, city, state')
+        .select('id, name')
         .eq('code', '170')
+        .eq('is_active', true)
         .maybeSingle();
       const { error: drvInsErr } = await admin.from('drivers').insert({
         id: d.userId,
         terminal_id: t170?.id ?? null,
-        terminal: t170 ? `${t170.name} – ${t170.city}, ${t170.state}` : 'Terminal 170 – Lewisberry, PA',
+        terminal: t170?.name ?? 'Terminal not assigned yet',
         disabled_at: null,
         disabled_reason: null,
       });

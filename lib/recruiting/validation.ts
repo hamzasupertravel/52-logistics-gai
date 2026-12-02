@@ -136,7 +136,7 @@ export const BASE_APPLICATION_ANSWERS_SCHEMA = z
 
     // Step 1/Flex selection
     isFlex: z.boolean().default(false),
-    flexPreferredTerminal: z.enum([...FLEX_TERMINAL_PREFERENCES, '']).default(''),
+    flexPreferredTerminal: z.string().trim().max(40).default(''),
     flexDaysAvailable: z.array(z.enum(FLEX_DAYS)).max(7).default([]),
     flexPreferredHours: z.string().trim().max(240).default(''),
     flexRestrictions: z.string().trim().max(500).default(''),
@@ -293,7 +293,7 @@ export const SUBMIT_APPLICATION_SCHEMA = BASE_APPLICATION_ANSWERS_SCHEMA.superRe
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['flexPreferredTerminal'],
-        message: 'Select preferred terminal for Flex assignments (170, 176, or either).',
+        message: 'Select a preferred active terminal for Flex assignments.',
       });
     }
     if (data.flexDaysAvailable.length === 0) {

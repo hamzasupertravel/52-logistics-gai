@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { MapPin, Plus, Power, Save } from 'lucide-react';
+import { AlertTriangle, MapPin, Plus, Power, Save } from 'lucide-react';
 import { toast } from 'sonner';
 
 export interface AdminTerminalRow {
@@ -18,6 +18,12 @@ export interface AdminTerminalRow {
   address_verified: boolean;
   map_pin_enabled: boolean;
   sort_order: number;
+}
+
+export interface TerminalImpactCounts {
+  openJobs: number;
+  activeDrivers: number;
+  openApplications: number;
 }
 
 const EMPTY_TERMINAL: Omit<AdminTerminalRow, 'id'> = {
@@ -36,8 +42,10 @@ const EMPTY_TERMINAL: Omit<AdminTerminalRow, 'id'> = {
 
 export function TerminalsManagerClient({
   initialTerminals,
+  impactCounts = {},
 }: {
   initialTerminals: AdminTerminalRow[];
+  impactCounts?: Record<string, TerminalImpactCounts>;
 }) {
   const router = useRouter();
   const [selectedId, setSelectedId] = useState<string | 'new'>(initialTerminals[0]?.id || 'new');
@@ -45,8 +53,19 @@ export function TerminalsManagerClient({
     initialTerminals[0] ? { ...initialTerminals[0] } : { ...EMPTY_TERMINAL }
   );
   const [saving, setSaving] = useState(false);
+  const [pendingDeactivation, setPendingDeactivation] = useState<
+    (Omit<AdminTerminalRow, 'id'> & { id?: string }) | null
+  >(null);
+
+  const selectedOriginal = initialTerminals.find((t) => t.id === selectedId);
+  const currentImpact: TerminalImpactCounts = (selectedId !== 'new' && impactCounts[selectedId]) || {
+    openJobs: 0,
+    activeDrivers: 0,
+    openApplications: 0,
+  };
 
   function selectTerminal(t: AdminTerminalRow | 'new') {
+    setPendingDeactivation(null);
     if (t === 'new') {
       setSelectedId('new');
       setForm({ ...EMPTY_TERMINAL });
@@ -97,14 +116,33 @@ export function TerminalsManagerClient({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    await savePayload(form, selectedId === 'new');
+    const isCreate = selectedId === 'new';
+    const isDeactivating = !isCreate && Boolean(selectedOriginal?.is_active) && !form.is_active;
+    if (isDeactivating) {
+      setPendingDeactivation({ ...form });
+      return;
+    }
+    await savePayload(form, isCreate);
   }
 
   async function handleToggleActive() {
     if (selectedId === 'new' || !form.id) return;
-    const updated = { ...form, is_active: !form.is_active };
+    const nextActive = !form.is_active;
+    const updated = { ...form, is_active: nextActive };
+    if (!nextActive) {
+      setPendingDeactivation(updated);
+      return;
+    }
     setForm(updated);
     await savePayload(updated, false);
+  }
+
+  async function confirmDeactivate() {
+    if (!pendingDeactivation) return;
+    const payload = { ...pendingDeactivation, is_active: false };
+    setPendingDeactivation(null);
+    setForm(payload);
+    await savePayload(payload, false);
   }
 
   return (
@@ -338,6 +376,63 @@ export function TerminalsManagerClient({
           </p>
         </div>
       </form>
+
+      {pendingDeactivation && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="deactivate-terminal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md border-2 border-[#B91C1C] bg-[#FFFFFF] p-6 shadow-xl">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-6 w-6 shrink-0 text-[#B91C1C]" aria-hidden="true" />
+              <div>
+                <h3
+                  id="deactivate-terminal-title"
+                  className="text-base font-bold text-[#0E0B1F]"
+                >
+                  Deactivate {pendingDeactivation.name}?
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[#5C586E]">
+                  Deactivating removes this terminal from the public site and blocks new jobs,
+                  driver assignments, and Flex/job applications. Existing historical records retain
+                  the terminal name.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 border border-[#DDD9CF] bg-[#F7F6F2] p-3 text-xs">
+              <p className="font-semibold uppercase tracking-wider text-[#200C78]">
+                Current References to This Terminal
+              </p>
+              <ul className="mt-2 space-y-1 font-mono text-[#0E0B1F] tabular-nums">
+                <li>Open jobs: {currentImpact.openJobs}</li>
+                <li>Active drivers: {currentImpact.activeDrivers}</li>
+                <li>Open applications: {currentImpact.openApplications}</li>
+              </ul>
+            </div>
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeactivation(null)}
+                className="min-h-[40px] border border-[#DDD9CF] px-4 py-2 text-xs font-semibold text-[#0E0B1F] hover:bg-[#F7F6F2]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={confirmDeactivate}
+                className="min-h-[40px] bg-[#B91C1C] px-4 py-2 text-xs font-bold uppercase text-[#FFFFFF] hover:bg-[#991B1B] disabled:opacity-60"
+              >
+                {saving ? 'Deactivating...' : 'Confirm Deactivation'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

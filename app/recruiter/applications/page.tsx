@@ -76,7 +76,14 @@ export default async function RecruiterApplicationsPipelinePage({
   let rows: PipelineRow[] = [];
   let totalRows = 0;
   let jobs: Array<{ id: string; title: string; days_schedule: string }> = [];
-  let terminals: Array<{ id: string; code: string; name: string; city: string; state: string }> = [];
+  let terminals: Array<{
+    id: string;
+    code: string;
+    name: string;
+    city: string;
+    state: string;
+    is_active: boolean;
+  }> = [];
   let recruiters: Array<{ id: string; full_name: string }> = [];
   let queryError: string | null = null;
 
@@ -97,7 +104,7 @@ export default async function RecruiterApplicationsPipelinePage({
         .order('full_name', { ascending: true }),
       admin
         .from('terminals')
-        .select('id, code, name, city, state')
+        .select('id, code, name, city, state, is_active')
         .order('sort_order', { ascending: true }),
     ]);
 
@@ -144,6 +151,31 @@ export default async function RecruiterApplicationsPipelinePage({
 
   const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
 
+  function buildPageHref(nextPage: number): string {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (statusFilter) params.set('status', statusFilter);
+    if (jobId) params.set('jobId', jobId);
+    if (terminalId) params.set('terminalId', terminalId);
+    if (recruiterId) params.set('recruiterId', recruiterId);
+    if (missingOnly) params.set('missingOnly', '1');
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    params.set('page', String(nextPage));
+    return `/recruiter/applications?${params.toString()}`;
+  }
+
+  const exportParams = new URLSearchParams();
+  if (statusFilter) exportParams.set('status', statusFilter);
+  if (terminalId) exportParams.set('terminalId', terminalId);
+  if (jobId) exportParams.set('jobId', jobId);
+  if (missingOnly) exportParams.set('missingOnly', '1');
+  if (from) exportParams.set('from', from);
+  if (to) exportParams.set('to', to);
+  const exportHref = exportParams.toString()
+    ? `/recruiter/exports?${exportParams.toString()}`
+    : '/recruiter/exports';
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DDD9CF] pb-4">
@@ -158,7 +190,7 @@ export default async function RecruiterApplicationsPipelinePage({
         </div>
 
         <Link
-          href="/recruiter/exports"
+          href={exportHref}
           className="inline-flex min-h-[40px] items-center gap-2 border border-[#0E0B1F] bg-[#FFFFFF] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#F7F6F2]"
         >
           <Download className="h-4 w-4" aria-hidden="true" />
@@ -230,7 +262,7 @@ export default async function RecruiterApplicationsPipelinePage({
                 <option value="">All Terminals</option>
                 {terminals.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.name} ({t.city})
+                    {t.name} ({t.city}) {!t.is_active ? '(Inactive)' : ''}
                   </option>
                 ))}
               </select>
@@ -449,7 +481,7 @@ export default async function RecruiterApplicationsPipelinePage({
               <div className="flex gap-2">
                 {page > 1 && (
                   <Link
-                    href={`/recruiter/applications?page=${page - 1}`}
+                    href={buildPageHref(page - 1)}
                     className="border border-[#DDD9CF] px-3 py-1.5 font-semibold hover:border-[#0E0B1F]"
                   >
                     Previous
@@ -457,7 +489,7 @@ export default async function RecruiterApplicationsPipelinePage({
                 )}
                 {page < totalPages && (
                   <Link
-                    href={`/recruiter/applications?page=${page + 1}`}
+                    href={buildPageHref(page + 1)}
                     className="border border-[#DDD9CF] px-3 py-1.5 font-semibold hover:border-[#0E0B1F]"
                   >
                     Next

@@ -2,12 +2,24 @@ import Link from 'next/link';
 import { Home } from 'lucide-react';
 import { SiteHeader } from '@/components/layout/SiteHeader';
 import { SiteFooter } from '@/components/layout/SiteFooter';
+import {
+  getPublicSiteSettings,
+  getPublicSocialLinks,
+  getPublicTerminals,
+} from '@/lib/public/content';
 import { isStaging } from '@/lib/env';
 
-export default function NotFound() {
+export default async function NotFound() {
+  const stagingMode = isStaging();
+  const [terminals, siteSettings, socialLinks] = await Promise.all([
+    getPublicTerminals(),
+    getPublicSiteSettings(),
+    getPublicSocialLinks(),
+  ]);
+
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F6F2] text-[#0E0B1F]">
-      <SiteHeader isStaging={isStaging()} />
+      <SiteHeader isStaging={stagingMode} />
       <main id="main-content" className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-20">
         <p className="font-mono text-xs uppercase tracking-widest text-[#B34100]">
           Error 404
@@ -17,7 +29,7 @@ export default function NotFound() {
         </h1>
         <p className="mt-4 text-base text-[#5C586E]">
           The requested page does not exist or may have moved. Use the Home control or review open
-          positions across Terminals 170 &amp; 176.
+          positions across our active operations.
         </p>
 
         <div className="mt-8 flex flex-wrap gap-3">
@@ -36,7 +48,13 @@ export default function NotFound() {
           </Link>
         </div>
       </main>
-      <SiteFooter />
+      <SiteFooter
+        socialLinks={socialLinks}
+        terminals={terminals}
+        brandQualifierText={siteSettings.brandQualifier.text}
+        brandQualifierVerified={siteSettings.brandQualifier.verified}
+        isStaging={stagingMode}
+      />
     </div>
   );
 }

@@ -102,32 +102,33 @@ export async function POST(request: NextRequest) {
     const isFlexApplication = jobRow.slug === FLEX_JOB_SLUG;
     let resolvedTerminalId: string | null = jobRow.terminal_id ?? null;
 
-    if (isFlexApplication && (data.flexPreferredTerminal === '170' || data.flexPreferredTerminal === '176')) {
-      const { data: prefTerm } = await admin
-        .from('terminals')
-        .select('id, is_active')
-        .eq('code', data.flexPreferredTerminal)
-        .maybeSingle();
-      if (!prefTerm || !prefTerm.is_active) {
-        return NextResponse.json(
-          { error: 'Selected preferred terminal is currently inactive and not accepting applications.' },
-          { status: 400 }
-        );
-      }
-      if (!resolvedTerminalId) {
-        resolvedTerminalId = prefTerm.id;
-      }
-    } else if (isFlexApplication && data.flexPreferredTerminal === 'either') {
-      const { data: activeTerms } = await admin
-        .from('terminals')
-        .select('id')
-        .in('code', ['170', '176'])
-        .eq('is_active', true);
-      if (!activeTerms || activeTerms.length === 0) {
-        return NextResponse.json(
-          { error: 'No active terminals are currently accepting Flex applications.' },
-          { status: 400 }
-        );
+    if (isFlexApplication && data.flexPreferredTerminal) {
+      if (data.flexPreferredTerminal === 'either') {
+        const { data: activeTerms } = await admin
+          .from('terminals')
+          .select('id')
+          .eq('is_active', true);
+        if (!activeTerms || activeTerms.length === 0) {
+          return NextResponse.json(
+            { error: 'No active terminals are currently accepting Flex applications.' },
+            { status: 400 }
+          );
+        }
+      } else {
+        const { data: prefTerm } = await admin
+          .from('terminals')
+          .select('id, is_active')
+          .eq('code', data.flexPreferredTerminal)
+          .maybeSingle();
+        if (!prefTerm || !prefTerm.is_active) {
+          return NextResponse.json(
+            { error: 'Selected preferred terminal is currently inactive and not accepting applications.' },
+            { status: 400 }
+          );
+        }
+        if (!resolvedTerminalId) {
+          resolvedTerminalId = prefTerm.id;
+        }
       }
     }
 

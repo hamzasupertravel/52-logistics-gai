@@ -6,11 +6,21 @@ import { useRouter } from 'next/navigation';
 import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  APPLICATION_STATUSES,
   APPLICATION_STATUS_BADGE_CLASSES,
   APPLICATION_STATUS_LABELS,
   type ApplicationStatus,
 } from '@/lib/domain/rules';
 import { FLEX_DAYS } from '@/lib/recruiting/validation';
+
+export interface FlexTerminalOption {
+  id: string;
+  code: string;
+  name: string;
+  city: string;
+  state: string;
+  is_active: boolean;
+}
 
 export interface FlexPoolRow {
   id: string;
@@ -19,6 +29,8 @@ export interface FlexPoolRow {
   email: string;
   mobile_phone: string;
   status: ApplicationStatus;
+  terminal_id?: string | null;
+  assigned_terminal_name?: string | null;
   flex_preferred_terminal: string;
   flex_days_available: string[];
   flex_preferred_hours: string;
@@ -39,13 +51,16 @@ const FEDEX_ID_LABELS: Record<string, string> = {
 
 export function FlexPoolClient({
   rows,
+  terminals = [],
   canApproveFlex,
 }: {
   rows: FlexPoolRow[];
+  terminals?: FlexTerminalOption[];
   canApproveFlex: boolean;
 }) {
   const router = useRouter();
   const [terminalPref, setTerminalPref] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
   const [dayFilter, setDayFilter] = useState<string>('all');
   const [fedexFilter, setFedexFilter] = useState<string>('all');
   const [approvalFilter, setApprovalFilter] = useState<'all' | 'approved' | 'pending'>('all');
@@ -53,6 +68,9 @@ export function FlexPoolClient({
 
   const filtered = useMemo(() => {
     return rows.filter((row) => {
+      if (statusFilter !== 'all' && row.status !== statusFilter) {
+        return false;
+      }
       if (terminalPref !== 'all' && row.flex_preferred_terminal !== terminalPref) {
         return false;
       }
@@ -66,7 +84,7 @@ export function FlexPoolClient({
       if (approvalFilter === 'pending' && row.flex_approved_at) return false;
       return true;
     });
-  }, [rows, terminalPref, dayFilter, fedexFilter, approvalFilter]);
+  }, [rows, statusFilter, terminalPref, dayFilter, fedexFilter, approvalFilter]);
 
   async function toggleApproval(row: FlexPoolRow, approve: boolean) {
     setBusyId(row.id);
@@ -98,7 +116,7 @@ export function FlexPoolClient({
 
   return (
     <div className="space-y-5">
-      <div className="grid gap-3 border border-[#DDD9CF] bg-[#FFFFFF] p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 border border-[#DDD9CF] bg-[#FFFFFF] p-4 sm:grid-cols-2 lg:grid-cols-5">
         <div>
           <label className="block text-[11px] font-bold uppercase text-[#5C586E]">
             Preferred Terminal
@@ -109,9 +127,37 @@ export function FlexPoolClient({
             className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-2.5 text-xs"
           >
             <option value="all">All Preferences</option>
-            <option value="170">Terminal 170 (Lewisberry)</option>
-            <option value="176">Terminal 176 (Middletown)</option>
-            <option value="either">Either 170 or 176</option>
+            {terminals.length > 0 ? (
+              terminals.map((t) => (
+                <option key={t.id} value={t.code}>
+                  {t.name} ({t.city}) {!t.is_active ? '— Inactive' : ''}
+                </option>
+              ))
+            ) : (
+              <>
+                <option value="170">Terminal 170 (Lewisberry)</option>
+                <option value="176">Terminal 176 (Middletown)</option>
+              </>
+            )}
+            <option value="either">Any Active Terminal (Either)</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-bold uppercase text-[#5C586E]">
+            Pipeline Status
+          </label>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-2.5 text-xs"
+          >
+            <option value="all">All Statuses</option>
+            {APPLICATION_STATUSES.map((st) => (
+              <option key={st} value={st}>
+                {APPLICATION_STATUS_LABELS[st]}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -210,8 +256,9 @@ export function FlexPoolClient({
                   <span>
                     <strong>Terminal Pref:</strong>{' '}
                     {row.flex_preferred_terminal === 'either'
-                      ? 'Either 170 or 176'
+                      ? 'Any Active Terminal'
                       : `Terminal ${row.flex_preferred_terminal}`}
+                    {row.assigned_terminal_name ? ` (${row.assigned_terminal_name})` : ''}
                   </span>
                   <span>
                     <strong>Days:</strong>{' '}

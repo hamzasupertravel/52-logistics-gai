@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import { getSelectableTerminals } from '@/lib/domain/terminals';
 
 export interface AdminTerminalOption {
   id: string;
@@ -62,18 +63,33 @@ const EMPTY_JOB: Omit<AdminJobRow, 'id'> = {
 
 export function JobsManagerClient({ initialJobs, terminals, isAdmin }: JobsManagerClientProps) {
   const router = useRouter();
+  const activeTerminals = terminals.filter((t) => t.is_active);
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [terminalFilter, setTerminalFilter] = useState<string>('all');
   const [selectedId, setSelectedId] = useState<string | 'new'>(initialJobs[0]?.id || 'new');
   const [form, setForm] = useState<Omit<AdminJobRow, 'id'> & { id?: string }>(
     initialJobs[0]
       ? { ...initialJobs[0] }
-      : { ...EMPTY_JOB, terminal_id: terminals[0]?.id ?? null }
+      : { ...EMPTY_JOB, terminal_id: activeTerminals[0]?.id ?? null }
   );
   const [saving, setSaving] = useState(false);
+
+  const filteredJobs = initialJobs.filter((job) => {
+    if (statusFilter !== 'all' && job.status !== statusFilter) return false;
+    if (terminalFilter === '__multi__') return !job.terminal_id;
+    if (terminalFilter !== 'all' && job.terminal_id !== terminalFilter) return false;
+    return true;
+  });
+
+  const selectableTerminals = getSelectableTerminals(
+    terminals,
+    form.terminal_id ? [form.terminal_id] : []
+  );
 
   function selectJob(job: AdminJobRow | 'new') {
     if (job === 'new') {
       setSelectedId('new');
-      setForm({ ...EMPTY_JOB, terminal_id: terminals[0]?.id ?? null });
+      setForm({ ...EMPTY_JOB, terminal_id: activeTerminals[0]?.id ?? null });
       return;
     }
     setSelectedId(job.id);
@@ -144,46 +160,81 @@ export function JobsManagerClient({ initialJobs, terminals, isAdmin }: JobsManag
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-4 border border-[#DDD9CF] bg-[#FFFFFF]">
-        <div className="flex items-center justify-between border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
-            Openings ({initialJobs.length})
-          </h2>
-          <button
-            type="button"
-            onClick={() => selectJob('new')}
-            className="inline-flex items-center gap-1 border border-[#200C78] px-2.5 py-1 text-xs font-semibold text-[#200C78] hover:bg-[#200C78] hover:text-[#F7F6F2]"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>New</span>
-          </button>
+        <div className="space-y-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
+              Openings ({filteredJobs.length}/{initialJobs.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => selectJob('new')}
+              className="inline-flex items-center gap-1 border border-[#200C78] px-2.5 py-1 text-xs font-semibold text-[#200C78] hover:bg-[#200C78] hover:text-[#F7F6F2]"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>New</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              aria-label="Filter jobs by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="min-h-[36px] border border-[#DDD9CF] bg-[#FFFFFF] px-2 py-1 text-xs text-[#0E0B1F]"
+            >
+              <option value="all">All Statuses</option>
+              <option value="published">Published</option>
+              <option value="pending_approval">Pending Approval</option>
+              <option value="draft">Draft</option>
+              <option value="paused">Paused</option>
+              <option value="archived">Archived</option>
+            </select>
+            <select
+              aria-label="Filter jobs by terminal"
+              value={terminalFilter}
+              onChange={(e) => setTerminalFilter(e.target.value)}
+              className="min-h-[36px] border border-[#DDD9CF] bg-[#FFFFFF] px-2 py-1 text-xs text-[#0E0B1F]"
+            >
+              <option value="all">All Terminals</option>
+              <option value="__multi__">Multi-Terminal / Flex</option>
+              {terminals.map((t) => (
+                <option key={t.id} value={t.id}>
+                  Terminal {t.code} {!t.is_active ? '(Inactive)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className="divide-y divide-[#DDD9CF]">
-          {initialJobs.map((job) => (
-            <button
-              key={job.id}
-              type="button"
-              onClick={() => selectJob(job)}
-              className={`w-full px-4 py-3 text-left transition-colors ${
-                selectedId === job.id ? 'bg-[#200C78] text-[#F7F6F2]' : 'hover:bg-[#F7F6F2]'
-              }`}
-            >
-              <p className="text-sm font-bold">{job.title}</p>
-              <p
-                className={`mt-0.5 text-xs ${
-                  selectedId === job.id ? 'text-[#DDD9CF]' : 'text-[#5C586E]'
+          {filteredJobs.map((job) => {
+            const term = job.terminal_id ? terminals.find((t) => t.id === job.terminal_id) : null;
+            return (
+              <button
+                key={job.id}
+                type="button"
+                onClick={() => selectJob(job)}
+                className={`w-full px-4 py-3 text-left transition-colors ${
+                  selectedId === job.id ? 'bg-[#200C78] text-[#F7F6F2]' : 'hover:bg-[#F7F6F2]'
                 }`}
               >
-                {job.days_schedule} · {job.hours_schedule}
-              </p>
-              <p
-                className={`mt-1 font-mono text-[11px] uppercase ${
-                  selectedId === job.id ? 'text-[#F4640C]' : 'text-[#5C586E]'
-                }`}
-              >
-                {job.status} · {job.details_owner_approved ? 'Owner Approved' : 'Pending confirmation'}
-              </p>
-            </button>
-          ))}
+                <p className="text-sm font-bold">{job.title}</p>
+                <p
+                  className={`mt-0.5 text-xs ${
+                    selectedId === job.id ? 'text-[#DDD9CF]' : 'text-[#5C586E]'
+                  }`}
+                >
+                  {job.days_schedule} · {job.hours_schedule}
+                </p>
+                <p
+                  className={`mt-1 font-mono text-[11px] uppercase ${
+                    selectedId === job.id ? 'text-[#F4640C]' : 'text-[#5C586E]'
+                  }`}
+                >
+                  {job.status} · {term ? `Terminal ${term.code}` : 'Multi-Terminal'} ·{' '}
+                  {job.details_owner_approved ? 'Owner Approved' : 'Pending confirmation'}
+                </p>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -240,7 +291,7 @@ export function JobsManagerClient({ initialJobs, terminals, isAdmin }: JobsManag
               className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
             >
               <option value="">Multi-Terminal / Flex Pool</option>
-              {terminals.map((t) => (
+              {selectableTerminals.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name} — {t.city}, {t.state} {!t.is_active ? '(Inactive)' : ''}
                 </option>

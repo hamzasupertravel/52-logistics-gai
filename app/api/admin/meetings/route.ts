@@ -7,6 +7,8 @@ import { adminMeetingSchema, findForbiddenLocationField } from '@/lib/admin/vali
 import { renderAndSendTemplateEmail } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 import { getSiteUrl } from '@/lib/env';
+import { validateTerminalIdsExist } from '@/lib/admin/terminals';
+import { terminalApplies } from '@/lib/domain/terminals';
 
 const reminderSchema = z.object({
   action: z.literal('send_reminders'),
@@ -49,6 +51,11 @@ async function saveMeeting(body: unknown, request: NextRequest, isCreate: boolea
     return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });
   }
 
+  const termCheck = await validateTerminalIdsExist(admin, d.terminalIds);
+  if (!termCheck.ok) {
+    return NextResponse.json({ error: termCheck.error }, { status: 400 });
+  }
+
   const payload = {
     title: d.title,
     scheduled_at: d.scheduledAt || null,
@@ -63,6 +70,7 @@ async function saveMeeting(body: unknown, request: NextRequest, isCreate: boolea
     owner_id: session.userId,
     status: d.status,
     requires_quiz: d.requiresQuiz,
+    terminal_ids: termCheck.terminalIds,
   };
 
   const query =
@@ -101,14 +109,17 @@ async function saveMeeting(body: unknown, request: NextRequest, isCreate: boolea
   if (d.assignAllDrivers && saved.status === 'approved') {
     const { data: activeDrivers } = await admin
       .from('drivers')
-      .select('id')
+      .select('id, terminal_id')
       .is('disabled_at', null);
 
-    const attendanceRows = (activeDrivers ?? []).map((dr) => ({
-      meeting_id: saved.id,
-      driver_id: dr.id,
-      state: 'assigned',
-    }));
+    const savedTerminalIds = (saved.terminal_ids as string[] | null) ?? termCheck.terminalIds;
+    const attendanceRows = (activeDrivers ?? [])
+      .filter((dr) => terminalApplies(savedTerminalIds, dr.terminal_id))
+      .map((dr) => ({
+        meeting_id: saved.id,
+        driver_id: dr.id,
+        state: 'assigned',
+      }));
 
     if (attendanceRows.length > 0) {
       await admin
@@ -126,7 +137,12 @@ async function saveMeeting(body: unknown, request: NextRequest, isCreate: boolea
     action: isCreate ? 'admin_safety_meeting_created' : 'admin_safety_meeting_updated',
     entityType: 'safety_meetings',
     entityId: saved.id,
-    metadata: { status: saved.status, deliveryMode: saved.delivery_mode, assignedCount },
+    metadata: {
+      status: saved.status,
+      deliveryMode: saved.delivery_mode,
+      assignedCount,
+      terminalIds: termCheck.terminalIds,
+    },
     ip,
   });
 
@@ -154,7 +170,7 @@ export async function POST(request: NextRequest) {
 
     const { data: meeting } = await admin
       .from('safety_meetings')
-      .select('id, title, scheduled_at, delivery_mode, due_date, status')
+      .select('id, title, scheduled_at, delivery_mode, due_date, status, terminal_ids')
       .eq('id', rem.data.meetingId)
       .maybeSingle();
 
@@ -162,9 +178,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Approved safety meeting not found.' }, { status: 404 });
     }
 
+    const meetingTerminalIds = (meeting.terminal_ids as string[] | null) ?? [];
+
     const { data: pendingRows } = await admin
       .from('meeting_attendance')
-      .select('id, driver_id, drivers(profiles(email, account_status))')
+      .select('id, driver_id, drivers(terminal_id, profiles(email, account_status))')
       .eq('meeting_id', meeting.id)
       .in('state', ['assigned', 'viewed', 'overdue']);
 
@@ -174,10 +192,11 @@ export async function POST(request: NextRequest) {
 
     for (const row of pendingRows ?? []) {
       const drRaw = row.drivers as unknown as
-        | { profiles?: { email?: string; account_status?: string } }
-        | Array<{ profiles?: { email?: string; account_status?: string } }>
+        | { terminal_id?: string | null; profiles?: { email?: string; account_status?: string } }
+        | Array<{ terminal_id?: string | null; profiles?: { email?: string; account_status?: string } }>
         | null;
       const dr = Array.isArray(drRaw) ? drRaw[0] : drRaw;
+      if (!terminalApplies(meetingTerminalIds, dr?.terminal_id)) continue;
       const pRaw = dr?.profiles as unknown as
         | { email?: string; account_status?: string }
         | Array<{ email?: string; account_status?: string }>

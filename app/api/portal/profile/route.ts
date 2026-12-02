@@ -49,33 +49,35 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  if (session.role === 'driver') {
-    const { error: driverError } = await admin.from('drivers').upsert(
-      {
-        id: session.userId,
-        terminal: 'FedEx – Harrisburg, Terminal 170',
-        emergency_contact: emergencyContact,
-      },
-      { onConflict: 'id' }
-    );
+  const { data: existingDriver } = await admin
+    .from('drivers')
+    .select('id')
+    .eq('id', session.userId)
+    .maybeSingle();
+
+  if (existingDriver) {
+    const { error: driverError } = await admin
+      .from('drivers')
+      .update({ emergency_contact: emergencyContact })
+      .eq('id', session.userId);
     if (driverError) {
       return NextResponse.json(
         { error: driverError.message || 'Unable to update emergency contact.' },
         { status: 500 }
       );
     }
-  } else {
-    const { data: existingDriver } = await admin
-      .from('drivers')
-      .select('id')
-      .eq('id', session.userId)
-      .maybeSingle();
-
-    if (existingDriver) {
-      await admin
-        .from('drivers')
-        .update({ emergency_contact: emergencyContact })
-        .eq('id', session.userId);
+  } else if (session.role === 'driver') {
+    const { error: driverError } = await admin.from('drivers').insert({
+      id: session.userId,
+      terminal: 'Terminal not assigned yet',
+      terminal_id: null,
+      emergency_contact: emergencyContact,
+    });
+    if (driverError) {
+      return NextResponse.json(
+        { error: driverError.message || 'Unable to update emergency contact.' },
+        { status: 500 }
+      );
     }
   }
 

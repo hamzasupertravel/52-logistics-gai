@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { getCurrentSessionContext } from '@/lib/auth/guards';
-import { getSystemResourcesData } from '@/lib/portal/data';
+import { ensureDriverRecord, getSystemResourcesData } from '@/lib/portal/data';
 import { SystemLinksClient } from '@/components/portal/SystemLinksClient';
 
 export const dynamic = 'force-dynamic';
@@ -9,13 +9,19 @@ export default async function PortalSystemsPage() {
   const { session } = await getCurrentSessionContext();
   if (!session) redirect('/auth');
 
-  const systems = await getSystemResourcesData();
+  const [systems, driverRecord] = await Promise.all([
+    getSystemResourcesData(session),
+    session.role === 'driver' ? ensureDriverRecord(session) : Promise.resolve(null),
+  ]);
 
   return (
     <div className="space-y-6">
       <div className="border-b border-[#DDD9CF] pb-4">
         <p className="font-mono text-xs uppercase text-[#5C586E]">
-          Terminals 170 &amp; 176 · Driver Systems &amp; Tools
+          {session.role === 'driver' && driverRecord?.terminalName
+            ? driverRecord.terminalName
+            : 'All Operating Terminals'}{' '}
+          · Driver Systems &amp; Tools
         </p>
         <h1 className="font-display-italic mt-1 text-3xl uppercase text-[#200C78]">
           Required Apps &amp; Systems Directory

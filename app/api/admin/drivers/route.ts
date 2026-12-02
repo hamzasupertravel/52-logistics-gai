@@ -6,6 +6,7 @@ import { adminDriverUpdateSchema, findForbiddenLocationField } from '@/lib/admin
 import { renderAndSendTemplateEmail } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 import { getSiteUrl } from '@/lib/env';
+import { resolveTerminalName, terminalApplies } from '@/lib/domain/terminals';
 
 export async function PATCH(request: NextRequest) {
   const guard = await requireApiRole(['admin'], { requireMfa: true });
@@ -40,7 +41,9 @@ export async function PATCH(request: NextRequest) {
 
   const { data: driver } = await admin
     .from('drivers')
-    .select('id, employee_code, terminal, terminal_id, hire_date, disabled_at, profiles(email, full_name, role, account_status)')
+    .select(
+      'id, employee_code, terminal_id, hire_date, disabled_at, terminals(name), profiles(email, full_name, role, account_status)'
+    )
     .eq('id', d.driverId)
     .maybeSingle();
 
@@ -57,22 +60,31 @@ export async function PATCH(request: NextRequest) {
 
   if (d.action === 'update_details') {
     let resolvedTerminalId = driver.terminal_id ?? null;
-    let resolvedTerminalName = d.terminal || driver.terminal;
+    let resolvedTerminalName = resolveTerminalName(
+      driver.terminals as unknown as { name?: string | null } | Array<{ name?: string | null }> | null
+    );
 
     if (d.terminalId !== undefined) {
       if (d.terminalId === null) {
         resolvedTerminalId = null;
+        resolvedTerminalName = 'Terminal not assigned yet';
       } else {
         const { data: termRow, error: termErr } = await admin
           .from('terminals')
-          .select('id, name, city, state')
+          .select('id, name, is_active')
           .eq('id', d.terminalId)
           .maybeSingle();
         if (termErr || !termRow) {
           return NextResponse.json({ error: 'Selected terminal was not found.' }, { status: 400 });
         }
+        if (!termRow.is_active && termRow.id !== driver.terminal_id) {
+          return NextResponse.json(
+            { error: 'Deactivated terminals cannot be assigned to drivers.' },
+            { status: 400 }
+          );
+        }
         resolvedTerminalId = termRow.id;
-        resolvedTerminalName = d.terminal || `${termRow.name} – ${termRow.city}, ${termRow.state}`;
+        resolvedTerminalName = termRow.name;
       }
     }
 
@@ -101,7 +113,7 @@ export async function PATCH(request: NextRequest) {
         employeeCode: d.employeeCode ?? null,
         hireDate: d.hireDate ?? null,
         terminalId: resolvedTerminalId,
-        terminal: resolvedTerminalName,
+        terminalName: resolvedTerminalName,
       },
       ip,
     });
@@ -203,14 +215,17 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  // assign_onboarding: assign all 6 Driver Academy modules + trigger onboarding_assigned notification
+  // assign_onboarding: assign terminal-applicable Driver Academy modules + trigger onboarding_assigned notification
   const { data: modules } = await admin
     .from('modules')
-    .select('id, title')
+    .select('id, title, terminal_ids')
     .order('sort_order', { ascending: true });
 
   const dueDate = new Date(Date.now() + 14 * 86_400_000).toISOString();
-  const rows = (modules ?? []).map((m) => ({
+  const applicableModules = (modules ?? []).filter((m) =>
+    terminalApplies((m.terminal_ids as string[] | null) ?? [], driver.terminal_id)
+  );
+  const rows = applicableModules.map((m) => ({
     driver_id: driver.id,
     object_type: 'module',
     object_id: m.id,

@@ -16,6 +16,8 @@ import {
   isManagementOnlyStatus,
   type ApplicationStatus,
 } from '@/lib/domain/rules';
+import { resolveTerminalName } from '@/lib/domain/terminals';
+import { isValidApplicationStatus } from '@/lib/recruiting/validation';
 
 export async function getLaunchChecklistEvaluation() {
   const admin = createSupabaseAdminClient();
@@ -217,11 +219,16 @@ export async function getLaunchChecklistEvaluation() {
 
 export async function generateAdminReport(
   type: AdminReportType,
-  terminalId?: string | null
+  terminalId?: string | null,
+  statusFilter?: string | null
 ): Promise<AdminReportResult> {
   const admin = createSupabaseAdminClient();
   const generatedAt = new Date().toISOString();
   const normalizedTerminalId = terminalId && terminalId !== 'all' ? terminalId : null;
+  const normalizedStatus =
+    statusFilter && statusFilter !== 'all' && statusFilter.trim() !== ''
+      ? statusFilter.trim()
+      : null;
 
   if (!admin) {
     return {
@@ -260,6 +267,11 @@ export async function generateAdminReport(
     }
   }
 
+  const validAppStatus =
+    normalizedStatus && isValidApplicationStatus(normalizedStatus)
+      ? (normalizedStatus as ApplicationStatus)
+      : null;
+
   if (type === 'applications') {
     let query = admin
       .from('applications')
@@ -268,6 +280,9 @@ export async function generateAdminReport(
       .limit(500);
     if (normalizedTerminalId) {
       query = query.eq('terminal_id', normalizedTerminalId);
+    }
+    if (validAppStatus) {
+      query = query.eq('status', validAppStatus);
     }
     const { data: apps, error: appsErr } = await query;
     if (appsErr) {
@@ -286,11 +301,14 @@ export async function generateAdminReport(
     const list = apps ?? [];
     const submittedCount = list.filter((a) => Boolean(a.submitted_at)).length;
     const hiredCount = list.filter((a) => a.status === 'hired').length;
+    const statusScopeLabel = validAppStatus
+      ? `${terminalFilterLabel} · ${APPLICATION_STATUS_LABELS[validAppStatus]}`
+      : terminalFilterLabel;
 
     return {
       type,
       title: 'Completed Applications Report',
-      description: `Applications submitted across website and mobile recruiting workflows (${terminalFilterLabel}).`,
+      description: `Applications submitted across website and mobile recruiting workflows (${statusScopeLabel}).`,
       generatedAt,
       columns: ['Reference #', 'Applicant', 'Position', 'Terminal', 'Source', 'Status', 'Submitted At'],
       rows: list.map((a) => {
@@ -309,7 +327,7 @@ export async function generateAdminReport(
         ];
       }),
       highlights: [
-        { label: 'Scope', value: terminalFilterLabel },
+        { label: 'Scope', value: statusScopeLabel },
         { label: 'Total Records', value: String(list.length) },
         { label: 'Completed Submissions', value: String(submittedCount) },
         { label: APPLICATION_STATUS_LABELS.hired, value: String(hiredCount) },
@@ -326,6 +344,9 @@ export async function generateAdminReport(
       .limit(500);
     if (normalizedTerminalId) {
       appQuery = appQuery.eq('terminal_id', normalizedTerminalId);
+    }
+    if (validAppStatus) {
+      appQuery = appQuery.eq('status', validAppStatus);
     }
 
     const [appsRes, historyRes] = await Promise.all([
@@ -437,13 +458,15 @@ export async function generateAdminReport(
 
     const nowDate = new Date().toISOString().slice(0, 10);
     const list = (handoffs ?? []).filter((h) => {
-      if (!normalizedTerminalId) return true;
       const appRaw = h.applications as unknown as
-        | { terminal_id?: string | null }
-        | Array<{ terminal_id?: string | null }>
+        | { terminal_id?: string | null; status?: string | null }
+        | Array<{ terminal_id?: string | null; status?: string | null }>
         | null;
       const app = Array.isArray(appRaw) ? appRaw[0] : appRaw;
-      return app?.terminal_id === normalizedTerminalId;
+      if (normalizedTerminalId && app?.terminal_id !== normalizedTerminalId) return false;
+      if (validAppStatus && app?.status !== validAppStatus) return false;
+      if (normalizedStatus && !validAppStatus && h.handoff_status !== normalizedStatus) return false;
+      return true;
     });
     const overdueChecks = list.filter(
       (h) => h.next_check_date && h.next_check_date < nowDate && h.handoff_status !== 'closed'
@@ -481,7 +504,7 @@ export async function generateAdminReport(
   if (type === 'academy_completion') {
     let driversQuery = admin
       .from('drivers')
-      .select('id, employee_code, terminal, terminal_id, profiles(full_name, email, account_status)');
+      .select('id, employee_code, terminal_id, terminals(name), profiles(full_name, email, account_status)');
     if (normalizedTerminalId) {
       driversQuery = driversQuery.eq('terminal_id', normalizedTerminalId);
     }
@@ -516,15 +539,36 @@ export async function generateAdminReport(
       progressMap.set(`${p.driver_id}:${p.module_id}`, p.status);
     }
 
+    const accountStatusFilter =
+      normalizedStatus === 'active' ||
+      normalizedStatus === 'invited' ||
+      normalizedStatus === 'inactive_disabled'
+        ? normalizedStatus
+        : null;
+
+    const filteredDrivers = (drivers ?? []).filter((d) => {
+      if (!accountStatusFilter) return true;
+      const pRaw = d.profiles as unknown as
+        | { account_status?: string }
+        | Array<{ account_status?: string }>
+        | null;
+      const prof = Array.isArray(pRaw) ? pRaw[0] : pRaw;
+      return (prof?.account_status || 'active') === accountStatusFilter;
+    });
+
     const totalMods = (modules ?? []).length;
     let totalCompletedPairs = 0;
 
-    const rows = (drivers ?? []).map((d) => {
+    const rows = filteredDrivers.map((d) => {
       const pRaw = d.profiles as unknown as
         | { full_name?: string; email?: string; account_status?: string }
         | Array<{ full_name?: string; email?: string; account_status?: string }>
         | null;
       const prof = Array.isArray(pRaw) ? pRaw[0] : pRaw;
+      const terminalRaw = d.terminals as unknown as
+        | { name?: string | null }
+        | Array<{ name?: string | null }>
+        | null;
       let completed = 0;
       let verified = 0;
       for (const m of modules ?? []) {
@@ -539,7 +583,7 @@ export async function generateAdminReport(
         prof?.full_name || prof?.email || 'Driver',
         prof?.email || '',
         d.employee_code || 'Unassigned',
-        d.terminal || 'Unassigned',
+        resolveTerminalName(terminalRaw),
         prof?.account_status || 'active',
         `${completed}/${totalMods}`,
         `${verified}/${totalMods}`,
@@ -547,7 +591,7 @@ export async function generateAdminReport(
       ];
     });
 
-    const possiblePairs = (drivers?.length ?? 0) * Math.max(1, totalMods);
+    const possiblePairs = filteredDrivers.length * Math.max(1, totalMods);
     const overallPct = possiblePairs > 0 ? Math.round((totalCompletedPairs / possiblePairs) * 100) : 0;
 
     return {

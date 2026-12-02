@@ -6,6 +6,8 @@ import { adminAnnouncementSchema, findForbiddenLocationField } from '@/lib/admin
 import { renderAndSendTemplateEmail } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 import { getSiteUrl } from '@/lib/env';
+import { validateTerminalIdsExist } from '@/lib/admin/terminals';
+import { terminalApplies } from '@/lib/domain/terminals';
 
 async function parseAnnouncementRequest(request: NextRequest): Promise<{
   payload: Record<string, unknown>;
@@ -15,6 +17,14 @@ async function parseAnnouncementRequest(request: NextRequest): Promise<{
   if (contentType.includes('multipart/form-data')) {
     const fd = await request.formData();
     const fileEntry = fd.get('attachment');
+    let terminalIds: unknown = [];
+    const rawTerminalIds = fd.get('terminalIds');
+    if (typeof rawTerminalIds === 'string' && rawTerminalIds.trim()) {
+      terminalIds = JSON.parse(rawTerminalIds);
+    } else {
+      const multi = fd.getAll('terminalIds').filter((v): v is string => typeof v === 'string' && v.length > 0);
+      if (multi.length > 0) terminalIds = multi;
+    }
     return {
       payload: {
         id: fd.get('id') ? String(fd.get('id')) : undefined,
@@ -33,6 +43,7 @@ async function parseAnnouncementRequest(request: NextRequest): Promise<{
         expireAt: fd.get('expireAt') ? String(fd.get('expireAt')) : null,
         status: String(fd.get('status') || 'draft'),
         bumpMaterialVersion: fd.get('bumpMaterialVersion') === 'true',
+        terminalIds,
       },
       attachment: fileEntry instanceof File && fileEntry.size > 0 ? fileEntry : null,
     };
@@ -72,7 +83,7 @@ async function saveAnnouncement(request: NextRequest, isCreate: boolean) {
     }
     const { data: ann } = await admin
       .from('announcements')
-      .select('id, title, version, deadline_at, status')
+      .select('id, title, version, deadline_at, status, terminal_ids')
       .eq('id', rawPayload.id)
       .maybeSingle();
 
@@ -80,8 +91,13 @@ async function saveAnnouncement(request: NextRequest, isCreate: boolean) {
       return NextResponse.json({ error: 'Approved announcement not found.' }, { status: 404 });
     }
 
+    const annTerminalIds = (ann.terminal_ids as string[] | null) ?? [];
+
     const [{ data: drivers }, { data: existingAcks }] = await Promise.all([
-      admin.from('drivers').select('id, profiles(email, account_status)').is('disabled_at', null),
+      admin
+        .from('drivers')
+        .select('id, terminal_id, profiles(email, account_status)')
+        .is('disabled_at', null),
       admin
         .from('acknowledgements')
         .select('user_id')
@@ -97,6 +113,7 @@ async function saveAnnouncement(request: NextRequest, isCreate: boolean) {
 
     for (const dr of drivers ?? []) {
       if (ackedSet.has(dr.id)) continue;
+      if (!terminalApplies(annTerminalIds, dr.terminal_id)) continue;
       const pRaw = dr.profiles as unknown as
         | { email?: string; account_status?: string }
         | Array<{ email?: string; account_status?: string }>
@@ -167,6 +184,11 @@ async function saveAnnouncement(request: NextRequest, isCreate: boolean) {
     return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });
   }
 
+  const termCheck = await validateTerminalIdsExist(admin, d.terminalIds);
+  if (!termCheck.ok) {
+    return NextResponse.json({ error: termCheck.error }, { status: 400 });
+  }
+
   let attachmentPath: string | undefined;
   if (attachment) {
     const allowedMime = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
@@ -218,6 +240,7 @@ async function saveAnnouncement(request: NextRequest, isCreate: boolean) {
     expire_at: d.expireAt || null,
     version: nextVersion,
     status: d.status,
+    terminal_ids: termCheck.terminalIds,
   };
   if (attachmentPath) {
     dbPayload.attachment_path = attachmentPath;
@@ -252,6 +275,7 @@ async function saveAnnouncement(request: NextRequest, isCreate: boolean) {
       priority: saved.priority,
       version: saved.version,
       status: saved.status,
+      terminalIds: termCheck.terminalIds,
     },
     ip,
   });

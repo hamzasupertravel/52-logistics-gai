@@ -60,12 +60,13 @@ export default async function ApplicationConfirmationPage({
         const term = Array.isArray(appData.terminals) ? appData.terminals[0] : appData.terminals;
         if (term) {
           terminalLabel = `${term.name} (${term.city}, ${term.state})`;
-        } else if (appData.flex_preferred_terminal === '170') {
-          terminalLabel = 'Flex Driver — Preferred Terminal 170 (Lewisberry, PA)';
-        } else if (appData.flex_preferred_terminal === '176') {
-          terminalLabel = 'Flex Driver — Preferred Terminal 176 (Middletown, PA)';
         } else if (appData.flex_preferred_terminal === 'either') {
-          terminalLabel = 'Flex Driver — Either Terminal 170 or 176';
+          terminalLabel = 'Flex Driver — Either Active Terminal';
+        } else if (appData.flex_preferred_terminal) {
+          const matched = terminals.find((t) => t.code === appData.flex_preferred_terminal);
+          terminalLabel = matched
+            ? `Flex Driver — Preferred ${matched.name} (${matched.city}, ${matched.state})`
+            : `Flex Driver — Preferred Terminal ${appData.flex_preferred_terminal}`;
         }
       }
     }
@@ -198,6 +199,7 @@ export default async function ApplicationConfirmationPage({
         terminals={terminals}
         brandQualifierText={siteSettings.brandQualifier.text}
         brandQualifierVerified={siteSettings.brandQualifier.verified}
+        isStaging={isStaging()}
       />
     </div>
   );

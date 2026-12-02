@@ -11,7 +11,7 @@ export default async function PortalAcademyPage() {
   const { session } = await getCurrentSessionContext();
   if (!session) redirect('/auth');
 
-  const { modules } = await getAcademyOverviewData(session);
+  const { driverRecord, modules } = await getAcademyOverviewData(session);
   const completedCount = modules.filter(
     (m) => m.progress?.status === 'completed' || m.progress?.status === 'verified'
   ).length;
@@ -22,7 +22,10 @@ export default async function PortalAcademyPage() {
       <div className="flex flex-col gap-3 border-b border-[#DDD9CF] pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="font-mono text-xs uppercase text-[#5C586E]">
-            Terminals 170 &amp; 176 · Structured Driver Onboarding
+            {session.role === 'driver' && driverRecord?.terminalName
+              ? driverRecord.terminalName
+              : 'All Operating Terminals'}{' '}
+            · Structured Driver Onboarding
           </p>
           <h1 className="font-display-italic mt-1 text-3xl uppercase text-[#200C78]">
             Driver Academy

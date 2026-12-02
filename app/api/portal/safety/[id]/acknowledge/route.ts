@@ -7,6 +7,8 @@ import {
   sanitizeQuizForDriver,
   SIGNATURE_INPUT_SCHEMA,
 } from '@/lib/portal/academy';
+import { ensureDriverRecord } from '@/lib/portal/data';
+import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
 
 const safetyActionSchema = z.discriminatedUnion('action', [
@@ -62,11 +64,18 @@ export async function POST(
 
   const { data: resource } = await admin
     .from('safety_resources')
-    .select('id, slug, topic, version_label, status, acknowledgement_statement')
+    .select('id, slug, topic, version_label, status, acknowledgement_statement, terminal_ids')
     .eq('id', id)
     .maybeSingle();
 
   if (!resource) {
+    return NextResponse.json({ error: 'Safety resource not found.' }, { status: 404 });
+  }
+
+  const driverRecord = await ensureDriverRecord(session);
+  if (
+    !terminalApplies(resource.terminal_ids as string[] | null, driverRecord?.terminal_id)
+  ) {
     return NextResponse.json({ error: 'Safety resource not found.' }, { status: 404 });
   }
 

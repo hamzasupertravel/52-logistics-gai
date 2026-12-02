@@ -8,12 +8,36 @@ import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/sup
 
 export const dynamic = 'force-dynamic';
 
-export default async function RecruiterExportsPage() {
+export default async function RecruiterExportsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{
+    status?: string;
+    terminalId?: string;
+    jobId?: string;
+    from?: string;
+    to?: string;
+    q?: string;
+  }>;
+}) {
   await requireRole(['recruiter', 'admin'], { requireMfa: true });
+  const sp = (await searchParams) ?? {};
+  const defaultStatus = (sp.status || '').trim();
+  const defaultTerminalId = (sp.terminalId || '').trim();
+  const defaultJobId = (sp.jobId || '').trim();
+  const defaultFrom = (sp.from || '').trim();
+  const defaultTo = (sp.to || '').trim();
+  const defaultQ = (sp.q || '').trim();
   const admin = createSupabaseAdminClient();
 
   let jobs: Array<{ id: string; title: string; days_schedule: string }> = [];
-  let terminals: Array<{ id: string; name: string; city: string; state: string }> = [];
+  let terminals: Array<{
+    id: string;
+    name: string;
+    city: string;
+    state: string;
+    is_active: boolean;
+  }> = [];
   let queryError: string | null = null;
 
   if (!admin) {
@@ -24,7 +48,7 @@ export default async function RecruiterExportsPage() {
         admin.from('jobs').select('id, title, days_schedule').order('sort_order', { ascending: true }),
         admin
           .from('terminals')
-          .select('id, name, city, state')
+          .select('id, name, city, state, is_active')
           .order('sort_order', { ascending: true }),
       ]);
     queryError = firstQueryErrorMessage(
@@ -84,6 +108,7 @@ export default async function RecruiterExportsPage() {
                 <select
                   id="status"
                   name="status"
+                  defaultValue={defaultStatus}
                   className="mt-1.5 min-h-[44px] w-full border border-[#DDD9CF] bg-[#FFFFFF] px-3 text-xs"
                 >
                   <option value="">All 14 Statuses</option>
@@ -102,12 +127,13 @@ export default async function RecruiterExportsPage() {
                 <select
                   id="terminalId"
                   name="terminalId"
+                  defaultValue={defaultTerminalId}
                   className="mt-1.5 min-h-[44px] w-full border border-[#DDD9CF] bg-[#FFFFFF] px-3 text-xs"
                 >
                   <option value="">All Terminals &amp; Flex</option>
                   {terminals.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.name} ({t.city}, {t.state})
+                      {t.name} ({t.city}, {t.state}){t.is_active === false ? ' (Inactive)' : ''}
                     </option>
                   ))}
                 </select>
@@ -120,6 +146,7 @@ export default async function RecruiterExportsPage() {
                 <select
                   id="jobId"
                   name="jobId"
+                  defaultValue={defaultJobId}
                   className="mt-1.5 min-h-[44px] w-full border border-[#DDD9CF] bg-[#FFFFFF] px-3 text-xs"
                 >
                   <option value="">All Openings</option>
@@ -139,6 +166,7 @@ export default async function RecruiterExportsPage() {
                   id="from"
                   name="from"
                   type="date"
+                  defaultValue={defaultFrom}
                   className="mt-1.5 min-h-[44px] w-full border border-[#DDD9CF] bg-[#FFFFFF] px-3 text-xs"
                 />
               </div>
@@ -151,6 +179,7 @@ export default async function RecruiterExportsPage() {
                   id="to"
                   name="to"
                   type="date"
+                  defaultValue={defaultTo}
                   className="mt-1.5 min-h-[44px] w-full border border-[#DDD9CF] bg-[#FFFFFF] px-3 text-xs"
                 />
               </div>
@@ -164,6 +193,7 @@ export default async function RecruiterExportsPage() {
                 id="q"
                 name="q"
                 type="text"
+                defaultValue={defaultQ}
                 placeholder="Search text..."
                 className="mt-1.5 min-h-[44px] w-full border border-[#DDD9CF] bg-[#FFFFFF] px-3 text-xs"
               />

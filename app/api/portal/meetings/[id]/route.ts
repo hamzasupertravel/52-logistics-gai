@@ -9,6 +9,7 @@ import {
   SIGNATURE_INPUT_SCHEMA,
 } from '@/lib/portal/academy';
 import { ensureDriverRecord } from '@/lib/portal/data';
+import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
 
 const driverMeetingActionSchema = z.discriminatedUnion('action', [
@@ -82,11 +83,18 @@ export async function POST(
 
   const { data: meeting } = await admin
     .from('safety_meetings')
-    .select('id, title, status, requires_quiz, acknowledgement_statement')
+    .select('id, title, status, requires_quiz, acknowledgement_statement, terminal_ids')
     .eq('id', id)
     .maybeSingle();
 
   if (!meeting) {
+    return NextResponse.json({ error: 'Safety meeting not found.' }, { status: 404 });
+  }
+
+  if (
+    session.role === 'driver' &&
+    !terminalApplies(meeting.terminal_ids as string[] | null, driverRecord.terminal_id)
+  ) {
     return NextResponse.json({ error: 'Safety meeting not found.' }, { status: 404 });
   }
 

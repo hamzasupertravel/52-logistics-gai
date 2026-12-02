@@ -110,7 +110,9 @@ export default async function MissingItemPage({
               <span>Home</span>
             </Link>
             <span className="font-mono text-xs text-[#5C586E]">
-              Terminal 170 (Lewisberry) &amp; Terminal 176 (Middletown)
+              {terminals.length > 0
+                ? terminals.map((t) => `${t.name} (${t.city})`).join(' & ')
+                : '52 Logistics Operations'}
             </span>
           </div>
 
@@ -152,6 +154,7 @@ export default async function MissingItemPage({
         terminals={terminals}
         brandQualifierText={siteSettings.brandQualifier.text}
         brandQualifierVerified={siteSettings.brandQualifier.verified}
+        isStaging={isStaging()}
       />
     </div>
   );

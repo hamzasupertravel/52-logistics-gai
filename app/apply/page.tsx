@@ -66,12 +66,15 @@ export default async function ApplyPage({
               </Link>
             </div>
             <span className="font-mono text-xs text-[#5C586E]">
-              Terminal 170 (Lewisberry) &amp; Terminal 176 (Middletown)
+              {terminals.length > 0
+                ? terminals.map((t) => `${t.name} (${t.city})`).join(' & ')
+                : '52 Logistics Operations'}
             </span>
           </div>
 
           <ApplicationWizard
             jobs={jobs}
+            activeTerminals={terminals}
             initialJobSlug={initialJobSlug}
             cdlUploadEnabled={applyConfig.cdlUploadEnabled}
             dotMedicalUploadEnabled={applyConfig.dotMedicalUploadEnabled}
@@ -87,6 +90,7 @@ export default async function ApplyPage({
         terminals={terminals}
         brandQualifierText={siteSettings.brandQualifier.text}
         brandQualifierVerified={siteSettings.brandQualifier.verified}
+        isStaging={isStaging()}
       />
     </div>
   );

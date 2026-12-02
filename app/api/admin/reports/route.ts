@@ -30,12 +30,13 @@ export async function GET(request: NextRequest) {
   )
     ? terminalIdParam
     : null;
+  const statusParam = (search.get('status') || '').trim() || null;
 
   if (!VALID_TYPES.has(typeParam)) {
     return NextResponse.json({ error: 'Unsupported report type requested.' }, { status: 400 });
   }
 
-  const report = await generateAdminReport(typeParam, terminalId);
+  const report = await generateAdminReport(typeParam, terminalId, statusParam);
 
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   await recordAuditEvent({
@@ -45,7 +46,12 @@ export async function GET(request: NextRequest) {
     action: 'admin_report_exported',
     entityType: 'reports',
     entityId: typeParam,
-    metadata: { format, terminalId: terminalId || 'all', rowCount: report.rows.length },
+    metadata: {
+      format,
+      terminalId: terminalId || 'all',
+      status: statusParam || 'all',
+      rowCount: report.rows.length,
+    },
     ip,
   });
 

@@ -4,6 +4,13 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Lock, Plus, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import type { TerminalSummary } from '@/lib/domain/terminals';
+import {
+  TerminalChips,
+  TerminalFilterSelect,
+  TerminalIdsField,
+  matchesAdminTerminalFilter,
+} from '@/components/admin/TerminalAssignmentControls';
 
 export interface AdminSafetyTopicRow {
   id: string;
@@ -25,21 +32,28 @@ export interface AdminSafetyTopicRow {
   requires_acknowledgement: boolean;
   acknowledgement_statement: string;
   sort_order: number;
+  terminal_ids?: string[];
 }
 
 export function SafetyManagerClient({
   topics,
+  terminals = [],
   isAdmin,
 }: {
   topics: AdminSafetyTopicRow[];
+  terminals?: TerminalSummary[];
   isAdmin: boolean;
 }) {
   const router = useRouter();
+  const [terminalFilter, setTerminalFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<string>(topics[0]?.id || 'new');
   const current = topics.find((t) => t.id === selectedId);
+  const filteredTopics = topics.filter((t) =>
+    matchesAdminTerminalFilter(t.terminal_ids, terminalFilter)
+  );
   const [form, setForm] = useState<Omit<AdminSafetyTopicRow, 'id'> & { id?: string }>(
     current
-      ? { ...current }
+      ? { ...current, terminal_ids: current.terminal_ids ?? [] }
       : {
           slug: '',
           topic: '',
@@ -59,6 +73,7 @@ export function SafetyManagerClient({
           requires_acknowledgement: true,
           acknowledgement_statement: 'I have reviewed and understand this safety guidance.',
           sort_order: topics.length + 1,
+          terminal_ids: [],
         }
   );
   const [saving, setSaving] = useState(false);
@@ -85,11 +100,12 @@ export function SafetyManagerClient({
         requires_acknowledgement: true,
         acknowledgement_statement: 'I have reviewed and understand this safety guidance.',
         sort_order: topics.length + 1,
+        terminal_ids: [],
       });
       return;
     }
     setSelectedId(t.id);
-    setForm({ ...t });
+    setForm({ ...t, terminal_ids: t.terminal_ids ?? [] });
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -120,6 +136,7 @@ export function SafetyManagerClient({
           requiresAcknowledgement: form.requires_acknowledgement,
           acknowledgementStatement: form.acknowledgement_statement,
           sortOrder: Number(form.sort_order || 0),
+          terminalIds: form.terminal_ids ?? [],
         }),
       });
       const json = await res.json();
@@ -140,21 +157,29 @@ export function SafetyManagerClient({
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-4 border border-[#DDD9CF] bg-[#FFFFFF]">
-        <div className="flex items-center justify-between border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
-            Safety Topics ({topics.length})
-          </h2>
-          <button
-            type="button"
-            onClick={() => selectTopic('new')}
-            className="inline-flex items-center gap-1 border border-[#200C78] px-2.5 py-1 text-xs font-semibold text-[#200C78]"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>New</span>
-          </button>
+        <div className="space-y-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
+              Safety Topics ({filteredTopics.length}/{topics.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => selectTopic('new')}
+              className="inline-flex items-center gap-1 border border-[#200C78] px-2.5 py-1 text-xs font-semibold text-[#200C78]"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>New</span>
+            </button>
+          </div>
+          <TerminalFilterSelect
+            id="safetyTerminalFilter"
+            terminals={terminals}
+            value={terminalFilter}
+            onChange={setTerminalFilter}
+          />
         </div>
         <div className="divide-y divide-[#DDD9CF]">
-          {topics.map((t) => (
+          {filteredTopics.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -174,6 +199,7 @@ export function SafetyManagerClient({
               >
                 {t.status.replace('_', ' ')} · v{t.version_label}
               </p>
+              <TerminalChips terminalIds={t.terminal_ids} terminals={terminals} />
             </button>
           ))}
         </div>
@@ -314,6 +340,12 @@ export function SafetyManagerClient({
             className="mt-1 w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
           />
         </div>
+
+        <TerminalIdsField
+          terminals={terminals}
+          value={form.terminal_ids ?? []}
+          onChange={(nextIds) => setForm({ ...form, terminal_ids: nextIds })}
+        />
 
         <div className="flex flex-wrap gap-6 border-t border-[#DDD9CF] pt-4 text-xs font-medium text-[#0E0B1F]">
           <label className="flex items-center gap-2">

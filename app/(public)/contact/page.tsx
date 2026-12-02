@@ -10,6 +10,8 @@ import {
   getPublicTerminals,
 } from '@/lib/public/content';
 import { buildPublicMetadata } from '@/lib/public/seo';
+import { shouldShowTerminalMapPin } from '@/lib/domain/terminals';
+import { isStaging } from '@/lib/env';
 
 export async function generateMetadata(): Promise<Metadata> {
   const { page } = await getPublicPageBlocks('contact');
@@ -23,12 +25,18 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function ContactPage() {
-  const [{ blocks }, settings, socialLinks, terminals] = await Promise.all([
+  const stagingMode = isStaging();
+  const [{ blocks }, settings, socialLinks, rawTerminals] = await Promise.all([
     getPublicPageBlocks('contact'),
     getPublicSiteSettings(),
     getPublicSocialLinks(),
     getPublicTerminals(),
   ]);
+  const terminals = rawTerminals.filter((t) => t.is_active);
+  const terminalHeaderList =
+    terminals.length > 0
+      ? terminals.map((t) => `${t.name} (${t.city}, ${t.state})`).join(' · ')
+      : '52 Logistics Operations';
 
   const mainCopy = blocks.main_copy?.body || APPROVED_CONTACT_COPY;
 
@@ -37,7 +45,7 @@ export default async function ContactPage() {
       <section className="border-b border-[#DDD9CF] bg-[#FFFFFF]">
         <div className="mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
           <p className="text-xs font-semibold uppercase tracking-widest text-[#B34100]">
-            Direct Company Directory · Terminals 170 &amp; 176 (PA)
+            Direct Company Directory · {terminalHeaderList}
           </p>
           <SplitHeadline
             as="h1"
@@ -101,37 +109,58 @@ export default async function ContactPage() {
             {/* Active Operating Terminals & Map Pin Status */}
             <article className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 sm:p-8 space-y-5">
               <div className="flex items-start gap-3">
-                <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[#F4640C]" aria-hidden="true" />
                 <div>
                   <h2 className="text-lg font-bold text-[#0E0B1F]">
                     Operating Terminals &amp; Addresses
                   </h2>
                   <p className="mt-1 text-xs text-[#5C586E]">
                     Interactive map pins remain disabled until each terminal address is verified
-                    by administration.
+                    and enabled by administration.
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {terminals.map((t) => (
-                  <div key={t.id} className="border border-[#DDD9CF] bg-[#F7F6F2] p-4">
-                    <p className="text-sm font-bold text-[#200C78]">
-                      {t.name} ({t.operation_types || 'Operations'})
-                    </p>
-                    <p className="mt-1.5 font-mono text-xs text-[#0E0B1F]">
-                      {t.street}
-                      <br />
-                      {t.city}, {t.state} {t.zip}
-                    </p>
-                    {!t.address_verified && (
-                      <p className="mt-2 text-[11px] font-medium text-[#5C586E]">
-                        Map pin unverified — pin disabled
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
+              {terminals.length === 0 ? (
+                <p className="text-sm text-[#5C586E]">
+                  No active operating terminals are currently listed.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {terminals.map((t) => {
+                    const showPin = shouldShowTerminalMapPin(t);
+                    const mapsHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                      `${t.street}, ${t.city}, ${t.state} ${t.zip}`
+                    )}`;
+                    return (
+                      <div key={t.id} className="border border-[#DDD9CF] bg-[#F7F6F2] p-4">
+                        <p className="text-sm font-bold text-[#200C78]">
+                          {t.name} ({t.operation_types || 'Operations'})
+                        </p>
+                        <p className="mt-1.5 font-mono text-xs text-[#0E0B1F]">
+                          {t.street}
+                          <br />
+                          {t.city}, {t.state} {t.zip}
+                        </p>
+                        {showPin ? (
+                          <a
+                            href={mapsHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#200C78] underline underline-offset-2 hover:text-[#B34100]"
+                          >
+                            <MapPin className="h-3.5 w-3.5 text-[#F4640C]" aria-hidden="true" />
+                            <span>View Map Pin</span>
+                          </a>
+                        ) : !t.address_verified && stagingMode ? (
+                          <p className="mt-2 text-[11px] font-medium text-[#B34100]">
+                            Address pending owner verification
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </article>
 
             {/* Official Social & Indeed Accounts */}

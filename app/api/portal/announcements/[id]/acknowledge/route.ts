@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { SIGNATURE_INPUT_SCHEMA } from '@/lib/portal/academy';
+import { ensureDriverRecord } from '@/lib/portal/data';
+import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
 
 export async function POST(
@@ -44,11 +46,18 @@ export async function POST(
 
   const { data: announcement } = await admin
     .from('announcements')
-    .select('id, title, version, status, publish_at, expire_at, acknowledgement_statement')
+    .select('id, title, version, status, publish_at, expire_at, acknowledgement_statement, terminal_ids')
     .eq('id', id)
     .maybeSingle();
 
   if (!announcement || announcement.status !== 'approved') {
+    return NextResponse.json({ error: 'Published announcement not found.' }, { status: 404 });
+  }
+
+  const driverRecord = await ensureDriverRecord(session);
+  if (
+    !terminalApplies(announcement.terminal_ids as string[] | null, driverRecord?.terminal_id)
+  ) {
     return NextResponse.json({ error: 'Published announcement not found.' }, { status: 404 });
   }
 

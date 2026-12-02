@@ -39,7 +39,7 @@ export default async function PortalProfilePage() {
           <div>
             <dt className="text-xs font-semibold uppercase text-[#5C586E]">Assigned Terminal</dt>
             <dd className="mt-1 text-xs font-medium text-[#0E0B1F]">
-              {driver?.terminal || 'FedEx – Harrisburg, Terminal 170'}
+              {driver?.terminalName || 'Terminal not assigned yet'}
             </dd>
           </div>
           <div>

@@ -4,6 +4,13 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bell, Plus, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import type { TerminalSummary } from '@/lib/domain/terminals';
+import {
+  TerminalChips,
+  TerminalFilterSelect,
+  TerminalIdsField,
+  matchesAdminTerminalFilter,
+} from '@/components/admin/TerminalAssignmentControls';
 
 export interface AdminMeetingRow {
   id: string;
@@ -18,6 +25,7 @@ export interface AdminMeetingRow {
   due_date: string | null;
   status: 'draft' | 'under_review' | 'approved' | 'retired';
   requires_quiz: boolean;
+  terminal_ids?: string[];
   attendanceCounts: {
     assigned: number;
     acknowledged: number;
@@ -27,14 +35,20 @@ export interface AdminMeetingRow {
 
 export function MeetingsManagerClient({
   meetings,
+  terminals = [],
   isAdmin,
 }: {
   meetings: AdminMeetingRow[];
+  terminals?: TerminalSummary[];
   isAdmin: boolean;
 }) {
   const router = useRouter();
+  const [terminalFilter, setTerminalFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<string>(meetings[0]?.id || 'new');
   const current = meetings.find((m) => m.id === selectedId);
+  const filteredMeetings = meetings.filter((m) =>
+    matchesAdminTerminalFilter(m.terminal_ids, terminalFilter)
+  );
   const [form, setForm] = useState({
     id: current?.id || undefined,
     title: current?.title || '',
@@ -49,6 +63,7 @@ export function MeetingsManagerClient({
     dueDate: current?.due_date ? current.due_date.slice(0, 16) : '',
     status: current?.status || ('draft' as const),
     assignAllDrivers: true,
+    terminalIds: current?.terminal_ids ?? ([] as string[]),
   });
   const [busy, setBusy] = useState(false);
 
@@ -68,6 +83,7 @@ export function MeetingsManagerClient({
         dueDate: '',
         status: 'draft',
         assignAllDrivers: true,
+        terminalIds: [],
       });
       return;
     }
@@ -84,6 +100,7 @@ export function MeetingsManagerClient({
       dueDate: m.due_date ? m.due_date.slice(0, 16) : '',
       status: m.status,
       assignAllDrivers: true,
+      terminalIds: m.terminal_ids ?? [],
     });
   }
 
@@ -110,6 +127,7 @@ export function MeetingsManagerClient({
           status: form.status,
           requiresQuiz: false,
           assignAllDrivers: form.assignAllDrivers,
+          terminalIds: form.terminalIds,
         }),
       });
       const json = await res.json();
@@ -149,26 +167,34 @@ export function MeetingsManagerClient({
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-4 border border-[#DDD9CF] bg-[#FFFFFF]">
-        <div className="flex items-center justify-between border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
-            Safety Meetings ({meetings.length})
-          </h2>
-          <button
-            type="button"
-            onClick={() => selectMeeting('new')}
-            className="inline-flex items-center gap-1 border border-[#200C78] px-2.5 py-1 text-xs font-semibold text-[#200C78]"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>New</span>
-          </button>
+        <div className="space-y-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
+              Safety Meetings ({filteredMeetings.length}/{meetings.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => selectMeeting('new')}
+              className="inline-flex items-center gap-1 border border-[#200C78] px-2.5 py-1 text-xs font-semibold text-[#200C78]"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>New</span>
+            </button>
+          </div>
+          <TerminalFilterSelect
+            id="meetingsTerminalFilter"
+            terminals={terminals}
+            value={terminalFilter}
+            onChange={setTerminalFilter}
+          />
         </div>
         <div className="divide-y divide-[#DDD9CF]">
-          {meetings.length === 0 ? (
+          {filteredMeetings.length === 0 ? (
             <p className="p-4 text-xs text-[#5C586E]">
-              No safety meetings scheduled yet. Create your first meeting on the right.
+              No safety meetings match this filter.
             </p>
           ) : (
-            meetings.map((m) => (
+            filteredMeetings.map((m) => (
               <button
                 key={m.id}
                 type="button"
@@ -186,6 +212,7 @@ export function MeetingsManagerClient({
                   {m.status} · {m.attendanceCounts.acknowledged} Ack /{' '}
                   {m.attendanceCounts.overdue} Overdue
                 </p>
+                <TerminalChips terminalIds={m.terminal_ids} terminals={terminals} />
               </button>
             ))
           )}
@@ -333,6 +360,12 @@ export function MeetingsManagerClient({
           />
         </div>
 
+        <TerminalIdsField
+          terminals={terminals}
+          value={form.terminalIds}
+          onChange={(nextIds) => setForm({ ...form, terminalIds: nextIds })}
+        />
+
         <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
           <input
             type="checkbox"
@@ -340,7 +373,7 @@ export function MeetingsManagerClient({
             onChange={(e) => setForm({ ...form, assignAllDrivers: e.target.checked })}
             className="h-4 w-4 accent-[#200C78]"
           />
-          <span>Assign all active 52 Logistics drivers automatically when approved</span>
+          <span>Assign active drivers matching selected terminals when approved</span>
         </label>
       </form>
     </div>

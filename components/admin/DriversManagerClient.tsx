@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Ban, CheckCircle2, ClipboardCheck, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import { getSelectableTerminals } from '@/lib/domain/terminals';
 
 export interface AdminDriverTerminalOption {
   id: string;
@@ -17,7 +18,7 @@ export interface AdminDriverTerminalOption {
 export interface AdminDriverRow {
   id: string;
   employee_code: string | null;
-  terminal: string;
+  terminalName: string;
   terminal_id: string | null;
   hire_date: string | null;
   disabled_at: string | null;
@@ -38,11 +39,16 @@ export function DriversManagerClient({
 }) {
   const router = useRouter();
   const [terminalFilter, setTerminalFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'disabled'>('all');
 
-  const visibleDrivers =
-    terminalFilter === 'all'
-      ? drivers
-      : drivers.filter((d) => d.terminal_id === terminalFilter);
+  const visibleDrivers = drivers.filter((d) => {
+    const isDisabled = Boolean(d.disabled_at || d.account_status === 'inactive_disabled');
+    if (statusFilter === 'active' && isDisabled) return false;
+    if (statusFilter === 'disabled' && !isDisabled) return false;
+    if (terminalFilter === '__unassigned__') return !d.terminal_id;
+    if (terminalFilter !== 'all' && d.terminal_id !== terminalFilter) return false;
+    return true;
+  });
 
   const [selectedId, setSelectedId] = useState(drivers[0]?.id || '');
   const selected =
@@ -56,6 +62,11 @@ export function DriversManagerClient({
   const [terminalId, setTerminalId] = useState(selected?.terminal_id || '');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const selectableTerminals = getSelectableTerminals(
+    terminals,
+    selected?.terminal_id ? [selected.terminal_id] : []
+  );
 
   function selectDriver(d: AdminDriverRow) {
     setSelectedId(d.id);
@@ -75,11 +86,6 @@ export function DriversManagerClient({
     }
     setBusy(true);
     try {
-      const matchedTerm = terminals.find((t) => t.id === terminalId);
-      const terminalLabel = matchedTerm
-        ? `${matchedTerm.name} – ${matchedTerm.city}, ${matchedTerm.state}`
-        : selected.terminal;
-
       const res = await fetch('/api/admin/drivers', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -89,7 +95,6 @@ export function DriversManagerClient({
           employeeCode: employeeCode || null,
           hireDate: hireDate || null,
           terminalId: terminalId || null,
-          terminal: terminalLabel,
           reason: reason.trim() || undefined,
         }),
       });
@@ -99,7 +104,7 @@ export function DriversManagerClient({
         action === 'disable_access'
           ? 'Driver portal access disabled & active sessions revoked.'
           : action === 'assign_onboarding'
-          ? `Assigned ${json.modulesAssigned ?? 6} onboarding modules. ${json.emailNotice || ''}`
+          ? `Assigned ${json.modulesAssigned ?? 0} onboarding module(s). ${json.emailNotice || ''}`
           : 'Driver record updated.'
       );
       setReason('');
@@ -125,23 +130,36 @@ export function DriversManagerClient({
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-5 border border-[#DDD9CF] bg-[#FFFFFF]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
+        <div className="space-y-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
-            Driver Roster ({visibleDrivers.length})
+            Driver Roster ({visibleDrivers.length}/{drivers.length})
           </h2>
-          <select
-            aria-label="Filter drivers by terminal"
-            value={terminalFilter}
-            onChange={(e) => setTerminalFilter(e.target.value)}
-            className="border border-[#DDD9CF] bg-[#FFFFFF] px-2 py-1 text-xs text-[#0E0B1F]"
-          >
-            <option value="all">All Terminals</option>
-            {terminals.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name} ({t.city})
-              </option>
-            ))}
-          </select>
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              aria-label="Filter drivers by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'disabled')}
+              className="min-h-[36px] border border-[#DDD9CF] bg-[#FFFFFF] px-2 py-1 text-xs text-[#0E0B1F]"
+            >
+              <option value="all">All Statuses</option>
+              <option value="active">Active Drivers</option>
+              <option value="disabled">Disabled Access</option>
+            </select>
+            <select
+              aria-label="Filter drivers by terminal"
+              value={terminalFilter}
+              onChange={(e) => setTerminalFilter(e.target.value)}
+              className="min-h-[36px] border border-[#DDD9CF] bg-[#FFFFFF] px-2 py-1 text-xs text-[#0E0B1F]"
+            >
+              <option value="all">All Terminals</option>
+              <option value="__unassigned__">Unassigned</option>
+              {terminals.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} {!t.is_active ? '(Inactive)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className="divide-y divide-[#DDD9CF]">
           {visibleDrivers.map((d) => (
@@ -167,7 +185,7 @@ export function DriversManagerClient({
                     selected?.id === d.id ? 'text-[#DDD9CF]' : 'text-[#5C586E]'
                   }`}
                 >
-                  {d.terminal}
+                  {d.terminalName}
                 </p>
               </div>
               <div className="text-right shrink-0">
@@ -196,7 +214,7 @@ export function DriversManagerClient({
       {selected && (
         <div className="lg:col-span-7 space-y-5 border border-[#DDD9CF] bg-[#FFFFFF] p-6">
           <div className="border-b border-[#DDD9CF] pb-4">
-            <p className="font-mono text-xs uppercase text-[#5C586E]">{selected.terminal}</p>
+            <p className="font-mono text-xs uppercase text-[#5C586E]">{selected.terminalName}</p>
             <h2 className="text-lg font-bold text-[#0E0B1F]">
               {selected.full_name || selected.email}
             </h2>
@@ -236,8 +254,8 @@ export function DriversManagerClient({
                 onChange={(e) => setTerminalId(e.target.value)}
                 className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
               >
-                <option value="">Unassigned / Preserve Label</option>
-                {terminals.map((t) => (
+                <option value="">Terminal not assigned yet</option>
+                {selectableTerminals.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name} — {t.city}, {t.state} {!t.is_active ? '(Inactive)' : ''}
                   </option>

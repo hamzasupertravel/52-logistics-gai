@@ -119,8 +119,8 @@ export default async function AdminDashboardPage() {
           Admin Console
         </h1>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Environment: {stagingMode ? 'Staging (Noindex Active)' : 'Production'} · Harrisburg
-          Terminal 170 · Role: {session.role.replace('_', ' ')}
+          Environment: {stagingMode ? 'Staging (Noindex Active)' : 'Production'} · 52 Logistics
+          Operations · Role: {session.role.replace('_', ' ')}
         </p>
       </div>
 
@@ -156,7 +156,7 @@ export default async function AdminDashboardPage() {
             <p className="mt-2 font-mono text-2xl font-bold text-[#0E0B1F] tabular-nums">
               {metrics.publishedJobs}
             </p>
-            <p className="mt-1 text-xs text-[#5C586E]">Terminals 170, 176 &amp; Flex</p>
+            <p className="mt-1 text-xs text-[#5C586E]">Active terminals &amp; Flex</p>
           </div>
 
           <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5">

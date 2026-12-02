@@ -10,11 +10,14 @@ import {
   evaluateModuleEligibility,
   sanitizeQuizForDriver,
 } from '@/lib/portal/academy';
+import { resolveTerminalName, terminalApplies } from '@/lib/domain/terminals';
 
 export interface DriverRecord {
   id: string;
   employee_code: string | null;
   terminal: string;
+  terminal_id: string | null;
+  terminalName: string;
   hire_date: string | null;
   portal_invited_at: string | null;
   portal_activated_at: string | null;
@@ -35,6 +38,7 @@ export interface PortalModuleOverview {
   is_restricted: boolean;
   approval_state: ApprovalStatus;
   current_version_id: string | null;
+  terminal_ids?: string[];
   currentVersion: {
     id: string;
     version_number: number;
@@ -88,6 +92,7 @@ export interface PortalSystemResource {
   is_required: boolean;
   owner_approved: boolean;
   sort_order: number;
+  terminal_ids?: string[];
 }
 
 export interface HandbookVersionRecord {
@@ -125,6 +130,7 @@ export interface SafetyResourceRecord {
   requires_acknowledgement: boolean;
   acknowledgement_statement: string;
   sort_order: number;
+  terminal_ids?: string[];
 }
 
 export interface SafetyMeetingItem {
@@ -141,6 +147,7 @@ export interface SafetyMeetingItem {
   due_date: string | null;
   status: ApprovalStatus;
   requires_quiz: boolean;
+  terminal_ids?: string[];
   attendance: {
     id: string;
     state: MeetingDriverState;
@@ -180,6 +187,7 @@ export interface AnnouncementItem {
   version: number;
   status: ApprovalStatus;
   acknowledgedAt: string | null;
+  terminal_ids?: string[];
 }
 
 export interface AcknowledgementLedgerRow {
@@ -201,18 +209,39 @@ export interface AcknowledgementLedgerRow {
   objectTitle: string;
 }
 
+function mapDriverRow(row: Record<string, unknown>): DriverRecord {
+  const terminalsRel = row.terminals as
+    | { name?: string | null }
+    | Array<{ name?: string | null }>
+    | null
+    | undefined;
+  return {
+    id: String(row.id),
+    employee_code: (row.employee_code as string | null) ?? null,
+    terminal: String(row.terminal || ''),
+    terminal_id: (row.terminal_id as string | null) ?? null,
+    terminalName: resolveTerminalName(terminalsRel),
+    hire_date: (row.hire_date as string | null) ?? null,
+    portal_invited_at: (row.portal_invited_at as string | null) ?? null,
+    portal_activated_at: (row.portal_activated_at as string | null) ?? null,
+    emergency_contact: (row.emergency_contact as DriverRecord['emergency_contact']) ?? {},
+  };
+}
+
 export async function ensureDriverRecord(session: SessionContext): Promise<DriverRecord | null> {
   const admin = createSupabaseAdminClient();
   if (!admin) return null;
 
   const { data: existing } = await admin
     .from('drivers')
-    .select('id, employee_code, terminal, hire_date, portal_invited_at, portal_activated_at, emergency_contact')
+    .select(
+      'id, employee_code, terminal, terminal_id, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, emergency_contact'
+    )
     .eq('id', session.userId)
     .maybeSingle();
 
   if (existing) {
-    return existing as DriverRecord;
+    return mapDriverRow(existing as unknown as Record<string, unknown>);
   }
 
   if (session.role !== 'driver') {
@@ -224,16 +253,19 @@ export async function ensureDriverRecord(session: SessionContext): Promise<Drive
     .upsert(
       {
         id: session.userId,
-        terminal: 'Terminal 170 – Lewisberry, PA',
+        terminal: 'Terminal not assigned yet',
+        terminal_id: null,
         portal_activated_at: new Date().toISOString(),
         emergency_contact: {},
       },
       { onConflict: 'id' }
     )
-    .select('id, employee_code, terminal, hire_date, portal_invited_at, portal_activated_at, emergency_contact')
+    .select(
+      'id, employee_code, terminal, terminal_id, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, emergency_contact'
+    )
     .maybeSingle();
 
-  return (inserted as DriverRecord | null) ?? null;
+  return inserted ? mapDriverRow(inserted as unknown as Record<string, unknown>) : null;
 }
 
 export async function getDriverProfileData(session: SessionContext) {
@@ -266,7 +298,7 @@ export async function getAcademyOverviewData(session: SessionContext): Promise<{
     await Promise.all([
       admin
         .from('modules')
-        .select('id, slug, module_number, title, objective, sort_order, is_restricted, approval_state, current_version_id')
+        .select('id, slug, module_number, title, objective, sort_order, is_restricted, approval_state, current_version_id, terminal_ids')
         .order('sort_order', { ascending: true }),
       admin
         .from('module_versions')
@@ -306,8 +338,10 @@ export async function getAcademyOverviewData(session: SessionContext): Promise<{
   }
 
   const moduleTitleMap = new Map<string, string>();
+  const moduleTerminalMap = new Map<string, string[] | null>();
   for (const m of rawModules ?? []) {
     moduleTitleMap.set(m.id, m.title);
+    moduleTerminalMap.set(m.id, (m.terminal_ids as string[] | null) ?? null);
   }
 
   const dueDateMap = new Map<string, string | null>();
@@ -315,12 +349,22 @@ export async function getAcademyOverviewData(session: SessionContext): Promise<{
     dueDateMap.set(a.object_id, a.due_date ?? null);
   }
 
-  const modules: PortalModuleOverview[] = (rawModules ?? []).map((mod) => {
+  const isDriverViewer = session.role === 'driver';
+  const visibleRawModules = (rawModules ?? []).filter((mod) =>
+    isDriverViewer ? terminalApplies(mod.terminal_ids as string[] | null, driverRecord?.terminal_id) : true
+  );
+
+  const modules: PortalModuleOverview[] = visibleRawModules.map((mod) => {
     const currentVersion = mod.current_version_id
       ? versionMap.get(mod.current_version_id) ?? null
       : null;
     const progress = progressMap.get(mod.id) ?? null;
-    const prereqId = currentVersion?.prerequisite_module_id ?? null;
+    const rawPrereqId = currentVersion?.prerequisite_module_id ?? null;
+    const prereqApplies =
+      !rawPrereqId ||
+      !isDriverViewer ||
+      terminalApplies(moduleTerminalMap.get(rawPrereqId), driverRecord?.terminal_id);
+    const prereqId = prereqApplies ? rawPrereqId : null;
     const prereqProgress = prereqId ? progressMap.get(prereqId) ?? null : null;
 
     const eligibility = evaluateModuleEligibility({
@@ -343,6 +387,7 @@ export async function getAcademyOverviewData(session: SessionContext): Promise<{
       is_restricted: mod.is_restricted,
       approval_state: mod.approval_state as ApprovalStatus,
       current_version_id: mod.current_version_id,
+      terminal_ids: Array.isArray(mod.terminal_ids) ? mod.terminal_ids : [],
       currentVersion,
       progress,
       dueDate: dueDateMap.get(mod.id) ?? null,
@@ -409,13 +454,19 @@ export async function getAcademyModuleDetail(session: SessionContext, slugOrNumb
   }
 
   // Module 3 links to approved/seeded systems
-  const { data: systems } =
+  const { data: rawSystems } =
     target.module_number === 3
       ? await admin
           .from('system_resources')
-          .select('id, slug, name, resource_type, ios_url, android_url, web_url, phone_number, is_restricted, owner_approved')
+          .select('id, slug, name, resource_type, ios_url, android_url, web_url, phone_number, is_restricted, owner_approved, terminal_ids')
           .order('sort_order', { ascending: true })
       : { data: [] };
+
+  const systems = (rawSystems ?? []).filter((s) =>
+    session.role === 'driver'
+      ? terminalApplies(s.terminal_ids as string[] | null, driverRecord?.terminal_id)
+      : true
+  );
 
   // Module 6 management verification queue for authorized management or admin
   let verificationQueue: Array<{
@@ -434,7 +485,7 @@ export async function getAcademyModuleDetail(session: SessionContext, slugOrNumb
     const [{ data: allDrivers }, { data: allProgress }] = await Promise.all([
       admin
         .from('drivers')
-        .select('id, terminal, profiles!inner(full_name, email, account_status)')
+        .select('id, terminal_id, terminals(name), profiles!inner(full_name, email, account_status)')
         .order('created_at', { ascending: false }),
       admin.from('progress').select('driver_id, module_id, status, driver_certified_at, management_verified_at'),
     ]);
@@ -456,6 +507,10 @@ export async function getAcademyModuleDetail(session: SessionContext, slugOrNumb
         | { full_name?: string; email?: string; account_status?: string }[]
         | null;
       const prof = Array.isArray(profRaw) ? profRaw[0] : profRaw;
+      const terminalRaw = d.terminals as unknown as
+        | { name?: string | null }
+        | Array<{ name?: string | null }>
+        | null;
       const entries = progressByDriver.get(d.id) ?? [];
       const mod6 = entries.find((e) => e.module_id === target.id);
       const completedCount = entries.filter(
@@ -466,7 +521,7 @@ export async function getAcademyModuleDetail(session: SessionContext, slugOrNumb
         driverId: d.id,
         driverName: prof?.full_name || prof?.email || 'Driver',
         driverEmail: prof?.email || '',
-        terminal: d.terminal,
+        terminal: resolveTerminalName(terminalRaw),
         moduleStatus: mod6?.status || 'not_started',
         certifiedAt: mod6?.driver_certified_at || null,
         verifiedAt: mod6?.management_verified_at || null,
@@ -486,18 +541,27 @@ export async function getAcademyModuleDetail(session: SessionContext, slugOrNumb
   };
 }
 
-export async function getSystemResourcesData(): Promise<PortalSystemResource[]> {
+export async function getSystemResourcesData(
+  session?: SessionContext
+): Promise<PortalSystemResource[]> {
   const admin = createSupabaseAdminClient();
   if (!admin) return [];
+
+  const driverRecord =
+    session?.role === 'driver' ? await ensureDriverRecord(session) : null;
 
   const { data } = await admin
     .from('system_resources')
     .select(
-      'id, slug, name, resource_type, purpose, account_creator, ios_url, android_url, web_url, phone_number, training_video_url, first_login_steps, company_config, support_contact, privacy_warning, is_restricted, is_required, owner_approved, sort_order'
+      'id, slug, name, resource_type, purpose, account_creator, ios_url, android_url, web_url, phone_number, training_video_url, first_login_steps, company_config, support_contact, privacy_warning, is_restricted, is_required, owner_approved, sort_order, terminal_ids'
     )
     .order('sort_order', { ascending: true });
 
-  return (data ?? []) as PortalSystemResource[];
+  return ((data ?? []) as PortalSystemResource[]).filter((sys) =>
+    session?.role === 'driver'
+      ? terminalApplies(sys.terminal_ids, driverRecord?.terminal_id)
+      : true
+  );
 }
 
 export async function getHandbookData(session: SessionContext): Promise<{
@@ -554,16 +618,20 @@ export async function getHandbookData(session: SessionContext): Promise<{
 }
 
 export async function getSafetyCenterData(session: SessionContext): Promise<{
+  driverRecord: DriverRecord | null;
   topics: Array<SafetyResourceRecord & { acknowledgedAt: string | null }>;
 }> {
   const admin = createSupabaseAdminClient();
-  if (!admin) return { topics: [] };
+  if (!admin) return { driverRecord: null, topics: [] };
+
+  const driverRecord =
+    session.role === 'driver' ? await ensureDriverRecord(session) : null;
 
   const [{ data: resources }, { data: acks }] = await Promise.all([
     admin
       .from('safety_resources')
       .select(
-        'id, slug, topic, source_name, source_url, owner_name, summary_markdown, full_text_markdown, media_url, transcript_markdown, version_label, review_date, effective_date, audience, status, is_restricted, requires_acknowledgement, acknowledgement_statement, sort_order'
+        'id, slug, topic, source_name, source_url, owner_name, summary_markdown, full_text_markdown, media_url, transcript_markdown, version_label, review_date, effective_date, audience, status, is_restricted, requires_acknowledgement, acknowledgement_statement, sort_order, terminal_ids'
       )
       .order('sort_order', { ascending: true }),
     admin
@@ -578,8 +646,15 @@ export async function getSafetyCenterData(session: SessionContext): Promise<{
     if (!ackMap.has(a.object_id)) ackMap.set(a.object_id, a.signed_at);
   }
 
+  const visibleResources = ((resources ?? []) as SafetyResourceRecord[]).filter((r) =>
+    session.role === 'driver'
+      ? terminalApplies(r.terminal_ids, driverRecord?.terminal_id)
+      : true
+  );
+
   return {
-    topics: ((resources ?? []) as SafetyResourceRecord[]).map((r) => ({
+    driverRecord,
+    topics: visibleResources.map((r) => ({
       ...r,
       acknowledgedAt: ackMap.get(r.id) ?? null,
     })),
@@ -594,7 +669,7 @@ export async function getSafetyResourceDetail(session: SessionContext, slugOrId:
   const query = admin
     .from('safety_resources')
     .select(
-      'id, slug, topic, source_name, source_url, owner_name, summary_markdown, full_text_markdown, media_url, transcript_markdown, version_label, review_date, effective_date, audience, status, is_restricted, requires_acknowledgement, acknowledgement_statement, sort_order'
+      'id, slug, topic, source_name, source_url, owner_name, summary_markdown, full_text_markdown, media_url, transcript_markdown, version_label, review_date, effective_date, audience, status, is_restricted, requires_acknowledgement, acknowledgement_statement, sort_order, terminal_ids'
     );
 
   const { data: resource } = isUuid
@@ -602,6 +677,13 @@ export async function getSafetyResourceDetail(session: SessionContext, slugOrId:
     : await query.eq('slug', slugOrId).maybeSingle();
 
   if (!resource) return null;
+
+  if (session.role === 'driver') {
+    const driverRecord = await ensureDriverRecord(session);
+    if (!terminalApplies(resource.terminal_ids as string[] | null, driverRecord?.terminal_id)) {
+      return null;
+    }
+  }
 
   const [{ data: ack }, { data: quizRow }] = await Promise.all([
     admin
@@ -657,12 +739,13 @@ export async function getSafetyResourceDetail(session: SessionContext, slugOrId:
 }
 
 export async function getSafetyMeetingsData(session: SessionContext): Promise<{
+  driverRecord: DriverRecord | null;
   meetings: SafetyMeetingItem[];
   isRosterManager: boolean;
   rosterDrivers: Array<{ id: string; name: string; email: string }>;
 }> {
   const admin = createSupabaseAdminClient();
-  if (!admin) return { meetings: [], isRosterManager: false, rosterDrivers: [] };
+  if (!admin) return { driverRecord: null, meetings: [], isRosterManager: false, rosterDrivers: [] };
 
   const driverRecord = await ensureDriverRecord(session);
   const isRosterManager = session.role === 'admin' || session.authorizedManagement;
@@ -672,7 +755,7 @@ export async function getSafetyMeetingsData(session: SessionContext): Promise<{
       admin
         .from('safety_meetings')
         .select(
-          'id, title, scheduled_at, audience, delivery_mode, agenda, materials_url, materials_markdown, attendance_method, acknowledgement_statement, due_date, status, requires_quiz'
+          'id, title, scheduled_at, audience, delivery_mode, agenda, materials_url, materials_markdown, attendance_method, acknowledgement_statement, due_date, status, requires_quiz, terminal_ids'
         )
         .order('scheduled_at', { ascending: false, nullsFirst: false }),
       driverRecord
@@ -722,9 +805,13 @@ export async function getSafetyMeetingsData(session: SessionContext): Promise<{
     });
   }
 
-  const visibleMeetings = (rawMeetings ?? []).filter((m) =>
-    isRosterManager ? true : m.status === 'approved'
-  );
+  const visibleMeetings = (rawMeetings ?? []).filter((m) => {
+    if (!isRosterManager && m.status !== 'approved') return false;
+    if (session.role === 'driver') {
+      return terminalApplies(m.terminal_ids as string[] | null, driverRecord?.terminal_id);
+    }
+    return true;
+  });
 
   let rosterDrivers: Array<{ id: string; name: string; email: string }> = [];
   if (isRosterManager) {
@@ -759,23 +846,27 @@ export async function getSafetyMeetingsData(session: SessionContext): Promise<{
     due_date: m.due_date,
     status: m.status,
     requires_quiz: m.requires_quiz,
+    terminal_ids: Array.isArray(m.terminal_ids) ? m.terminal_ids : [],
     attendance: attendanceMap.get(m.id) ?? null,
     quiz: quizByMeeting.get(m.id) ?? null,
   }));
 
-  return { meetings, isRosterManager, rosterDrivers };
+  return { driverRecord, meetings, isRosterManager, rosterDrivers };
 }
 
 export async function getAnnouncementsData(session: SessionContext): Promise<AnnouncementItem[]> {
   const admin = createSupabaseAdminClient();
   if (!admin) return [];
 
+  const driverRecord =
+    session.role === 'driver' ? await ensureDriverRecord(session) : null;
+
   const nowIso = new Date().toISOString();
   const [{ data: rawAnnouncements }, { data: rawAcks }] = await Promise.all([
     admin
       .from('announcements')
       .select(
-        'id, title, category, priority, audience, source_attribution, source_date, summary, content_markdown, attachment_path, requires_acknowledgement, acknowledgement_statement, deadline_at, publish_at, expire_at, version, status'
+        'id, title, category, priority, audience, source_attribution, source_date, summary, content_markdown, attachment_path, requires_acknowledgement, acknowledgement_statement, deadline_at, publish_at, expire_at, version, status, terminal_ids'
       )
       .eq('status', 'approved')
       .order('source_date', { ascending: false, nullsFirst: false }),
@@ -801,6 +892,12 @@ export async function getAnnouncementsData(session: SessionContext): Promise<Ann
     .filter((a) => {
       if (a.publish_at && a.publish_at > nowIso) return false;
       if (a.expire_at && a.expire_at <= nowIso) return false;
+      if (
+        session.role === 'driver' &&
+        !terminalApplies(a.terminal_ids as string[] | null, driverRecord?.terminal_id)
+      ) {
+        return false;
+      }
       return true;
     })
     .sort((a, b) => {
@@ -879,6 +976,7 @@ export async function getPortalContactsData() {
         zip: '17339',
         operation_types: 'Linehaul URR',
         address_verified: false,
+        map_pin_enabled: false,
       },
       {
         code: '176',
@@ -889,25 +987,27 @@ export async function getPortalContactsData() {
         zip: '17057',
         operation_types: 'Hybrid and P&D URR',
         address_verified: false,
+        map_pin_enabled: false,
       },
     ],
   };
 
   if (!admin) return fallback;
 
-  const [{ data: settings }, { data: terminalRows }] = await Promise.all([
+  const [{ data: settings }, { data: terminalRows, error: terminalRowsErr }] = await Promise.all([
     admin
       .from('settings')
       .select('key, value, verified')
       .in('key', ['contact_emails', 'company_address']),
     admin
       .from('terminals')
-      .select('code, name, street, city, state, zip, operation_types, address_verified, is_active')
+      .select('code, name, street, city, state, zip, operation_types, address_verified, map_pin_enabled, is_active')
       .eq('is_active', true)
-      .order('sort_order', { ascending: true }),
+      .order('sort_order', { ascending: true })
+      .order('code', { ascending: true }),
   ]);
 
-  if (terminalRows && terminalRows.length > 0) {
+  if (!terminalRowsErr && terminalRows) {
     fallback.terminals = terminalRows.map((t) => ({
       code: t.code,
       name: t.name,
@@ -917,7 +1017,13 @@ export async function getPortalContactsData() {
       zip: t.zip,
       operation_types: t.operation_types,
       address_verified: Boolean(t.address_verified),
+      map_pin_enabled: Boolean(t.map_pin_enabled),
     }));
+    fallback.terminal =
+      terminalRows.length > 0
+        ? terminalRows.map((t) => `${t.name} (${t.city}, ${t.state})`).join(' & ')
+        : 'Operating terminals pending confirmation';
+    fallback.addressVerified = terminalRows.some((t) => Boolean(t.address_verified));
   }
 
   for (const row of settings ?? []) {
@@ -931,8 +1037,12 @@ export async function getPortalContactsData() {
       if (typeof val.city === 'string') fallback.city = val.city;
       if (typeof val.state === 'string') fallback.state = val.state;
       if (typeof val.zip === 'string') fallback.zip = val.zip;
-      if (typeof val.terminal === 'string') fallback.terminal = val.terminal;
-      fallback.addressVerified = Boolean(row.verified);
+      if (typeof val.terminal === 'string' && (!terminalRows || terminalRows.length === 0)) {
+        fallback.terminal = val.terminal;
+      }
+      if (!terminalRows || terminalRows.length === 0) {
+        fallback.addressVerified = Boolean(row.verified);
+      }
     }
   }
 

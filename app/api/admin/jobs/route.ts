@@ -69,11 +69,28 @@ async function saveJob(request: NextRequest, isCreate: boolean) {
   if (resolvedTerminalId) {
     const { data: termRow, error: termErr } = await admin
       .from('terminals')
-      .select('id, name, street, city, state, zip')
+      .select('id, name, street, city, state, zip, is_active')
       .eq('id', resolvedTerminalId)
       .maybeSingle();
     if (termErr || !termRow) {
       return NextResponse.json({ error: 'Selected terminal was not found.' }, { status: 400 });
+    }
+    if (!termRow.is_active) {
+      let keepingExisting = false;
+      if (!isCreate && d.id) {
+        const { data: existingJob } = await admin
+          .from('jobs')
+          .select('terminal_id')
+          .eq('id', d.id)
+          .maybeSingle();
+        keepingExisting = existingJob?.terminal_id === resolvedTerminalId;
+      }
+      if (!keepingExisting) {
+        return NextResponse.json(
+          { error: 'Deactivated terminals cannot be assigned to new or updated openings.' },
+          { status: 400 }
+        );
+      }
     }
     if (!resolvedTerminalLocation || resolvedTerminalLocation === 'Terminal 170 — Lewisberry, PA') {
       resolvedTerminalLocation = `${termRow.name} — ${termRow.street}, ${termRow.city}, ${termRow.state} ${termRow.zip}`;

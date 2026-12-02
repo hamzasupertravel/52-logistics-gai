@@ -9,13 +9,17 @@ export default async function PortalMeetingsPage() {
   const { session } = await getCurrentSessionContext();
   if (!session) redirect('/auth');
 
-  const { meetings, isRosterManager, rosterDrivers } = await getSafetyMeetingsData(session);
+  const { driverRecord, meetings, isRosterManager, rosterDrivers } =
+    await getSafetyMeetingsData(session);
 
   return (
     <div className="space-y-6">
       <div className="border-b border-[#DDD9CF] pb-4">
         <p className="font-mono text-xs uppercase text-[#5C586E]">
-          Terminals 170 &amp; 176 · Scheduled Briefings &amp; Remote Reviews
+          {session.role === 'driver' && driverRecord?.terminalName
+            ? driverRecord.terminalName
+            : 'All Operating Terminals'}{' '}
+          · Scheduled Briefings &amp; Remote Reviews
         </p>
         <h1 className="font-display-italic mt-1 text-3xl uppercase text-[#200C78]">
           Safety Meetings

@@ -4,6 +4,13 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Activity, Lock, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import type { TerminalSummary } from '@/lib/domain/terminals';
+import {
+  TerminalChips,
+  TerminalFilterSelect,
+  TerminalIdsField,
+  matchesAdminTerminalFilter,
+} from '@/components/admin/TerminalAssignmentControls';
 
 export interface AdminSystemResourceRow {
   id: string;
@@ -32,24 +39,33 @@ export interface AdminSystemResourceRow {
   last_link_test_at: string | null;
   last_link_test_ok: boolean | null;
   sort_order: number;
+  terminal_ids?: string[];
 }
 
 export function SystemsManagerClient({
   resources,
+  terminals = [],
   isAdmin,
 }: {
   resources: AdminSystemResourceRow[];
+  terminals?: TerminalSummary[];
   isAdmin: boolean;
 }) {
   const router = useRouter();
+  const [terminalFilter, setTerminalFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(resources[0]?.id || '');
   const selected = resources.find((r) => r.id === selectedId) || resources[0];
-  const [form, setForm] = useState<AdminSystemResourceRow | null>(selected ? { ...selected } : null);
+  const [form, setForm] = useState<AdminSystemResourceRow | null>(
+    selected ? { ...selected, terminal_ids: selected.terminal_ids ?? [] } : null
+  );
   const [busy, setBusy] = useState(false);
+  const filteredResources = resources.filter((r) =>
+    matchesAdminTerminalFilter(r.terminal_ids, terminalFilter)
+  );
 
   function selectResource(r: AdminSystemResourceRow) {
     setSelectedId(r.id);
-    setForm({ ...r });
+    setForm({ ...r, terminal_ids: r.terminal_ids ?? [] });
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -80,6 +96,7 @@ export function SystemsManagerClient({
           isRequired: form.is_required,
           ownerApproved: form.owner_approved,
           sortOrder: Number(form.sort_order || 0),
+          terminalIds: form.terminal_ids ?? [],
         }),
       });
       const json = await res.json();
@@ -122,13 +139,19 @@ export function SystemsManagerClient({
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-4 border border-[#DDD9CF] bg-[#FFFFFF]">
-        <div className="border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
+        <div className="space-y-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
-            Systems &amp; Restricted Procedures ({resources.length})
+            Systems &amp; Restricted Procedures ({filteredResources.length}/{resources.length})
           </h2>
+          <TerminalFilterSelect
+            id="systemsTerminalFilter"
+            terminals={terminals}
+            value={terminalFilter}
+            onChange={setTerminalFilter}
+          />
         </div>
         <div className="divide-y divide-[#DDD9CF]">
-          {resources.map((r) => (
+          {filteredResources.map((r) => (
             <button
               key={r.id}
               type="button"
@@ -153,6 +176,7 @@ export function SystemsManagerClient({
                   ? ' · Link Failed'
                   : ''}
               </p>
+              <TerminalChips terminalIds={r.terminal_ids} terminals={terminals} />
             </button>
           ))}
         </div>
@@ -290,6 +314,12 @@ export function SystemsManagerClient({
             className="mt-1 w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
           />
         </div>
+
+        <TerminalIdsField
+          terminals={terminals}
+          value={form.terminal_ids ?? []}
+          onChange={(nextIds) => setForm({ ...form, terminal_ids: nextIds })}
+        />
 
         <div className="flex flex-wrap gap-6 border-t border-[#DDD9CF] pt-4 text-xs font-medium text-[#0E0B1F]">
           <label className="flex items-center gap-2">

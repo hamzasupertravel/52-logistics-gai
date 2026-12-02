@@ -3,10 +3,12 @@ import { ExternalLink, ShieldCheck } from 'lucide-react';
 import { requireRole } from '@/lib/auth/guards';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import {
+  APPLICATION_STATUSES,
   APPLICATION_STATUS_BADGE_CLASSES,
   APPLICATION_STATUS_LABELS,
   type ApplicationStatus,
 } from '@/lib/domain/rules';
+import { isValidApplicationStatus } from '@/lib/recruiting/validation';
 import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
 import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
 
@@ -15,7 +17,7 @@ export const dynamic = 'force-dynamic';
 export default async function AdminApplicationsPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ terminalId?: string }>;
+  searchParams?: Promise<{ terminalId?: string; status?: string }>;
 }) {
   await requireRole(['admin'], { requireMfa: true });
   const sp = (await searchParams) ?? {};
@@ -23,6 +25,7 @@ export default async function AdminApplicationsPage({
     sp.terminalId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sp.terminalId)
       ? sp.terminalId
       : '';
+  const statusFilter = sp.status && isValidApplicationStatus(sp.status) ? sp.status : '';
 
   const admin = createSupabaseAdminClient();
 
@@ -39,7 +42,14 @@ export default async function AdminApplicationsPage({
     terminalLabel: string;
     isFlex: boolean;
   }> = [];
-  let terminals: Array<{ id: string; code: string; name: string; city: string; state: string }> = [];
+  let terminals: Array<{
+    id: string;
+    code: string;
+    name: string;
+    city: string;
+    state: string;
+    is_active: boolean;
+  }> = [];
   let demographicsCount = 0;
   let demographicsEnabled = false;
   let queryError: string | null = null;
@@ -58,6 +68,9 @@ export default async function AdminApplicationsPage({
     if (terminalId) {
       appQuery = appQuery.eq('terminal_id', terminalId);
     }
+    if (statusFilter) {
+      appQuery = appQuery.eq('status', statusFilter);
+    }
 
     const [
       { data: appRows, error: appErr },
@@ -74,7 +87,7 @@ export default async function AdminApplicationsPage({
         .maybeSingle(),
       admin
         .from('terminals')
-        .select('id, code, name, city, state')
+        .select('id, code, name, city, state, is_active')
         .order('sort_order', { ascending: true }),
     ]);
 
@@ -181,7 +194,23 @@ export default async function AdminApplicationsPage({
               <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
                 Recent Applications ({apps.length})
               </h2>
-              <form method="GET" className="flex items-center gap-2">
+              <form method="GET" className="flex flex-wrap items-center gap-2">
+                <label htmlFor="admin-status-filter" className="text-xs font-semibold text-[#5C586E]">
+                  Status:
+                </label>
+                <select
+                  id="admin-status-filter"
+                  name="status"
+                  defaultValue={statusFilter}
+                  className="border border-[#DDD9CF] bg-[#FFFFFF] px-2.5 py-1 text-xs text-[#0E0B1F]"
+                >
+                  <option value="">All 14 Statuses</option>
+                  {APPLICATION_STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {APPLICATION_STATUS_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
                 <label htmlFor="admin-terminal-filter" className="text-xs font-semibold text-[#5C586E]">
                   Terminal:
                 </label>
@@ -194,7 +223,7 @@ export default async function AdminApplicationsPage({
                   <option value="">All Terminals &amp; Flex</option>
                   {terminals.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.name} ({t.city})
+                      {t.name} ({t.city}) {!t.is_active ? '(Inactive)' : ''}
                     </option>
                   ))}
                 </select>

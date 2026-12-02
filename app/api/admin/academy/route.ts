@@ -3,6 +3,8 @@ import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { recordAuditEvent } from '@/lib/audit';
 import { adminAcademyMutationSchema, findForbiddenLocationField } from '@/lib/admin/validation';
+import { validateTerminalIdsExist } from '@/lib/admin/terminals';
+import { terminalApplies } from '@/lib/domain/terminals';
 
 export async function POST(request: NextRequest) {
   const guard = await requireApiRole(['admin', 'content_manager']);
@@ -53,6 +55,11 @@ export async function POST(request: NextRequest) {
 
     if (!existingModule) {
       return NextResponse.json({ error: 'Module not found.' }, { status: 404 });
+    }
+
+    const termCheck = await validateTerminalIdsExist(admin, d.terminalIds);
+    if (!termCheck.ok) {
+      return NextResponse.json({ error: termCheck.error }, { status: 400 });
     }
 
     const { data: maxVerRow } = await admin
@@ -115,6 +122,7 @@ export async function POST(request: NextRequest) {
         is_restricted: d.isRestricted,
         approval_state: d.moduleApprovalState,
         current_version_id: insertedVersion.id,
+        terminal_ids: termCheck.terminalIds,
       })
       .eq('id', d.moduleId);
 
@@ -135,6 +143,7 @@ export async function POST(request: NextRequest) {
         moduleApprovalState: d.moduleApprovalState,
         versionApprovalState: d.versionApprovalState,
         quizCount: d.quizQuestions?.length ?? 0,
+        terminalIds: termCheck.terminalIds,
       },
       ip,
     });
@@ -143,14 +152,38 @@ export async function POST(request: NextRequest) {
   }
 
   if (d.action === 'assign_module') {
-    let targetIds = d.driverIds ?? [];
-    if (d.assignAllActive || targetIds.length === 0) {
+    const { data: modMeta } = await admin
+      .from('modules')
+      .select('id, terminal_ids')
+      .eq('id', d.moduleId)
+      .maybeSingle();
+
+    if (!modMeta) {
+      return NextResponse.json({ error: 'Module not found.' }, { status: 404 });
+    }
+
+    const moduleTerminalIds = (modMeta.terminal_ids as string[] | null) ?? [];
+    const requestedIds = d.driverIds ?? [];
+    let targetDrivers: Array<{ id: string; terminal_id: string | null }> = [];
+
+    if (d.assignAllActive || requestedIds.length === 0) {
       const { data: activeDrivers } = await admin
         .from('drivers')
-        .select('id')
+        .select('id, terminal_id')
         .is('disabled_at', null);
-      targetIds = (activeDrivers ?? []).map((dr) => dr.id);
+      targetDrivers = (activeDrivers ?? []) as Array<{ id: string; terminal_id: string | null }>;
+    } else {
+      const { data: selectedDrivers } = await admin
+        .from('drivers')
+        .select('id, terminal_id')
+        .in('id', requestedIds)
+        .is('disabled_at', null);
+      targetDrivers = (selectedDrivers ?? []) as Array<{ id: string; terminal_id: string | null }>;
     }
+
+    const targetIds = targetDrivers
+      .filter((dr) => terminalApplies(moduleTerminalIds, dr.terminal_id))
+      .map((dr) => dr.id);
 
     const rows = targetIds.map((driverId) => ({
       driver_id: driverId,

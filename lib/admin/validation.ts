@@ -251,6 +251,7 @@ export const adminAcademyMutationSchema = z.discriminatedUnion('action', [
     versionApprovalState: z.enum(APPROVAL_STATUS_VALUES),
     quizTitle: z.string().trim().max(160).optional().default('Knowledge Check'),
     quizQuestions: z.array(quizQuestionInputSchema).max(30).optional().default([]),
+    terminalIds: z.array(z.string().uuid()).default([]),
   }),
   z.object({
     action: z.literal('assign_module'),
@@ -298,6 +299,7 @@ export const adminSystemResourceSchema = z.object({
   isRequired: z.boolean().default(true),
   ownerApproved: z.boolean().default(false),
   sortOrder: z.coerce.number().int().min(0).max(100).default(0),
+  terminalIds: z.array(z.string().uuid()).default([]),
 });
 
 export const adminSafetyResourceSchema = z.object({
@@ -327,6 +329,7 @@ export const adminSafetyResourceSchema = z.object({
   sortOrder: z.coerce.number().int().min(0).max(100).default(0),
   quizTitle: z.string().trim().max(160).optional().default('Safety Knowledge Check'),
   quizQuestions: z.array(quizQuestionInputSchema).max(20).optional().default([]),
+  terminalIds: z.array(z.string().uuid()).default([]),
 });
 
 export const adminMeetingSchema = z.object({
@@ -346,6 +349,7 @@ export const adminMeetingSchema = z.object({
   quizTitle: z.string().trim().max(160).optional().default('Safety Meeting Verification'),
   quizQuestions: z.array(quizQuestionInputSchema).max(20).optional().default([]),
   assignAllDrivers: z.boolean().default(true),
+  terminalIds: z.array(z.string().uuid()).default([]),
 });
 
 export const adminAnnouncementSchema = z.object({
@@ -365,6 +369,7 @@ export const adminAnnouncementSchema = z.object({
   expireAt: z.string().trim().optional().nullable(),
   status: z.enum(APPROVAL_STATUS_VALUES),
   bumpMaterialVersion: z.boolean().default(false),
+  terminalIds: z.array(z.string().uuid()).default([]),
 });
 
 export const adminSocialLinkSchema = z

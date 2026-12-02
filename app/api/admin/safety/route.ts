@@ -3,6 +3,7 @@ import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { recordAuditEvent } from '@/lib/audit';
 import { adminSafetyResourceSchema, findForbiddenLocationField } from '@/lib/admin/validation';
+import { validateTerminalIdsExist } from '@/lib/admin/terminals';
 
 async function saveSafety(request: NextRequest, isCreate: boolean) {
   const guard = await requireApiRole(['admin', 'content_manager']);
@@ -49,6 +50,11 @@ async function saveSafety(request: NextRequest, isCreate: boolean) {
     return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });
   }
 
+  const termCheck = await validateTerminalIdsExist(admin, d.terminalIds);
+  if (!termCheck.ok) {
+    return NextResponse.json({ error: termCheck.error }, { status: 400 });
+  }
+
   const payload = {
     slug: d.slug,
     topic: d.topic,
@@ -68,6 +74,7 @@ async function saveSafety(request: NextRequest, isCreate: boolean) {
     requires_acknowledgement: d.requiresAcknowledgement,
     acknowledgement_statement: d.acknowledgementStatement,
     sort_order: d.sortOrder,
+    terminal_ids: termCheck.terminalIds,
   };
 
   const query =
@@ -110,7 +117,12 @@ async function saveSafety(request: NextRequest, isCreate: boolean) {
     action: isCreate ? 'admin_safety_topic_created' : 'admin_safety_topic_updated',
     entityType: 'safety_resources',
     entityId: saved.id,
-    metadata: { slug: saved.slug, status: saved.status, isRestricted: saved.is_restricted },
+    metadata: {
+      slug: saved.slug,
+      status: saved.status,
+      isRestricted: saved.is_restricted,
+      terminalIds: termCheck.terminalIds,
+    },
     ip,
   });
 

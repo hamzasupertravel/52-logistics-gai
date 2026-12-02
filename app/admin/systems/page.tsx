@@ -4,6 +4,8 @@ import {
   SystemsManagerClient,
   type AdminSystemResourceRow,
 } from '@/components/admin/SystemsManagerClient';
+import { listAllTerminalsForAdmin } from '@/lib/admin/terminals';
+import type { TerminalSummary } from '@/lib/domain/terminals';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,12 +14,14 @@ export default async function AdminSystemsPage() {
   const admin = createSupabaseAdminClient();
 
   let resources: AdminSystemResourceRow[] = [];
+  let terminals: TerminalSummary[] = [];
   if (admin) {
-    const { data } = await admin
-      .from('system_resources')
-      .select('*')
-      .order('sort_order', { ascending: true });
+    const [{ data }, terminalRows] = await Promise.all([
+      admin.from('system_resources').select('*').order('sort_order', { ascending: true }),
+      listAllTerminalsForAdmin(admin),
+    ]);
     resources = (data as AdminSystemResourceRow[] | null) ?? [];
+    terminals = terminalRows as TerminalSummary[];
   }
 
   return (
@@ -27,12 +31,16 @@ export default async function AdminSystemsPage() {
           Apps, Systems &amp; Restricted Procedures
         </h1>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Configure Motive, Whip Around, MyFleetAI, Trip Buddy, FedEx AVR, and Harrisburg Terminal
-          Gate Access. Restricted procedures remain invisible to public routes and emails.
+          Configure Motive, Whip Around, MyFleetAI, Trip Buddy, FedEx AVR, and Terminal Gate
+          Access. Restricted procedures remain invisible to public routes and emails.
         </p>
       </div>
 
-      <SystemsManagerClient resources={resources} isAdmin={session.role === 'admin'} />
+      <SystemsManagerClient
+        resources={resources}
+        terminals={terminals}
+        isAdmin={session.role === 'admin'}
+      />
     </div>
   );
 }

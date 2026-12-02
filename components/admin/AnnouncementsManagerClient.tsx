@@ -4,6 +4,13 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bell, FileUp, Plus, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import type { TerminalSummary } from '@/lib/domain/terminals';
+import {
+  TerminalChips,
+  TerminalFilterSelect,
+  TerminalIdsField,
+  matchesAdminTerminalFilter,
+} from '@/components/admin/TerminalAssignmentControls';
 
 export interface AdminAnnouncementRow {
   id: string;
@@ -29,21 +36,28 @@ export interface AdminAnnouncementRow {
   expire_at: string | null;
   version: number;
   status: 'draft' | 'under_review' | 'approved' | 'retired';
+  terminal_ids?: string[];
   ackCount: number;
 }
 
 export function AnnouncementsManagerClient({
   announcements,
+  terminals = [],
   isAdmin,
   queryError,
 }: {
   announcements: AdminAnnouncementRow[];
+  terminals?: TerminalSummary[];
   isAdmin: boolean;
   queryError?: string | null;
 }) {
   const router = useRouter();
+  const [terminalFilter, setTerminalFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<string>(announcements[0]?.id || 'new');
   const current = announcements.find((a) => a.id === selectedId);
+  const filteredAnnouncements = announcements.filter((a) =>
+    matchesAdminTerminalFilter(a.terminal_ids, terminalFilter)
+  );
   const [form, setForm] = useState({
     id: current?.id || undefined,
     title: current?.title || '',
@@ -62,6 +76,7 @@ export function AnnouncementsManagerClient({
     expireAt: current?.expire_at ? current.expire_at.slice(0, 16) : '',
     status: current?.status || ('draft' as AdminAnnouncementRow['status']),
     bumpMaterialVersion: false,
+    terminalIds: current?.terminal_ids ?? ([] as string[]),
   });
   const [attachment, setAttachment] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,6 +102,7 @@ export function AnnouncementsManagerClient({
         expireAt: '',
         status: 'draft',
         bumpMaterialVersion: false,
+        terminalIds: [],
       });
       return;
     }
@@ -107,6 +123,7 @@ export function AnnouncementsManagerClient({
       expireAt: item.expire_at ? item.expire_at.slice(0, 16) : '',
       status: item.status,
       bumpMaterialVersion: false,
+      terminalIds: item.terminal_ids ?? [],
     });
   }
 
@@ -132,6 +149,7 @@ export function AnnouncementsManagerClient({
       if (form.expireAt) fd.set('expireAt', new Date(form.expireAt).toISOString());
       fd.set('status', form.status);
       fd.set('bumpMaterialVersion', String(form.bumpMaterialVersion));
+      fd.set('terminalIds', JSON.stringify(form.terminalIds));
       if (attachment) fd.set('attachment', attachment);
 
       const res = await fetch('/api/admin/announcements', {
@@ -182,26 +200,34 @@ export function AnnouncementsManagerClient({
       )}
       <div className="grid gap-6 lg:grid-cols-12">
       <div className="lg:col-span-4 border border-[#DDD9CF] bg-[#FFFFFF]">
-        <div className="flex items-center justify-between border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
-            Announcements ({announcements.length})
-          </h2>
-          <button
-            type="button"
-            onClick={() => selectItem('new')}
-            className="inline-flex items-center gap-1 border border-[#200C78] px-2.5 py-1 text-xs font-semibold text-[#200C78]"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>New</span>
-          </button>
+        <div className="space-y-2 border-b border-[#DDD9CF] bg-[#F7F6F2] px-4 py-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
+              Announcements ({filteredAnnouncements.length}/{announcements.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => selectItem('new')}
+              className="inline-flex items-center gap-1 border border-[#200C78] px-2.5 py-1 text-xs font-semibold text-[#200C78]"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>New</span>
+            </button>
+          </div>
+          <TerminalFilterSelect
+            id="announcementsTerminalFilter"
+            terminals={terminals}
+            value={terminalFilter}
+            onChange={setTerminalFilter}
+          />
         </div>
         <div className="divide-y divide-[#DDD9CF]">
-          {announcements.length === 0 ? (
+          {filteredAnnouncements.length === 0 ? (
             <p className="p-4 text-xs text-[#5C586E]">
-              No announcements created yet. Publish company, safety, or terminal notices here.
+              No announcements match this terminal filter.
             </p>
           ) : (
-            announcements.map((a) => (
+            filteredAnnouncements.map((a) => (
               <button
                 key={a.id}
                 type="button"
@@ -218,6 +244,7 @@ export function AnnouncementsManagerClient({
                 >
                   {a.status} · v{a.version} · {a.priority} · {a.ackCount} Acks
                 </p>
+                <TerminalChips terminalIds={a.terminal_ids} terminals={terminals} />
               </button>
             ))
           )}
@@ -415,6 +442,12 @@ export function AnnouncementsManagerClient({
             />
           </label>
         </div>
+
+        <TerminalIdsField
+          terminals={terminals}
+          value={form.terminalIds}
+          onChange={(nextIds) => setForm({ ...form, terminalIds: nextIds })}
+        />
 
         <div className="space-y-3 border-t border-[#DDD9CF] pt-4 text-xs">
           <div className="flex flex-wrap gap-6 font-medium text-[#0E0B1F]">

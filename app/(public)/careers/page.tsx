@@ -35,7 +35,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function CareersPage() {
   const stagingMode = isStaging();
-  const [{ jobs, error: jobsError }, terminals, siteSettings, pageData, media, socialLinks] =
+  const [{ jobs, error: jobsError }, rawTerminals, siteSettings, pageData, media, socialLinks] =
     await Promise.all([
       getPublicJobsWithStatus(),
       getPublicTerminals(),
@@ -44,6 +44,11 @@ export default async function CareersPage() {
       getApprovedPublicMedia(),
       getPublicSocialLinks(),
     ]);
+  const terminals = rawTerminals.filter((t) => t.is_active);
+  const terminalBannerText =
+    terminals.length > 0
+      ? terminals.map((t) => `${t.name} (${t.city}, ${t.state})`).join(' & ')
+      : '52 Logistics Active Operations';
 
   const flexBlock = pageData.blocks['flex_program'];
   const jobPostingsJsonLd = buildJobPostingsJsonLd(jobs);
@@ -65,7 +70,7 @@ export default async function CareersPage() {
             <div>
               <div className="inline-flex flex-wrap items-center gap-2 border border-[#F4640C]/50 bg-[#17132E] px-3 py-1.5 text-xs font-semibold uppercase tracking-widest text-[#F7F6F2]">
                 <MapPin className="h-3.5 w-3.5 text-[#F4640C]" aria-hidden="true" />
-                <span>Terminal 170 (Lewisberry, PA) &amp; Terminal 176 (Middletown, PA)</span>
+                <span>{terminalBannerText}</span>
               </div>
 
               <SplitHeadline
@@ -73,12 +78,11 @@ export default async function CareersPage() {
                 inHero
                 className="font-display-italic mt-5 text-4xl uppercase leading-[0.96] text-[#F7F6F2] sm:text-6xl [text-wrap:balance]"
               >
-                Terminals 170, 176 &amp; Flex Driver Openings.
+                Driving &amp; Flex Driver Openings.
               </SplitHeadline>
 
               <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#A9A5BA]">
-                Review active schedules for Linehaul URR at Terminal 170 (Lewisberry, PA), Hybrid
-                and P&amp;D URR at Terminal 176 (Middletown, PA), and the 1–7 day Flex Driver
+                Review active schedules across {terminalBannerText}, and the 1–7 day Flex Driver
                 Program. Select any position or apply as a Flex Driver below.
               </p>
 
@@ -122,6 +126,7 @@ export default async function CareersPage() {
       <section className="mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
         <CareersDispatchBoard
           jobs={jobs}
+          terminals={terminals}
           siteSettings={siteSettings}
           flexBlockBody={flexBlock?.body}
           flexBlockApprovalState={flexBlock?.approval_state}

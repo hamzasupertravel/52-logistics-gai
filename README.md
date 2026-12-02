@@ -6,13 +6,13 @@ Harrisburg Terminal 170 public recruiting website, employment application pipeli
 
 - **Public Recruiting Site (`/`):** Home, About, Careers (`6` Harrisburg openings), Driver Resources Preview, Contact, FAQ, Legal drafts, and multi-step Employment Application (`/apply`, `/apply/resume/[token]`, `/apply/missing/[token]`) with Step 5 private uploads for `CDL front`, `CDL back`, `DOT medical card`, and optional `Resume` (PDF, JPG, PNG, HEIC; plus DOCX for Resume), governed by `cdl_upload_enabled` and `dot_medical_upload_enabled` settings.
 - **Authentication (`/auth`, `/auth/setup`, `/auth/mfa`, `/auth/reset-password`):** Supabase Auth with mandatory MFA (`aal2`) for `admin`, `recruiter`, and `temp_developer` accounts, single-use hashed invitation links, and server-verified role isolation.
-- **Driver Portal (`/portal/*`):** Dashboard, Profile & Emergency Contact, 6-module Driver Academy with server-graded quizzes and signature certification, Required Apps & Systems (Trip Buddy & restricted procedures gated until owner approval), versioned Driver Handbook with electronic acknowledgement receipts, 9+ Safety Center topics, Safety Meetings, Announcements, Acknowledgements ledger, and Contacts.
-- **Recruiter Workspace (`/recruiter/*`):** Pipeline review, status history, missing-item request tokens, manual First Advantage and DocuSign handoff tracking (including `POST /api/recruiter/applications/[id]/fadv/package` to assemble temporary 5-minute signed ZIP packages in private bucket `fadv-packages`), short-lived signed file downloads, and audited CSV/PDF exports (voluntary demographics and document URLs/paths excluded).
-- **Admin Console (`/admin/*`):** 21 role-scoped tools covering CMS copy, openings, drivers, user invitations & expirations, Academy/Handbook/Safety/Meetings/Announcements authoring, Acknowledgements receipts, Forms & Retention controls, Operational Reports, Media Register (`sharp` SHA-256 + WebP derivative generation), Email Templates & Retry queue, Social/Indeed link checks, Organization Settings, Audit Log, and the Launch Checklist.
+- **Driver Portal (`/portal/*`):** Dashboard, Profile & Emergency Contact, Driver Academy with server-graded quizzes and signature certification, Required Apps & Systems (Trip Buddy & restricted procedures gated until owner approval), versioned Driver Handbook with electronic acknowledgement receipts, Safety Center topics, Safety Meetings, Announcements, Acknowledgements ledger, and Contacts—all filtered server-side by assigned terminal (`terminalApplies(item.terminal_ids, driver.terminal_id)` with `admin` and `content_manager` preview access).
+- **Recruiter Workspace (`/recruiter/*`):** Pipeline review, status history, missing-item request tokens, manual First Advantage and DocuSign handoff tracking (including `POST /api/recruiter/applications/[id]/fadv/package` to assemble temporary 5-minute signed ZIP packages in private bucket `fadv-packages`), short-lived signed file downloads, and audited CSV/PDF exports preserving combined status and terminal filters (voluntary demographics and document URLs/paths excluded).
+- **Admin Console (`/admin/*`):** Role-scoped tools covering CMS copy, multi-terminal directory (`/admin/terminals` with soft deactivation instead of `DELETE`), openings, drivers (canonical `terminals.id` / `terminal_id`), user invitations & expirations, Academy/Handbook/Safety/Meetings/Announcements authoring with multi-terminal `terminal_ids` selection, Acknowledgements receipts, Forms & Retention controls, Operational Reports (combined status + terminal CSV/PDF filtering), Media Register (`sharp` SHA-256 + WebP derivative generation), Email Templates & Retry queue, Social/Indeed link checks, Organization Settings, Audit Log, and the Launch Checklist. Public and portal terminal map pins render only when both `map_pin_enabled` and `address_verified` are true (`shouldShowTerminalMapPin`).
 
 ## Database Migrations (`supabase/migrations/`)
 
-Run migrations `0001` through `0016` in numeric order against your Supabase Postgres instance:
+Run migrations `0001` through `0017` in numeric order against your Supabase Postgres instance:
 
 1. `0001_enums_and_helpers.sql` — Enums, immutable audit/acknowledgement guards, Harrisburg-only text checks.
 2. `0002_core_auth_profiles_settings.sql` — `profiles`, `user_invitations`, `settings`, `pages`, `content_blocks`, `social_links`, `rate_limits`, `audit_log`.
@@ -30,6 +30,7 @@ Run migrations `0001` through `0016` in numeric order against your Supabase Post
 14. `0014_application_documents.sql` — Applied in Supabase: adds `cdl_front` and `cdl_back` file kinds and enables `cdl_upload_enabled` and `dot_medical_upload_enabled`.
 15. `0015_applicant_files_heic.sql` — Applied in Supabase: adds HEIC/HEIF mime types to `applicant-files`.
 16. `0016_fadv_package.sql` — Applied in Supabase: private `fadv-packages` bucket and `fadv_handoffs` completion/approval date columns.
+17. `0017_terminal_assignments.sql` — Applied in Supabase: adds `terminal_ids uuid[]` (default empty = all terminals) to `modules`, `system_resources`, `safety_resources`, `safety_meetings`, and `announcements`; adds `terminal_applies(item_ids uuid[], terminal_id uuid)`; and blocks deleting terminals via trigger.
 
 ## Security model
 
@@ -59,7 +60,7 @@ Run migrations `0001` through `0016` in numeric order against your Supabase Post
 
 ## Verification Commands
 
-- Unit tests: `npx --yes tsx --test lib/**/*.test.ts`
+- Unit & route tests: `npx --yes tsx --test 'lib/**/*.test.ts' 'app/**/*.test.ts'`
 - Typecheck: `npx tsc --noEmit`
 - Lint: `npm run lint`
 - Production build: `npm run build`

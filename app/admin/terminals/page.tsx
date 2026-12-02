@@ -5,29 +5,66 @@ import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAl
 import {
   TerminalsManagerClient,
   type AdminTerminalRow,
+  type TerminalImpactCounts,
 } from '@/components/admin/TerminalsManagerClient';
 
 export const dynamic = 'force-dynamic';
+
+const CLOSED_APPLICATION_STATUSES = new Set([
+  'hired',
+  'rejected',
+  'fadv_not_cleared',
+  'withdrawn',
+  'archived',
+]);
 
 export default async function AdminTerminalsPage() {
   await requireRole(['admin'], { requireMfa: true });
   const admin = createSupabaseAdminClient();
 
   let terminals: AdminTerminalRow[] = [];
+  const impactCounts: Record<string, TerminalImpactCounts> = {};
   let queryError: string | null = admin ? null : MISSING_SUPABASE_SECRET_ERROR;
 
   if (admin) {
-    const { data, error } = await admin
-      .from('terminals')
-      .select(
-        'id, code, name, street, city, state, zip, operation_types, is_active, address_verified, map_pin_enabled, sort_order'
-      )
-      .order('sort_order', { ascending: true })
-      .order('code', { ascending: true });
-    if (error) {
-      queryError = `Unable to load terminals: ${error.message}`;
+    const [termRes, jobsRes, driversRes, appsRes] = await Promise.all([
+      admin
+        .from('terminals')
+        .select(
+          'id, code, name, street, city, state, zip, operation_types, is_active, address_verified, map_pin_enabled, sort_order'
+        )
+        .order('sort_order', { ascending: true })
+        .order('code', { ascending: true }),
+      admin.from('jobs').select('terminal_id, status').neq('status', 'archived'),
+      admin.from('drivers').select('terminal_id').is('disabled_at', null),
+      admin.from('applications').select('terminal_id, status'),
+    ]);
+    if (termRes.error) {
+      queryError = `Unable to load terminals: ${termRes.error.message}`;
     } else {
-      terminals = (data as AdminTerminalRow[] | null) ?? [];
+      terminals = (termRes.data as AdminTerminalRow[] | null) ?? [];
+      for (const t of terminals) {
+        impactCounts[t.id] = { openJobs: 0, activeDrivers: 0, openApplications: 0 };
+      }
+      for (const j of jobsRes.data ?? []) {
+        if (j.terminal_id && impactCounts[j.terminal_id]) {
+          impactCounts[j.terminal_id].openJobs += 1;
+        }
+      }
+      for (const d of driversRes.data ?? []) {
+        if (d.terminal_id && impactCounts[d.terminal_id]) {
+          impactCounts[d.terminal_id].activeDrivers += 1;
+        }
+      }
+      for (const a of appsRes.data ?? []) {
+        if (
+          a.terminal_id &&
+          impactCounts[a.terminal_id] &&
+          !CLOSED_APPLICATION_STATUSES.has(a.status)
+        ) {
+          impactCounts[a.terminal_id].openApplications += 1;
+        }
+      }
     }
   }
 
@@ -50,7 +87,7 @@ export default async function AdminTerminalsPage() {
           message={queryError}
         />
       ) : (
-        <TerminalsManagerClient initialTerminals={terminals} />
+        <TerminalsManagerClient initialTerminals={terminals} impactCounts={impactCounts} />
       )}
     </div>
   );

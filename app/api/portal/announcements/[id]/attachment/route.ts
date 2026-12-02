@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { ensureDriverRecord } from '@/lib/portal/data';
+import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
 
 export async function GET(
@@ -24,12 +26,21 @@ export async function GET(
 
   const { data: announcement } = await admin
     .from('announcements')
-    .select('id, title, attachment_path, status')
+    .select('id, title, attachment_path, status, terminal_ids')
     .eq('id', id)
     .maybeSingle();
 
   if (!announcement || !announcement.attachment_path || announcement.status !== 'approved') {
     return NextResponse.json({ error: 'Announcement attachment not found.' }, { status: 404 });
+  }
+
+  if (session.role === 'driver') {
+    const driverRecord = await ensureDriverRecord(session);
+    if (
+      !terminalApplies(announcement.terminal_ids as string[] | null, driverRecord?.terminal_id)
+    ) {
+      return NextResponse.json({ error: 'Announcement attachment not found.' }, { status: 404 });
+    }
   }
 
   const { data: blob, error } = await admin.storage

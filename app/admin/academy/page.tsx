@@ -8,6 +8,8 @@ import {
 } from '@/components/admin/AcademyManagerClient';
 import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
 import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
+import { listAllTerminalsForAdmin } from '@/lib/admin/terminals';
+import type { TerminalSummary } from '@/lib/domain/terminals';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,6 +19,7 @@ export default async function AdminAcademyPage() {
 
   let modules: AdminModuleItem[] = [];
   let driverRoster: AdminDriverProgressRow[] = [];
+  let terminals: TerminalSummary[] = [];
   let queryError: string | null = null;
 
   if (!admin) {
@@ -28,11 +31,12 @@ export default async function AdminAcademyPage() {
       { data: quizRows, error: quizErr },
       { data: driverRows, error: driverErr },
       { data: progRows, error: progErr },
+      terminalRows,
     ] = await Promise.all([
       admin
         .from('modules')
         .select(
-          'id, slug, module_number, title, objective, is_restricted, approval_state, current_version_id'
+          'id, slug, module_number, title, objective, is_restricted, approval_state, current_version_id, terminal_ids'
         )
         .order('sort_order', { ascending: true }),
       admin.from('module_versions').select('*'),
@@ -42,7 +46,9 @@ export default async function AdminAcademyPage() {
         .not('module_version_id', 'is', null),
       admin.from('drivers').select('id, profiles(full_name, email)').is('disabled_at', null),
       admin.from('progress').select('driver_id, module_id, status'),
+      listAllTerminalsForAdmin(admin),
     ]);
+    terminals = terminalRows as TerminalSummary[];
 
     queryError = firstQueryErrorMessage(
       [modErr, verErr, quizErr, driverErr, progErr],
@@ -82,6 +88,7 @@ export default async function AdminAcademyPage() {
           is_restricted: m.is_restricted,
           approval_state: m.approval_state,
           current_version_id: m.current_version_id,
+          terminal_ids: (m.terminal_ids as string[] | null) ?? [],
           currentVersion,
           quizTitle: quiz?.title || 'Knowledge Check',
           quizQuestions: quiz?.questions || [],
@@ -126,7 +133,11 @@ export default async function AdminAcademyPage() {
       {queryError ? (
         <DatabaseQueryErrorAlert title="Unable to load Driver Academy" message={queryError} />
       ) : (
-        <AcademyManagerClient modules={modules} driverRoster={driverRoster} />
+        <AcademyManagerClient
+          modules={modules}
+          driverRoster={driverRoster}
+          terminals={terminals}
+        />
       )}
     </div>
   );

@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export default async function AdminReportsPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ terminalId?: string }>;
+  searchParams?: Promise<{ terminalId?: string; status?: string }>;
 }) {
   await requireRole(['admin'], { requireMfa: true });
   const sp = (await searchParams) ?? {};
@@ -19,6 +19,7 @@ export default async function AdminReportsPage({
     sp.terminalId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sp.terminalId)
       ? sp.terminalId
       : null;
+  const statusFilter = (sp.status || '').trim() || null;
 
   const admin = createSupabaseAdminClient();
   let queryError: string | null = null;
@@ -29,6 +30,7 @@ export default async function AdminReportsPage({
     name: string;
     city: string;
     state: string;
+    is_active: boolean;
   }> = [];
 
   if (!admin) {
@@ -42,14 +44,14 @@ export default async function AdminReportsPage({
       overdueCompliance,
       terminalsRes,
     ] = await Promise.all([
-      generateAdminReport('applications', terminalId),
-      generateAdminReport('recruiter_processing', terminalId),
-      generateAdminReport('fadv_handoffs', terminalId),
-      generateAdminReport('academy_completion', terminalId),
-      generateAdminReport('overdue_compliance', terminalId),
+      generateAdminReport('applications', terminalId, statusFilter),
+      generateAdminReport('recruiter_processing', terminalId, statusFilter),
+      generateAdminReport('fadv_handoffs', terminalId, statusFilter),
+      generateAdminReport('academy_completion', terminalId, statusFilter),
+      generateAdminReport('overdue_compliance', terminalId, statusFilter),
       admin
         .from('terminals')
-        .select('id, code, name, city, state')
+        .select('id, code, name, city, state, is_active')
         .order('sort_order', { ascending: true }),
     ]);
 
@@ -96,6 +98,7 @@ export default async function AdminReportsPage({
           reports={reports}
           terminals={terminals}
           selectedTerminalId={terminalId || ''}
+          selectedStatus={statusFilter || ''}
         />
       )}
     </div>

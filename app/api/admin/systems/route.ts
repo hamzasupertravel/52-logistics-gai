@@ -8,6 +8,7 @@ import {
   findForbiddenLocationField,
   isSafePublicHttpsUrl,
 } from '@/lib/admin/validation';
+import { validateTerminalIdsExist } from '@/lib/admin/terminals';
 
 const linkCheckSchema = z.object({
   action: z.literal('test_links'),
@@ -160,6 +161,11 @@ async function upsertSystemResource(
     return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });
   }
 
+  const termCheck = await validateTerminalIdsExist(admin, d.terminalIds);
+  if (!termCheck.ok) {
+    return NextResponse.json({ error: termCheck.error }, { status: 400 });
+  }
+
   const payload = {
     slug: d.slug,
     name: d.name,
@@ -180,6 +186,7 @@ async function upsertSystemResource(
     owner_approved: d.ownerApproved,
     last_reviewed_at: new Date().toISOString(),
     sort_order: d.sortOrder,
+    terminal_ids: termCheck.terminalIds,
   };
 
   const query =
@@ -208,6 +215,7 @@ async function upsertSystemResource(
       slug: saved.slug,
       isRestricted: saved.is_restricted,
       ownerApproved: saved.owner_approved,
+      terminalIds: termCheck.terminalIds,
     },
     ip,
   });

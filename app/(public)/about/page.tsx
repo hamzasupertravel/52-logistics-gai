@@ -17,6 +17,8 @@ import {
 } from '@/lib/public/content';
 import { APPROVED_ABOUT_PARAGRAPHS } from '@/lib/public/approved-copy';
 import { buildPublicMetadata } from '@/lib/public/seo';
+import { shouldShowTerminalMapPin } from '@/lib/domain/terminals';
+import { isStaging } from '@/lib/env';
 
 export async function generateMetadata(): Promise<Metadata> {
   const { page } = await getPublicPageBlocks('about');
@@ -57,12 +59,18 @@ const ONBOARDING_STEPS: TimelineItem[] = [
 ];
 
 export default async function AboutPage() {
-  const [{ blocks }, media, settings, terminals] = await Promise.all([
+  const stagingMode = isStaging();
+  const [{ blocks }, media, settings, rawTerminals] = await Promise.all([
     getPublicPageBlocks('about'),
     getApprovedPublicMedia(),
     getPublicSiteSettings(),
     getPublicTerminals(),
   ]);
+  const terminals = rawTerminals.filter((t) => t.is_active);
+  const terminalEyebrow =
+    terminals.length > 0
+      ? terminals.map((t) => `${t.name} (${t.city}, ${t.state})`).join(' & ')
+      : 'Pennsylvania Operations';
 
   const paragraphs = APPROVED_ABOUT_PARAGRAPHS.map((item) => ({
     ...item,
@@ -79,8 +87,7 @@ export default async function AboutPage() {
       <section className="border-b border-[#DDD9CF] bg-[#FFFFFF]">
         <div className="mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
           <p className="text-xs font-semibold uppercase tracking-widest text-[#B34100]">
-            About 52 Logistics, Inc. · Terminal 170 (Lewisberry, PA) &amp; Terminal 176 (Middletown,
-            PA)
+            About 52 Logistics, Inc. · {terminalEyebrow}
           </p>
           <SplitHeadline
             as="h1"
@@ -113,23 +120,44 @@ export default async function AboutPage() {
 
           {terminals.length > 0 && (
             <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {terminals.map((t) => (
-                <div
-                  key={t.id}
-                  className="flex items-start gap-3 border border-[#DDD9CF] bg-[#FFFFFF] p-4 text-xs"
-                >
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#F4640C]" aria-hidden="true" />
-                  <div>
-                    <p className="font-bold text-[#0E0B1F]">
-                      {t.name} · {t.operation_types || 'Operations'}
-                    </p>
-                    <p className="mt-0.5 font-mono text-[#5C586E]">
-                      {t.street}, {t.city}, {t.state} {t.zip}
-                      {!t.address_verified ? ' · Map pin unverified' : ''}
-                    </p>
+              {terminals.map((t) => {
+                const showPin = shouldShowTerminalMapPin(t);
+                const mapsHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                  `${t.street}, ${t.city}, ${t.state} ${t.zip}`
+                )}`;
+                return (
+                  <div
+                    key={t.id}
+                    className="flex items-start gap-3 border border-[#DDD9CF] bg-[#FFFFFF] p-4 text-xs"
+                  >
+                    {showPin && (
+                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#F4640C]" aria-hidden="true" />
+                    )}
+                    <div>
+                      <p className="font-bold text-[#0E0B1F]">
+                        {t.name} · {t.operation_types || 'Operations'}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[#5C586E]">
+                        {t.street}, {t.city}, {t.state} {t.zip}
+                      </p>
+                      {showPin ? (
+                        <a
+                          href={mapsHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 inline-block text-[11px] font-semibold text-[#200C78] underline underline-offset-2 hover:text-[#B34100]"
+                        >
+                          View Map Pin
+                        </a>
+                      ) : !t.address_verified && stagingMode ? (
+                        <p className="mt-1 text-[11px] font-medium text-[#B34100]">
+                          Address pending owner verification
+                        </p>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

@@ -10,13 +10,16 @@ export default async function PortalSafetyPage() {
   const { session } = await getCurrentSessionContext();
   if (!session) redirect('/auth');
 
-  const { topics } = await getSafetyCenterData(session);
+  const { driverRecord, topics } = await getSafetyCenterData(session);
 
   return (
     <div className="space-y-6">
       <div className="border-b border-[#DDD9CF] pb-4">
         <p className="font-mono text-xs uppercase text-[#5C586E]">
-          Terminals 170 &amp; 176 · Safety Standards &amp; Procedures
+          {session.role === 'driver' && driverRecord?.terminalName
+            ? driverRecord.terminalName
+            : 'All Operating Terminals'}{' '}
+          · Safety Standards &amp; Procedures
         </p>
         <h1 className="font-display-italic mt-1 text-3xl uppercase text-[#200C78]">
           Safety Center

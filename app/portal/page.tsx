@@ -33,7 +33,10 @@ export default async function PortalHomePage() {
       <div className="flex flex-col gap-2 border-b border-[#DDD9CF] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="font-mono text-xs uppercase text-[#5C586E]">
-            Terminals 170 &amp; 176 · Driver Operations Workspace
+            {session.role === 'driver' && data.profileData?.driver?.terminalName
+              ? data.profileData.driver.terminalName
+              : 'All Operating Terminals'}{' '}
+            · Driver Operations Workspace
           </p>
           <h1 className="font-display-italic mt-1 text-3xl uppercase text-[#200C78]">
             Welcome, {session.preferredName || session.fullName || 'Driver'}
@@ -155,7 +158,7 @@ export default async function PortalHomePage() {
           </div>
         </section>
 
-        {/* Quick Links & Harrisburg Support */}
+        {/* Quick Links & Operations Support */}
         <aside className="space-y-6">
           <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
             <h2 className="text-base font-bold text-[#0E0B1F]">Quick Operational Access</h2>
@@ -186,7 +189,7 @@ export default async function PortalHomePage() {
               >
                 <span className="flex items-center gap-2.5">
                   <ShieldAlert className="h-4 w-4 text-[#200C78]" aria-hidden="true" />
-                  <span>Safety Center (9 Topics)</span>
+                  <span>Safety Center</span>
                 </span>
                 <ArrowRight className="h-4 w-4 text-[#5C586E]" aria-hidden="true" />
               </Link>
