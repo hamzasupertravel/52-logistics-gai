@@ -223,6 +223,16 @@ export function evaluateAllLaunchGates(snapshot: LaunchChecklistSnapshot): {
       actionLabel: 'Settings',
     },
     {
+      id: 'fadv_portal_package_confirmation',
+      title: 'First Advantage confirms the employer portal accepts the package files and transfer method (SRS 10.1)',
+      category: 'recruiting_legal',
+      status: 'blocked',
+      detail:
+        'BLOCKED: Waiting for confirmation from First Advantage that the employer portal accepts the package files and manual transfer method (SRS 10.1).',
+      href: '/admin/settings',
+      actionLabel: 'Settings',
+    },
+    {
       id: 'academy_modules',
       title: 'Driver Academy (6 Modules) Approved & Published',
       category: 'driver_operations',

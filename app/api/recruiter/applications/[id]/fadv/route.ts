@@ -18,6 +18,8 @@ const fadvUpdateSchema = z.object({
   handoffStatus: z.enum(FADV_HANDOFF_STATUSES),
   externalCaseId: z.string().trim().max(120).nullable().optional(),
   invitedAt: z.string().trim().max(40).nullable().optional(),
+  completedAt: z.string().trim().max(40).nullable().optional(),
+  fedexApprovalConfirmedAt: z.string().trim().max(40).nullable().optional(),
   lastCheckAt: z.string().trim().max(40).nullable().optional(),
   nextCheckDate: z.string().trim().max(20).nullable().optional(),
   checklist: z
@@ -105,6 +107,8 @@ export async function PATCH(
     recruiter_id: session.userId,
     external_case_id: d.externalCaseId || null,
     invited_at: toIsoOrNull(d.invitedAt),
+    completed_at: toIsoOrNull(d.completedAt),
+    fedex_approval_confirmed_at: toIsoOrNull(d.fedexApprovalConfirmedAt),
     last_check_at: toIsoOrNull(d.lastCheckAt),
     next_check_date: d.nextCheckDate && /^\d{4}-\d{2}-\d{2}$/.test(d.nextCheckDate) ? d.nextCheckDate : null,
     checklist: d.checklist,
@@ -137,6 +141,8 @@ export async function PATCH(
       referenceNumber: app.reference_number,
       handoffStatus: d.handoffStatus,
       hasExternalCaseId: Boolean(d.externalCaseId),
+      hasCompletedAt: Boolean(payload.completed_at),
+      hasFedexApprovalConfirmedAt: Boolean(payload.fedex_approval_confirmed_at),
     },
     ip,
   });

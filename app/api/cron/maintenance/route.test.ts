@@ -1,0 +1,137 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { NextRequest } from 'next/server';
+import { GET, POST } from './route';
+
+function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void> | void) {
+  const prev: Record<string, string | undefined> = {};
+  for (const key of Object.keys(vars)) {
+    prev[key] = process.env[key];
+    if (vars[key] === undefined) delete process.env[key];
+    else process.env[key] = vars[key];
+  }
+  const restore = () => {
+    for (const key of Object.keys(vars)) {
+      if (prev[key] === undefined) delete process.env[key];
+      else process.env[key] = prev[key];
+    }
+  };
+  try {
+    const res = fn();
+    if (res && typeof (res as Promise<void>).then === 'function') {
+      return (res as Promise<void>).finally(restore);
+    }
+    restore();
+    return res;
+  } catch (err) {
+    restore();
+    throw err;
+  }
+}
+
+test('/api/cron/maintenance removes only fadv-packages objects older than 1 hour and reports count', async () => {
+  const removedPaths: string[] = [];
+  const auditPayloads: Record<string, unknown>[] = [];
+  const nowMs = Date.now();
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    );
+    const method = (init?.method || 'GET').toUpperCase();
+
+    if (
+      (url.pathname === '/rest/v1/profiles' ||
+        url.pathname === '/rest/v1/safety_meetings' ||
+        url.pathname === '/rest/v1/social_links') &&
+      method === 'GET'
+    ) {
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (url.pathname === '/storage/v1/object/list/fadv-packages' && method === 'POST') {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      if (!body.prefix) {
+        return new Response(JSON.stringify([{ name: 'app-a', id: null }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify([
+          {
+            name: 'expired-1.zip',
+            id: '1',
+            created_at: new Date(nowMs - 90 * 60 * 1000).toISOString(),
+          },
+          {
+            name: 'expired-2.zip',
+            id: '2',
+            created_at: new Date(nowMs - 120 * 60 * 1000).toISOString(),
+          },
+          {
+            name: 'recent-keep.zip',
+            id: '3',
+            created_at: new Date(nowMs - 10 * 60 * 1000).toISOString(),
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.pathname === '/storage/v1/object/fadv-packages' && method === 'DELETE') {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      if (Array.isArray(body.prefixes)) {
+        removedPaths.push(...body.prefixes);
+      }
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (url.pathname === '/rest/v1/audit_log' && method === 'POST') {
+      auditPayloads.push(typeof init?.body === 'string' ? JSON.parse(init.body) : {});
+      return new Response(JSON.stringify({ id: '1' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    throw new Error(`Unexpected fetch in maintenance test: ${method} ${url.toString()}`);
+  }) as typeof fetch;
+
+  try {
+    await withEnv(
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+        SUPABASE_SECRET_KEY: 'sb_secret_test_key_1234567890',
+        CRON_SECRET: 'cron_secret_at_least_16_chars',
+      },
+      async () => {
+        const unauthReq = new NextRequest('https://staging.52logistics.test/api/cron/maintenance', {
+          method: 'POST',
+        });
+        const unauthRes = await POST(unauthReq);
+        assert.equal(unauthRes.status, 401);
+
+        const req = new NextRequest('https://staging.52logistics.test/api/cron/maintenance', {
+          method: 'GET',
+          headers: { authorization: 'Bearer cron_secret_at_least_16_chars' },
+        });
+        const res = await GET(req);
+        assert.equal(res.status, 200);
+        const json = await res.json();
+        assert.equal(json.ok, true);
+        assert.equal(json.expiredFadvPackagesRemoved, 2);
+        assert.deepEqual(removedPaths, ['app-a/expired-1.zip', 'app-a/expired-2.zip']);
+        assert.equal(auditPayloads.length, 1);
+        assert.equal(
+          (auditPayloads[0].metadata as Record<string, unknown>).expiredFadvPackagesRemoved,
+          2
+        );
+      }
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

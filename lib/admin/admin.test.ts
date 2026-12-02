@@ -101,6 +101,10 @@ test('evaluateAllLaunchGates enforces smtp_live_test and keeps db_security_fix b
   assert.equal(blocked.productionBlocked, true);
   assert.equal(blocked.items.find((i) => i.id === 'smtp_live_test')?.status, 'blocked');
   assert.equal(blocked.items.find((i) => i.id === 'db_security_fix')?.status, 'blocked');
+  assert.equal(
+    blocked.items.find((i) => i.id === 'fadv_portal_package_confirmation')?.status,
+    'blocked'
+  );
 
   const withSmtpPassed = evaluateAllLaunchGates({
     ...baseSnapshot,
@@ -116,6 +120,10 @@ test('evaluateAllLaunchGates enforces smtp_live_test and keeps db_security_fix b
   assert.equal(withSmtpPassed.items.find((i) => i.id === 'smtp_live_test')?.status, 'pass');
   // A5: Open critical DB security gate keeps production launch blocked until applied & tested
   assert.equal(withSmtpPassed.items.find((i) => i.id === 'db_security_fix')?.status, 'blocked');
+  assert.equal(
+    withSmtpPassed.items.find((i) => i.id === 'fadv_portal_package_confirmation')?.status,
+    'blocked'
+  );
   assert.equal(withSmtpPassed.productionBlocked, true);
 });
 

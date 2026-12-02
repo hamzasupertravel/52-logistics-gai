@@ -28,6 +28,7 @@ import {
   APPLICATION_STATUS_LABELS,
   MANAGEMENT_ONLY_STATUSES,
   isManagementOnlyStatus,
+  isStatusAllowedForFadvPackage,
   type ApplicationStatus,
 } from '@/lib/domain/rules';
 import {
@@ -110,6 +111,8 @@ export interface RecruiterFadvHandoff {
   handoff_status: string;
   external_case_id: string | null;
   invited_at: string | null;
+  completed_at: string | null;
+  fedex_approval_confirmed_at: string | null;
   last_check_at: string | null;
   next_check_date: string | null;
   checklist: Record<string, boolean>;
@@ -259,6 +262,14 @@ export function RecruiterDetailWorkspace({
   const [fadvInvitedAt, setFadvInvitedAt] = useState(
     initialFadv.invited_at ? initialFadv.invited_at.slice(0, 10) : ''
   );
+  const [fadvCompletedAt, setFadvCompletedAt] = useState(
+    initialFadv.completed_at ? initialFadv.completed_at.slice(0, 10) : ''
+  );
+  const [fadvFedexApprovalConfirmedAt, setFadvFedexApprovalConfirmedAt] = useState(
+    initialFadv.fedex_approval_confirmed_at
+      ? initialFadv.fedex_approval_confirmed_at.slice(0, 10)
+      : ''
+  );
   const [fadvLastCheckAt, setFadvLastCheckAt] = useState(
     initialFadv.last_check_at ? initialFadv.last_check_at.slice(0, 10) : ''
   );
@@ -270,6 +281,14 @@ export function RecruiterDetailWorkspace({
   const [savingFadv, setSavingFadv] = useState(false);
   const [fadvMsg, setFadvMsg] = useState<string | null>(null);
   const [fadvErr, setFadvErr] = useState<string | null>(null);
+
+  const [preparingPackage, setPreparingPackage] = useState(false);
+  const [packageErr, setPackageErr] = useState<string | null>(null);
+  const [packageResult, setPackageResult] = useState<{
+    url: string;
+    expiresInSeconds: number;
+    files: string[];
+  } | null>(null);
 
   // DocuSign external tracking
   const [docusignRows, setDocusignRows] = useState<RecruiterDocuSignRow[]>(initialDocuSign);
@@ -303,6 +322,10 @@ export function RecruiterDetailWorkspace({
         return;
       }
       setCurrentStatus(toStatus);
+      if (!isStatusAllowedForFadvPackage(toStatus)) {
+        setPackageResult(null);
+      }
+      setPackageErr(null);
       setStatusReason('');
       setStatusMsg(
         data.portalAccountNotice || `Status updated to ${APPLICATION_STATUS_LABELS[toStatus]}.`
@@ -461,6 +484,31 @@ export function RecruiterDetailWorkspace({
     }
   }
 
+  async function handlePrepareFadvPackage() {
+    setPackageErr(null);
+    setPackageResult(null);
+    setPreparingPackage(true);
+    try {
+      const res = await fetch(`/api/recruiter/applications/${application.id}/fadv/package`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPackageErr(data.error || 'Unable to prepare First Advantage package.');
+        return;
+      }
+      setPackageResult({
+        url: data.url,
+        expiresInSeconds: Number(data.expiresInSeconds) || 300,
+        files: Array.isArray(data.files) ? data.files.map(String) : [],
+      });
+    } catch {
+      setPackageErr('Network error while preparing First Advantage package.');
+    } finally {
+      setPreparingPackage(false);
+    }
+  }
+
   async function handleSaveFadv(e: React.FormEvent) {
     e.preventDefault();
     setFadvErr(null);
@@ -474,6 +522,8 @@ export function RecruiterDetailWorkspace({
           handoffStatus: fadvStatus,
           externalCaseId: fadvCaseId || null,
           invitedAt: fadvInvitedAt || null,
+          completedAt: fadvCompletedAt || null,
+          fedexApprovalConfirmedAt: fadvFedexApprovalConfirmedAt || null,
           lastCheckAt: fadvLastCheckAt || null,
           nextCheckDate: fadvNextCheckDate || null,
           checklist: {
@@ -986,6 +1036,91 @@ export function RecruiterDetailWorkspace({
               </span>
             </div>
 
+            {/* Package Preparation */}
+            <div className="border border-[#DDD9CF] bg-[#F7F6F2] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#0E0B1F]">
+                    Manual Submission Package
+                  </p>
+                  <p className="text-[11px] text-[#5C586E]">
+                    Assembles a temporary ZIP with the approved application PDF and applicant files.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handlePrepareFadvPackage}
+                  disabled={!isStatusAllowedForFadvPackage(currentStatus) || preparingPackage}
+                  className="inline-flex min-h-[38px] items-center gap-2 bg-[#0E0B1F] px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-[#F7F6F2] hover:bg-[#200C78] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {preparingPackage && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  )}
+                  <span>Prepare First Advantage Package</span>
+                </button>
+              </div>
+
+              {!isStatusAllowedForFadvPackage(currentStatus) && (
+                <p className="text-xs text-[#5C586E]">
+                  Package preparation is disabled until application status is{' '}
+                  <strong>Qualified for First Advantage</strong>,{' '}
+                  <strong>First Advantage Initiated</strong>,{' '}
+                  <strong>First Advantage In Progress</strong>,{' '}
+                  <strong>First Advantage Completed / FedEx Approval Confirmed</strong>, or{' '}
+                  <strong>Ready for Hiring</strong>.
+                </p>
+              )}
+
+              {packageErr && <p className="text-xs text-[#B91C1C]">{packageErr}</p>}
+
+              {packageResult && (
+                <div className="border border-[#15803D]/40 bg-[#FFFFFF] p-3 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <a
+                      href={packageResult.url}
+                      download
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 bg-[#15803D] px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-[#FFFFFF] hover:bg-[#14532D]"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Download package</span>
+                    </a>
+                    <span className="font-semibold text-[#B45309]">
+                      Link expires in 5 minutes. Do not email this file.
+                    </span>
+                  </div>
+                  {packageResult.files.length > 0 && (
+                    <p className="font-mono text-[11px] text-[#5C586E]">
+                      Included files: {packageResult.files.join(', ')}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Handoff Milestone Summary */}
+            <div className="grid grid-cols-1 gap-2 border border-[#DDD9CF] bg-[#F7F6F2] p-3 text-xs sm:grid-cols-4">
+              <div>
+                <span className="block text-[11px] text-[#5C586E]">Invited Date</span>
+                <strong className="text-[#0E0B1F]">{fadvInvitedAt || 'Not recorded'}</strong>
+              </div>
+              <div>
+                <span className="block text-[11px] text-[#5C586E]">First Advantage completed</span>
+                <strong className="text-[#0E0B1F]">{fadvCompletedAt || 'Not recorded'}</strong>
+              </div>
+              <div>
+                <span className="block text-[11px] text-[#5C586E]">FedEx approval confirmed</span>
+                <strong className="text-[#0E0B1F]">
+                  {fadvFedexApprovalConfirmedAt || 'Not recorded'}
+                </strong>
+              </div>
+              <div>
+                <span className="block text-[11px] text-[#5C586E]">Next Check</span>
+                <strong className="text-[#0E0B1F]">{fadvNextCheckDate || 'Not set'}</strong>
+              </div>
+            </div>
+
             {fadvErr && <p className="text-xs text-[#B91C1C]">{fadvErr}</p>}
             {fadvMsg && <p className="text-xs font-medium text-[#15803D]">{fadvMsg}</p>}
 
@@ -1057,6 +1192,31 @@ export function RecruiterDetailWorkspace({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-[#5C586E]">
+                    First Advantage completed
+                  </label>
+                  <input
+                    type="date"
+                    value={fadvCompletedAt}
+                    onChange={(e) => setFadvCompletedAt(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-[#5C586E]">
+                    FedEx approval confirmed
+                  </label>
+                  <input
+                    type="date"
+                    value={fadvFedexApprovalConfirmedAt}
+                    onChange={(e) => setFadvFedexApprovalConfirmedAt(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
               <div className="space-y-1.5">
                 {FADV_CHECKLIST_ITEMS.map((item) => (
                   <label
@@ -1098,6 +1258,11 @@ export function RecruiterDetailWorkspace({
                 <span>Save First Advantage Handoff</span>
               </button>
             </form>
+
+            <p className="border-t border-[#DDD9CF] pt-3 text-xs text-[#5C586E]">
+              Upload these files in the First Advantage employer portal yourself. This website does
+              not submit anything to First Advantage.
+            </p>
           </section>
 
           {/* External DocuSign Tracking */}

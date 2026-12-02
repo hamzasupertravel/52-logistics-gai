@@ -58,6 +58,20 @@ export function isManagementOnlyStatus(status: ApplicationStatus): boolean {
   return (MANAGEMENT_ONLY_STATUSES as readonly string[]).includes(status);
 }
 
+export const FADV_PACKAGE_ALLOWED_STATUSES = [
+  'ready_to_invite_fadv',
+  'fadv_invitation_sent',
+  'candidate_completing_fadv',
+  'screening_complete_management_review',
+  'ready_for_hiring',
+] as const;
+
+export type FadvPackageAllowedStatus = (typeof FADV_PACKAGE_ALLOWED_STATUSES)[number];
+
+export function isStatusAllowedForFadvPackage(status: string): boolean {
+  return (FADV_PACKAGE_ALLOWED_STATUSES as readonly string[]).includes(status);
+}
+
 export const APPLICATION_STATUS_BADGE_CLASSES: Record<ApplicationStatus, string> = {
   new: 'border-[#200C78]/30 bg-[#EEF2FF] text-[#200C78]',
   ready_for_review: 'border-[#200C78]/40 bg-[#E0E7FF] text-[#200C78]',

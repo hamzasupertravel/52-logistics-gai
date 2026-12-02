@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { recordAuditEvent } from '@/lib/audit';
 import { isSafePublicHttpsUrl } from '@/lib/admin/validation';
+import { cleanupExpiredFadvPackages } from '@/lib/recruiting/fadv-package';
 
 function verifyCronAuthorization(request: NextRequest): boolean {
   const configuredSecret = process.env.CRON_SECRET || '';
@@ -32,6 +33,7 @@ async function runMaintenance(request: NextRequest) {
   let expiredTempDevs = 0;
   let overdueMeetingsMarked = 0;
   let socialLinksChecked = 0;
+  let expiredFadvPackagesRemoved = 0;
 
   // 1. Deactivate expired temporary developer accounts
   const { data: expiredProfiles } = await admin
@@ -103,6 +105,10 @@ async function runMaintenance(request: NextRequest) {
     socialLinksChecked += 1;
   }
 
+  // 4. Clean up temporary First Advantage packages older than 1 hour
+  const fadvCleanup = await cleanupExpiredFadvPackages(admin);
+  expiredFadvPackagesRemoved = fadvCleanup.removedCount;
+
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'cron';
   await recordAuditEvent({
     action: 'cron_maintenance_completed',
@@ -111,6 +117,7 @@ async function runMaintenance(request: NextRequest) {
       expiredTempDevs,
       overdueMeetingsMarked,
       socialLinksChecked,
+      expiredFadvPackagesRemoved,
       ranAt: nowIso,
     },
     ip,
@@ -122,6 +129,7 @@ async function runMaintenance(request: NextRequest) {
     expiredTempDevs,
     overdueMeetingsMarked,
     socialLinksChecked,
+    expiredFadvPackagesRemoved,
   });
 }
 
