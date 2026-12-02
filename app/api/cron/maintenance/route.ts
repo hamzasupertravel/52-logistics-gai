@@ -109,6 +109,16 @@ async function runMaintenance(request: NextRequest) {
   const fadvCleanup = await cleanupExpiredFadvPackages(admin);
   expiredFadvPackagesRemoved = fadvCleanup.removedCount;
 
+  // 5. Mark complete system_lesson_progress rows past expires_at as expired
+  const { data: expiredLessons } = await admin
+    .from('system_lesson_progress')
+    .update({ status: 'expired' })
+    .eq('status', 'complete')
+    .not('expires_at', 'is', null)
+    .lt('expires_at', nowIso)
+    .select('id');
+  const expiredSystemLessonsMarked = expiredLessons?.length ?? 0;
+
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'cron';
   await recordAuditEvent({
     action: 'cron_maintenance_completed',
@@ -118,6 +128,7 @@ async function runMaintenance(request: NextRequest) {
       overdueMeetingsMarked,
       socialLinksChecked,
       expiredFadvPackagesRemoved,
+      expiredSystemLessonsMarked,
       ranAt: nowIso,
     },
     ip,
@@ -130,6 +141,7 @@ async function runMaintenance(request: NextRequest) {
     overdueMeetingsMarked,
     socialLinksChecked,
     expiredFadvPackagesRemoved,
+    expiredSystemLessonsMarked,
   });
 }
 

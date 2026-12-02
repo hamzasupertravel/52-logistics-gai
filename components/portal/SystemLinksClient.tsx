@@ -1,9 +1,38 @@
 'use client';
 
-import { ExternalLink, Lock, PhoneCall, ShieldAlert } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowRight, BookOpen, ExternalLink, Lock, PhoneCall, ShieldAlert } from 'lucide-react';
 import type { PortalSystemResource } from '@/lib/portal/data';
+import type { SystemLessonDirectorySummary } from '@/lib/portal/system-lessons';
+import { SYSTEM_LESSON_STATUS_LABELS } from '@/lib/domain/system-lessons';
+import { isSafeExternalUrl } from '@/lib/domain/rules';
 
-export function SystemLinksClient({ systems }: { systems: PortalSystemResource[] }) {
+function statusBadgeClasses(status: SystemLessonDirectorySummary['status']) {
+  switch (status) {
+    case 'complete':
+      return 'border-[#15803D]/30 bg-[#F0FDF4] text-[#15803D]';
+    case 'awaiting_practical':
+    case 'passed':
+      return 'border-[#0369A1]/30 bg-[#E0F2FE] text-[#075985]';
+    case 'failed':
+    case 'expired':
+      return 'border-[#B91C1C]/30 bg-[#FEF2F2] text-[#B91C1C]';
+    case 'in_progress':
+      return 'border-[#200C78]/30 bg-[#EEF2FF] text-[#200C78]';
+    default:
+      return 'border-[#DDD9CF] bg-[#F7F6F2] text-[#5C586E]';
+  }
+}
+
+export function SystemLinksClient({
+  systems,
+  lessonSummaryBySystemId = {},
+  isStaffPreview = false,
+}: {
+  systems: PortalSystemResource[];
+  lessonSummaryBySystemId?: Record<string, SystemLessonDirectorySummary>;
+  isStaffPreview?: boolean;
+}) {
   function logClick(slug: string) {
     fetch(`/api/portal/systems/${encodeURIComponent(slug)}/click`, {
       method: 'POST',
@@ -15,7 +44,24 @@ export function SystemLinksClient({ systems }: { systems: PortalSystemResource[]
     <div className="space-y-5">
       {systems.map((sys) => {
         const isPendingApproval = !sys.owner_approved;
-        const hasLinks = Boolean(sys.ios_url || sys.android_url || sys.web_url);
+        const safeIosUrl = sys.ios_url && isSafeExternalUrl(sys.ios_url) ? sys.ios_url : null;
+        const safeAndroidUrl =
+          sys.android_url && isSafeExternalUrl(sys.android_url) ? sys.android_url : null;
+        const safeWebUrl = sys.web_url && isSafeExternalUrl(sys.web_url) ? sys.web_url : null;
+        const hasLinks = Boolean(safeIosUrl || safeAndroidUrl || safeWebUrl);
+        const lessonSummary = lessonSummaryBySystemId[sys.id];
+
+        const lessonButtonLabel = !lessonSummary
+          ? null
+          : isStaffPreview
+            ? `Preview Lesson (${lessonSummary.approvalState})`
+            : lessonSummary.status === 'complete'
+              ? 'Review Lesson'
+              : lessonSummary.status === 'in_progress' ||
+                  lessonSummary.status === 'awaiting_practical' ||
+                  lessonSummary.status === 'failed'
+                ? 'Continue Lesson'
+                : 'Start Lesson';
 
         return (
           <article key={sys.id} className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
@@ -28,13 +74,24 @@ export function SystemLinksClient({ systems }: { systems: PortalSystemResource[]
                 </p>
                 <h2 className="mt-1 text-lg font-bold text-[#0E0B1F]">{sys.name}</h2>
               </div>
-              <span
-                className={`font-mono text-xs font-semibold uppercase ${
-                  isPendingApproval ? 'text-[#B45309]' : 'text-[#15803D]'
-                }`}
-              >
-                {isPendingApproval ? 'Pending Owner Confirmation' : 'Approved Link'}
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                {lessonSummary && (
+                  <span
+                    className={`border px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase ${statusBadgeClasses(
+                      lessonSummary.status
+                    )}`}
+                  >
+                    {SYSTEM_LESSON_STATUS_LABELS[lessonSummary.status]}
+                  </span>
+                )}
+                <span
+                  className={`font-mono text-xs font-semibold uppercase ${
+                    isPendingApproval ? 'text-[#B45309]' : 'text-[#15803D]'
+                  }`}
+                >
+                  {isPendingApproval ? 'Pending Owner Confirmation' : 'Approved Link'}
+                </span>
+              </div>
             </div>
 
             <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -54,6 +111,24 @@ export function SystemLinksClient({ systems }: { systems: PortalSystemResource[]
                     {sys.company_config}
                   </p>
                 )}
+
+                {lessonSummary && lessonButtonLabel && (
+                  <div className="pt-2">
+                    <Link
+                      href={`/portal/systems/${encodeURIComponent(sys.slug)}/lesson`}
+                      className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase tracking-wide text-[#F7F6F2] transition-colors hover:bg-[#160755]"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{lessonButtonLabel}</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                    {lessonSummary.estimatedMinutes ? (
+                      <span className="ml-3 font-mono text-xs text-[#5C586E]">
+                        ~{lessonSummary.estimatedMinutes} min · v{lessonSummary.versionNumber}
+                      </span>
+                    ) : null}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col justify-between gap-4 bg-[#F7F6F2] p-4">
@@ -64,9 +139,9 @@ export function SystemLinksClient({ systems }: { systems: PortalSystemResource[]
 
                   {sys.owner_approved && hasLinks ? (
                     <div className="flex flex-wrap gap-2">
-                      {sys.ios_url && (
+                      {safeIosUrl && (
                         <a
-                          href={sys.ios_url}
+                          href={safeIosUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={() => logClick(sys.slug)}
@@ -76,9 +151,9 @@ export function SystemLinksClient({ systems }: { systems: PortalSystemResource[]
                           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         </a>
                       )}
-                      {sys.android_url && (
+                      {safeAndroidUrl && (
                         <a
-                          href={sys.android_url}
+                          href={safeAndroidUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={() => logClick(sys.slug)}
@@ -88,9 +163,9 @@ export function SystemLinksClient({ systems }: { systems: PortalSystemResource[]
                           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         </a>
                       )}
-                      {sys.web_url && (
+                      {safeWebUrl && (
                         <a
-                          href={sys.web_url}
+                          href={safeWebUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={() => logClick(sys.slug)}

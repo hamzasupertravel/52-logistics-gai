@@ -1,7 +1,16 @@
+import type { Metadata } from 'next';
 import { requireRole } from '@/lib/auth/guards';
 import { WorkspaceShell, type WorkspaceNavItem } from '@/components/layout/WorkspaceShell';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+  },
+};
 
 const PORTAL_NAV: WorkspaceNavItem[] = [
   { href: '/portal', label: 'Portal Home' },

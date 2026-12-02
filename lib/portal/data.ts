@@ -21,6 +21,7 @@ export interface DriverRecord {
   hire_date: string | null;
   portal_invited_at: string | null;
   portal_activated_at: string | null;
+  disabled_at: string | null;
   emergency_contact: {
     name?: string;
     relationship?: string;
@@ -224,6 +225,7 @@ function mapDriverRow(row: Record<string, unknown>): DriverRecord {
     hire_date: (row.hire_date as string | null) ?? null,
     portal_invited_at: (row.portal_invited_at as string | null) ?? null,
     portal_activated_at: (row.portal_activated_at as string | null) ?? null,
+    disabled_at: (row.disabled_at as string | null) ?? null,
     emergency_contact: (row.emergency_contact as DriverRecord['emergency_contact']) ?? {},
   };
 }
@@ -235,7 +237,7 @@ export async function ensureDriverRecord(session: SessionContext): Promise<Drive
   const { data: existing } = await admin
     .from('drivers')
     .select(
-      'id, employee_code, terminal, terminal_id, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, emergency_contact'
+      'id, employee_code, terminal, terminal_id, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, disabled_at, emergency_contact'
     )
     .eq('id', session.userId)
     .maybeSingle();
@@ -261,7 +263,7 @@ export async function ensureDriverRecord(session: SessionContext): Promise<Drive
       { onConflict: 'id' }
     )
     .select(
-      'id, employee_code, terminal, terminal_id, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, emergency_contact'
+      'id, employee_code, terminal, terminal_id, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, disabled_at, emergency_contact'
     )
     .maybeSingle();
 

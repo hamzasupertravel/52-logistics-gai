@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { getCurrentSessionContext } from '@/lib/auth/guards';
 import { ensureDriverRecord, getSystemResourcesData } from '@/lib/portal/data';
+import { getSystemLessonsDirectoryMap } from '@/lib/portal/system-lessons';
 import { SystemLinksClient } from '@/components/portal/SystemLinksClient';
 
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,8 @@ export default async function PortalSystemsPage() {
     getSystemResourcesData(session),
     session.role === 'driver' ? ensureDriverRecord(session) : Promise.resolve(null),
   ]);
+
+  const lessonSummaryBySystemId = await getSystemLessonsDirectoryMap(session, systems);
 
   return (
     <div className="space-y-6">
@@ -31,7 +34,11 @@ export default async function PortalSystemsPage() {
         </p>
       </div>
 
-      <SystemLinksClient systems={systems} />
+      <SystemLinksClient
+        systems={systems}
+        lessonSummaryBySystemId={lessonSummaryBySystemId}
+        isStaffPreview={session.role === 'admin' || session.role === 'content_manager'}
+      />
     </div>
   );
 }

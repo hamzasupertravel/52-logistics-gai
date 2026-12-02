@@ -88,6 +88,19 @@ test('/api/cron/maintenance removes only fadv-packages objects older than 1 hour
       return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
 
+    if (url.pathname === '/rest/v1/system_lesson_progress' && method === 'PATCH') {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      assert.equal(body.status, 'expired');
+      assert.equal(url.searchParams.get('status'), 'eq.complete');
+      assert.ok(
+        url.searchParams.getAll('expires_at').some((v) => v.startsWith('lt.'))
+      );
+      return new Response(JSON.stringify([{ id: 'slp-1' }, { id: 'slp-2' }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     if (url.pathname === '/rest/v1/audit_log' && method === 'POST') {
       auditPayloads.push(typeof init?.body === 'string' ? JSON.parse(init.body) : {});
       return new Response(JSON.stringify({ id: '1' }), {
@@ -123,10 +136,15 @@ test('/api/cron/maintenance removes only fadv-packages objects older than 1 hour
         const json = await res.json();
         assert.equal(json.ok, true);
         assert.equal(json.expiredFadvPackagesRemoved, 2);
+        assert.equal(json.expiredSystemLessonsMarked, 2);
         assert.deepEqual(removedPaths, ['app-a/expired-1.zip', 'app-a/expired-2.zip']);
         assert.equal(auditPayloads.length, 1);
         assert.equal(
           (auditPayloads[0].metadata as Record<string, unknown>).expiredFadvPackagesRemoved,
+          2
+        );
+        assert.equal(
+          (auditPayloads[0].metadata as Record<string, unknown>).expiredSystemLessonsMarked,
           2
         );
       }
