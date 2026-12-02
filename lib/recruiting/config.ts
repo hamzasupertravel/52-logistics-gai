@@ -1,5 +1,8 @@
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { DEFAULT_APPLICATION_CERTIFICATION_TEXT } from '@/lib/recruiting/validation';
+import {
+  DEFAULT_APPLICATION_CERTIFICATION_TEXT,
+  evaluateMissingRequiredDocuments,
+} from '@/lib/recruiting/validation';
 
 export interface ApplyRuntimeConfig {
   cdlUploadEnabled: boolean;
@@ -54,4 +57,43 @@ export async function getApplyRuntimeConfig(): Promise<ApplyRuntimeConfig> {
   }
 
   return defaults;
+}
+
+type AdminSupabaseClient = NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
+
+export async function checkApplicationRequiredDocuments(
+  admin: AdminSupabaseClient,
+  applicationId: string | null
+) {
+  const { data: uploadSettings } = await admin
+    .from('settings')
+    .select('key, value, verified')
+    .in('key', ['cdl_upload_enabled', 'dot_medical_upload_enabled']);
+
+  let cdlUploadEnabled = false;
+  let dotMedicalUploadEnabled = false;
+  for (const row of uploadSettings ?? []) {
+    const val = (row.value ?? {}) as Record<string, unknown>;
+    if (row.key === 'cdl_upload_enabled') {
+      cdlUploadEnabled = Boolean(val.enabled === true && row.verified);
+    }
+    if (row.key === 'dot_medical_upload_enabled') {
+      dotMedicalUploadEnabled = Boolean(val.enabled === true && row.verified);
+    }
+  }
+
+  let uploadedFileKinds: string[] = [];
+  if (applicationId) {
+    const { data: uploadedFiles } = await admin
+      .from('application_files')
+      .select('file_kind')
+      .eq('application_id', applicationId);
+    uploadedFileKinds = (uploadedFiles ?? []).map((f) => String(f.file_kind));
+  }
+
+  return evaluateMissingRequiredDocuments({
+    uploadedFileKinds,
+    cdlUploadEnabled,
+    dotMedicalUploadEnabled,
+  });
 }

@@ -36,6 +36,9 @@ function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<voi
 async function runMissingCompletion(params: {
   currentStatus: ApplicationStatus;
   latestAdditionalInfoTransition?: { from_status: ApplicationStatus | null } | null;
+  cdlUploadEnabled?: boolean;
+  dotMedicalUploadEnabled?: boolean;
+  uploadedFileKinds?: string[];
 }) {
   const applicationId = '22222222-2222-4222-8222-222222222222';
   const tokenId = '33333333-3333-4333-8333-333333333333';
@@ -120,7 +123,32 @@ async function runMissingCompletion(params: {
     }
 
     if (url.pathname === '/rest/v1/settings' && method === 'GET') {
+      const keyFilter = url.searchParams.get('key') || '';
+      if (keyFilter.includes('cdl_upload_enabled')) {
+        return new Response(
+          JSON.stringify([
+            {
+              key: 'cdl_upload_enabled',
+              verified: true,
+              value: { enabled: params.cdlUploadEnabled ?? false },
+            },
+            {
+              key: 'dot_medical_upload_enabled',
+              verified: true,
+              value: { enabled: params.dotMedicalUploadEnabled ?? false },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
       return new Response('null', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (url.pathname === '/rest/v1/application_files' && method === 'GET') {
+      return new Response(
+        JSON.stringify((params.uploadedFileKinds ?? []).map((file_kind) => ({ file_kind }))),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
     }
 
     if (url.pathname === '/rest/v1/email_templates' && method === 'GET') {
@@ -232,3 +260,61 @@ test('missing-item completion leaves status unchanged and writes no status_histo
   assert.equal(statusHistoryInserts.length, 0);
   assert.equal(tokenRevocations.length, 1);
 });
+
+test('missing-item completion refuses with 400 and leaves status, answers, and token untouched when a required document was deleted', async () => {
+  const { response, statusHistoryQueried, applicationUpdates, statusHistoryInserts, tokenRevocations } =
+    await runMissingCompletion({
+      currentStatus: 'additional_info_required',
+      latestAdditionalInfoTransition: { from_status: 'ready_for_review' },
+      cdlUploadEnabled: true,
+      dotMedicalUploadEnabled: true,
+      uploadedFileKinds: ['cdl_front', 'dot_medical_card'],
+    });
+
+  assert.equal(response.status, 400);
+  const body = await response.json();
+  assert.equal(body.field, 'cdl_back');
+  assert.deepEqual(body.missingDocuments, ['CDL back']);
+  assert.match(body.error, /CDL back/);
+
+  assert.equal(statusHistoryQueried, false);
+  assert.equal(applicationUpdates.length, 0);
+  assert.equal(statusHistoryInserts.length, 0);
+  assert.equal(tokenRevocations.length, 0);
+});
+
+test('missing-item completion succeeds when all enabled required documents are present', async () => {
+  const { response, applicationUpdates, statusHistoryInserts, tokenRevocations } =
+    await runMissingCompletion({
+      currentStatus: 'additional_info_required',
+      latestAdditionalInfoTransition: { from_status: 'ready_for_review' },
+      cdlUploadEnabled: true,
+      dotMedicalUploadEnabled: true,
+      uploadedFileKinds: ['cdl_front', 'cdl_back', 'dot_medical_card'],
+    });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(applicationUpdates.length, 1);
+  assert.equal(applicationUpdates[0].status, 'ready_for_review');
+  assert.equal(statusHistoryInserts.length, 1);
+  assert.equal(tokenRevocations.length, 1);
+});
+
+test('missing-item completion succeeds when an uploaded document is absent because its matching setting is off', async () => {
+  const { response, applicationUpdates, tokenRevocations } = await runMissingCompletion({
+    currentStatus: 'additional_info_required',
+    latestAdditionalInfoTransition: { from_status: 'incomplete' },
+    cdlUploadEnabled: false,
+    dotMedicalUploadEnabled: true,
+    uploadedFileKinds: ['dot_medical_card'],
+  });
+
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(applicationUpdates[0].status, 'incomplete');
+  assert.equal(tokenRevocations.length, 1);
+});
+

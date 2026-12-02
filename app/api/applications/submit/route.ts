@@ -10,11 +10,11 @@ import {
   assertNoProhibitedPayloadKeys,
   BASE_APPLICATION_ANSWERS_SCHEMA,
   DEFAULT_APPLICATION_CERTIFICATION_TEXT,
-  evaluateMissingRequiredDocuments,
   evaluateQualificationFlags,
   FLEX_JOB_SLUG,
   SUBMIT_APPLICATION_SCHEMA,
 } from '@/lib/recruiting/validation';
+import { checkApplicationRequiredDocuments } from '@/lib/recruiting/config';
 import { generateApplicationReference } from '@/lib/recruiting/files';
 
 export async function POST(request: NextRequest) {
@@ -233,37 +233,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Enforce required Step 5 document uploads based on admin settings
-    const { data: uploadSettings } = await admin
-      .from('settings')
-      .select('key, value, verified')
-      .in('key', ['cdl_upload_enabled', 'dot_medical_upload_enabled']);
-
-    let cdlUploadEnabled = false;
-    let dotMedicalUploadEnabled = false;
-    for (const row of uploadSettings ?? []) {
-      const val = (row.value ?? {}) as Record<string, unknown>;
-      if (row.key === 'cdl_upload_enabled') {
-        cdlUploadEnabled = Boolean(val.enabled === true && row.verified);
-      }
-      if (row.key === 'dot_medical_upload_enabled') {
-        dotMedicalUploadEnabled = Boolean(val.enabled === true && row.verified);
-      }
-    }
-
-    let uploadedFileKinds: string[] = [];
-    if (applicationId) {
-      const { data: uploadedFiles } = await admin
-        .from('application_files')
-        .select('file_kind')
-        .eq('application_id', applicationId);
-      uploadedFileKinds = (uploadedFiles ?? []).map((f) => String(f.file_kind));
-    }
-
-    const docCheck = evaluateMissingRequiredDocuments({
-      uploadedFileKinds,
-      cdlUploadEnabled,
-      dotMedicalUploadEnabled,
-    });
+    const docCheck = await checkApplicationRequiredDocuments(admin, applicationId);
     if (!docCheck.ok) {
       return NextResponse.json(
         {

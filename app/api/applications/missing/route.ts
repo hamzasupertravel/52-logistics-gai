@@ -7,6 +7,7 @@ import { recordAuditEvent } from '@/lib/audit';
 import { renderAndSendTemplateEmail } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 import { assertNoProhibitedPayloadKeys } from '@/lib/recruiting/validation';
+import { checkApplicationRequiredDocuments } from '@/lib/recruiting/config';
 import { APPLICATION_STATUSES, type ApplicationStatus } from '@/lib/domain/rules';
 
 const TERMINAL_NO_MISSING_ITEM_STATUSES = new Set<ApplicationStatus>([
@@ -101,6 +102,18 @@ export async function POST(request: NextRequest) {
             'This application has already reached a final status and can no longer be updated.',
         },
         { status: 409 }
+      );
+    }
+
+    const docCheck = await checkApplicationRequiredDocuments(admin, app.id);
+    if (!docCheck.ok) {
+      return NextResponse.json(
+        {
+          error: docCheck.message,
+          field: docCheck.missingKinds[0],
+          missingDocuments: docCheck.missingLabels,
+        },
+        { status: 400 }
       );
     }
 
