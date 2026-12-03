@@ -20,7 +20,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { createSupabaseBrowserPublicClient } from '@/lib/supabase/client';
 import type { PublicJob, PublicTerminal } from '@/lib/public/content';
 import {
   ACCOMMODATION_OPTIONS,
@@ -494,7 +494,7 @@ export function ApplicationWizard({
       }
 
       // 2. Upload file bytes directly to private Supabase bucket
-      const supabase = createSupabaseBrowserClient();
+      const supabase = createSupabaseBrowserPublicClient();
       if (supabase && urlData.uploadToken) {
         const { error: uploadErr } = await supabase.storage
           .from('applicant-files')

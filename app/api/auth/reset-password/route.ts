@@ -37,7 +37,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const supabase = await createSupabaseServerClient();
+  const supabase = await createSupabaseServerClient({
+    ignoreIncomingSession: Boolean(parsed.data.tokenHash || parsed.data.code),
+  });
   if (!supabase) {
     return NextResponse.json({ error: 'Supabase unavailable.' }, { status: 503 });
   }

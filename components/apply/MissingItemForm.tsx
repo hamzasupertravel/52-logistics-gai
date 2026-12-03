@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { createSupabaseBrowserPublicClient } from '@/lib/supabase/client';
 import type { ApplicantFileMeta } from '@/components/apply/ApplicationWizard';
 import {
   ALLOWED_UPLOAD_MIME_TYPES,
@@ -138,7 +138,7 @@ export function MissingItemForm({
         return;
       }
 
-      const supabase = createSupabaseBrowserClient();
+      const supabase = createSupabaseBrowserPublicClient();
       if (supabase && urlData.uploadToken) {
         const { error: uploadErr } = await supabase.storage
           .from('applicant-files')

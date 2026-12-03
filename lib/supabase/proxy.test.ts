@@ -299,3 +299,149 @@ test('root middleware handles plain Web Request with x-middleware-next and zero 
   }
 });
 
+test('updateSession proactively refreshes tokens within GoTrue 90s expiry margin (75s left)', async () => {
+  let refreshCount = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    refreshCount += 1;
+    return new Response(
+      JSON.stringify({
+        access_token: 'proactive.access.token',
+        refresh_token: 'proactive-new-refresh',
+        expires_in: 3600,
+        token_type: 'bearer',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    await withEnv(
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+        APP_ENV: 'production',
+      },
+      async () => {
+        const nearExpirySession = {
+          access_token: 'near.expiry.token',
+          refresh_token: 'near-expiry-refresh-75s',
+          expires_at: Math.floor(Date.now() / 1000) + 75,
+        };
+        const rawCookie =
+          'base64-' +
+          Buffer.from(JSON.stringify(nearExpirySession), 'utf8').toString('base64url');
+        const req = new NextRequest('https://52logistics.vercel.app/portal', {
+          headers: { cookie: `sb-projref-auth-token=${rawCookie}` },
+        });
+        const res = await updateSession(req);
+        assert.equal(refreshCount, 1);
+        const setCookie = res.cookies.get('sb-projref-auth-token')?.value || '';
+        assert.ok(setCookie.startsWith('base64-'));
+        const decoded = JSON.parse(
+          Buffer.from(setCookie.slice('base64-'.length), 'base64url').toString('utf8')
+        );
+        assert.equal(decoded.access_token, 'proactive.access.token');
+      }
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('updateSession deduplicates concurrent and immediate follow-up refresh requests for same token', async () => {
+  let fetchCalls = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return new Response(
+      JSON.stringify({
+        access_token: 'coalesced.access.token',
+        refresh_token: 'coalesced-new-refresh',
+        expires_in: 3600,
+        token_type: 'bearer',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    await withEnv(
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+        APP_ENV: 'production',
+      },
+      async () => {
+        const expiredSession = {
+          access_token: 'old.access.token',
+          refresh_token: 'concurrent-unique-refresh-token',
+          expires_at: Math.floor(Date.now() / 1000) - 10,
+        };
+        const rawCookie =
+          'base64-' +
+          Buffer.from(JSON.stringify(expiredSession), 'utf8').toString('base64url');
+
+        const [res1, res2] = await Promise.all([
+          updateSession(
+            new NextRequest('https://52logistics.vercel.app/portal', {
+              headers: { cookie: `sb-projref-auth-token=${rawCookie}` },
+            })
+          ),
+          updateSession(
+            new NextRequest('https://52logistics.vercel.app/api/portal/profile', {
+              headers: { cookie: `sb-projref-auth-token=${rawCookie}` },
+            })
+          ),
+        ]);
+
+        assert.equal(fetchCalls, 1);
+
+        // Immediate overlapping request still carrying pre-rotation cookie uses short-lived cache
+        const res3 = await updateSession(
+          new NextRequest('https://52logistics.vercel.app/portal/academy', {
+            headers: { cookie: `sb-projref-auth-token=${rawCookie}` },
+          })
+        );
+        assert.equal(fetchCalls, 1);
+
+        for (const res of [res1, res2, res3]) {
+          const val = res.cookies.get('sb-projref-auth-token')?.value || '';
+          assert.ok(val.startsWith('base64-'));
+          const decoded = JSON.parse(
+            Buffer.from(val.slice('base64-'.length), 'base64url').toString('utf8')
+          );
+          assert.equal(decoded.access_token, 'coalesced.access.token');
+          assert.equal(decoded.refresh_token, 'coalesced-new-refresh');
+        }
+      }
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('createSupabasePublicClient and createSupabaseBrowserPublicClient avoid session persistence', async () => {
+  const { createSupabasePublicClient } = await import('./server');
+  const { createSupabaseBrowserPublicClient } = await import('./client');
+
+  await withEnv(
+    {
+      NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+    },
+    async () => {
+      const serverPub = createSupabasePublicClient();
+      const browserPub = createSupabaseBrowserPublicClient();
+      assert.ok(serverPub);
+      assert.ok(browserPub);
+      const { data: sData, error: sErr } = await serverPub.auth.getSession();
+      assert.equal(sErr, null);
+      assert.equal(sData.session, null);
+      const { data: bData, error: bErr } = await browserPub.auth.getSession();
+      assert.equal(bErr, null);
+      assert.equal(bData.session, null);
+    }
+  );
+});

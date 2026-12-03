@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const supabase = await createSupabaseServerClient();
+    const supabase = await createSupabaseServerClient({ ignoreIncomingSession: true });
     if (!supabase) {
       return NextResponse.json({ error: 'Supabase client unavailable.' }, { status: 503 });
     }

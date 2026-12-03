@@ -861,3 +861,10 @@ test('admin tracking CSV export formats RFC 4180 with escaped cells and never le
     restore();
   }
 });
+
+test('Admin Systems Lesson Editor page module exports a default Server Component function', async () => {
+  const pageModule = await import('../../../admin/systems/[slug]/lesson/page');
+  assert.equal(typeof pageModule.default, 'function');
+  assert.equal(pageModule.dynamic, 'force-dynamic');
+});
+

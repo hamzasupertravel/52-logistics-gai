@@ -33,9 +33,12 @@ const AUTH_SESSION_PREFIXES = [
 
 const BASE64_PREFIX = 'base64-';
 const MAX_CHUNK_SIZE = 3180;
-const REFRESH_LEEWAY_SECONDS = 60;
+// Must exceed GoTrueClient's 90s EXPIRY_MARGIN_MS so Server Components never try to rotate tokens silently
+const REFRESH_LEEWAY_SECONDS = 120;
 const COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 const AUTH_COOKIE_REGEX = /^(sb-[^-]+-auth-token)(?:\.(0|[1-9][0-9]*))?$/;
+const RECENT_REFRESH_TTL_MS = 5000;
+const MAX_RECENT_REFRESH_ENTRIES = 200;
 
 interface StoredSessionPayload {
   access_token?: string;
@@ -43,6 +46,131 @@ interface StoredSessionPayload {
   expires_at?: number;
   expires_in?: number;
   [key: string]: unknown;
+}
+
+type RefreshOutcome =
+  | { kind: 'ok'; session: StoredSessionPayload }
+  | { kind: 'invalid_token' }
+  | { kind: 'transient_error' };
+
+const inFlightRefreshes = new Map<string, Promise<RefreshOutcome>>();
+const recentRefreshCache = new Map<
+  string,
+  { session: StoredSessionPayload; cachedUntil: number }
+>();
+
+function getCachedRefresh(cacheKey: string): StoredSessionPayload | null {
+  const hit = recentRefreshCache.get(cacheKey);
+  if (!hit) return null;
+  if (Date.now() >= hit.cachedUntil) {
+    recentRefreshCache.delete(cacheKey);
+    return null;
+  }
+  return hit.session;
+}
+
+function setCachedRefresh(cacheKey: string, session: StoredSessionPayload) {
+  const now = Date.now();
+  if (recentRefreshCache.size >= MAX_RECENT_REFRESH_ENTRIES) {
+    for (const [key, entry] of recentRefreshCache.entries()) {
+      if (now >= entry.cachedUntil || recentRefreshCache.size >= MAX_RECENT_REFRESH_ENTRIES) {
+        recentRefreshCache.delete(key);
+      }
+    }
+  }
+  recentRefreshCache.set(cacheKey, {
+    session,
+    cachedUntil: now + RECENT_REFRESH_TTL_MS,
+  });
+}
+
+async function performSingleFlightRefresh(
+  supabaseUrl: string,
+  supabaseKey: string,
+  refreshToken: string
+): Promise<RefreshOutcome> {
+  const cacheKey = `${supabaseUrl}::${refreshToken}`;
+  const cachedSession = getCachedRefresh(cacheKey);
+  if (cachedSession) {
+    return { kind: 'ok', session: cachedSession };
+  }
+
+  const existing = inFlightRefreshes.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = (async (): Promise<RefreshOutcome> => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
+
+    let refreshResponse: Response;
+    try {
+      refreshResponse = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+        },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      console.error('Session proxy error:', err);
+      return { kind: 'transient_error' };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (refreshResponse.status === 400 || refreshResponse.status === 401) {
+      return { kind: 'invalid_token' };
+    }
+
+    if (!refreshResponse.ok) {
+      return { kind: 'transient_error' };
+    }
+
+    const refreshed = (await refreshResponse.json()) as StoredSessionPayload;
+    if (!refreshed || typeof refreshed.access_token !== 'string') {
+      return { kind: 'transient_error' };
+    }
+
+    if (typeof refreshed.expires_at !== 'number') {
+      const expiresIn =
+        typeof refreshed.expires_in === 'number' && Number.isFinite(refreshed.expires_in)
+          ? refreshed.expires_in
+          : 3600;
+      refreshed.expires_at = Math.floor(Date.now() / 1000) + expiresIn;
+    }
+
+    const compactSession: StoredSessionPayload = {
+      access_token: refreshed.access_token,
+      refresh_token: refreshed.refresh_token,
+      token_type: refreshed.token_type,
+      expires_in: refreshed.expires_in,
+      expires_at: refreshed.expires_at,
+    };
+    if (refreshed.user && typeof refreshed.user === 'object') {
+      const u = refreshed.user as Record<string, unknown>;
+      compactSession.user = {
+        id: u.id,
+        aud: u.aud,
+        role: u.role,
+        email: u.email,
+        app_metadata: u.app_metadata,
+        user_metadata: u.user_metadata,
+      };
+    }
+
+    setCachedRefresh(cacheKey, compactSession);
+    return { kind: 'ok', session: compactSession };
+  })().finally(() => {
+    inFlightRefreshes.delete(cacheKey);
+  });
+
+  inFlightRefreshes.set(cacheKey, promise);
+  return promise;
 }
 
 function encodeBase64Url(input: string): string {
@@ -268,24 +396,11 @@ export async function updateSession(rawRequest: NextRequest | Request) {
       return response;
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
-
-    let refreshResponse: Response;
-    try {
-      refreshResponse = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: supabaseKey,
-          Authorization: `Bearer ${supabaseKey}`,
-        },
-        body: JSON.stringify({ refresh_token: session.refresh_token }),
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timeoutId);
-    }
+    const outcome = await performSingleFlightRefresh(
+      supabaseUrl,
+      supabaseKey,
+      session.refresh_token
+    );
 
     const useCrossSiteIframeCookies =
       shouldUseCrossSiteIframeCookies(request.headers) ||
@@ -298,7 +413,7 @@ export async function updateSession(rawRequest: NextRequest | Request) {
       ...(useCrossSiteIframeCookies ? STAGING_IFRAME_COOKIE_OPTIONS : {}),
     };
 
-    if (refreshResponse.status === 400 || refreshResponse.status === 401) {
+    if (outcome.kind === 'invalid_token') {
       for (const name of cookieGroup.existingNames) {
         request.cookies.delete(name);
       }
@@ -314,43 +429,11 @@ export async function updateSession(rawRequest: NextRequest | Request) {
       return response;
     }
 
-    if (!refreshResponse.ok) {
+    if (outcome.kind !== 'ok') {
       return response;
     }
 
-    const refreshed = (await refreshResponse.json()) as StoredSessionPayload;
-    if (!refreshed || typeof refreshed.access_token !== 'string') {
-      return response;
-    }
-
-    if (typeof refreshed.expires_at !== 'number') {
-      const expiresIn =
-        typeof refreshed.expires_in === 'number' && Number.isFinite(refreshed.expires_in)
-          ? refreshed.expires_in
-          : 3600;
-      refreshed.expires_at = Math.floor(Date.now() / 1000) + expiresIn;
-    }
-
-    const compactSession: StoredSessionPayload = {
-      access_token: refreshed.access_token,
-      refresh_token: refreshed.refresh_token,
-      token_type: refreshed.token_type,
-      expires_in: refreshed.expires_in,
-      expires_at: refreshed.expires_at,
-    };
-    if (refreshed.user && typeof refreshed.user === 'object') {
-      const u = refreshed.user as Record<string, unknown>;
-      compactSession.user = {
-        id: u.id,
-        aud: u.aud,
-        role: u.role,
-        email: u.email,
-        app_metadata: u.app_metadata,
-        user_metadata: u.user_metadata,
-      };
-    }
-
-    const encodedPayload = BASE64_PREFIX + encodeBase64Url(JSON.stringify(compactSession));
+    const encodedPayload = BASE64_PREFIX + encodeBase64Url(JSON.stringify(outcome.session));
     const nextChunks = createCookieChunks(cookieGroup.key, encodedPayload);
     const nextNames = new Set(nextChunks.map((c) => c.name));
     const staleNames = cookieGroup.existingNames.filter((name) => !nextNames.has(name));

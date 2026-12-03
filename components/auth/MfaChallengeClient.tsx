@@ -30,7 +30,16 @@ export function MfaChallengeClient({ role }: { role: AppRole }) {
       if (cancelled) return;
 
       if (listErr) {
-        setErrorMessage(listErr.message);
+        const msg = listErr.message || '';
+        if (/refresh token|session/i.test(msg)) {
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+          if (!cancelled) {
+            setErrorMessage('Your sign-in session expired. Please return to Sign In and try again.');
+            setLoading(false);
+          }
+          return;
+        }
+        setErrorMessage(msg);
         setLoading(false);
         return;
       }

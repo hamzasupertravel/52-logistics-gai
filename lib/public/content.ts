@@ -1,4 +1,4 @@
-import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { createSupabasePublicClient } from '@/lib/supabase/server';
 import { hasSupabaseConfig, isStaging } from '@/lib/env';
 import type { ApprovedSocialLink } from '@/components/layout/SiteFooter';
 import type { PublicJob, PublicSiteSettings, PublicTerminal } from './visibility';
@@ -402,7 +402,7 @@ export const FALLBACK_SYSTEMS: PublicSystemPreview[] = [
 export async function getPublicTerminals(): Promise<PublicTerminal[]> {
   if (!hasSupabaseConfig()) return FALLBACK_TERMINALS;
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (!supabase) return [];
     const { data, error } = await supabase
       .from('terminals')
@@ -425,7 +425,7 @@ export async function getPublicJobsWithStatus(): Promise<{
     return { jobs: FALLBACK_JOBS, error: null, configured: false };
   }
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (!supabase) {
       return {
         jobs: [],
@@ -479,7 +479,7 @@ export async function getPublicPageBlocks(pageSlug: string): Promise<{
 }> {
   if (!hasSupabaseConfig()) return { page: null, blocks: {} };
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (!supabase) return { page: null, blocks: {} };
     const [{ data: page }, { data: blockRows }] = await Promise.all([
       supabase
@@ -507,7 +507,7 @@ export async function getPublicPageBlocks(pageSlug: string): Promise<{
 export async function getPublicSocialLinks(): Promise<ApprovedSocialLink[]> {
   if (!hasSupabaseConfig()) return [];
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (!supabase) return [];
     const { data, error } = await supabase
       .from('social_links')
@@ -555,7 +555,7 @@ export async function getPublicResourcesPreview(): Promise<{
     };
   }
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (!supabase) {
       return {
         modules: FALLBACK_MODULES,
@@ -598,7 +598,7 @@ export async function getPublicResourcesPreview(): Promise<{
 export async function getApprovedPublicMedia(): Promise<PublicApprovedMedia[]> {
   if (!hasSupabaseConfig()) return [];
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (!supabase) return [];
     const { data } = await supabase
       .from('media_assets')
@@ -644,7 +644,7 @@ export async function getPublicSiteSettings(): Promise<PublicSiteSettings> {
 
   if (!hasSupabaseConfig()) return defaults;
   try {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (!supabase) return defaults;
     const { data } = await supabase
       .from('settings')
