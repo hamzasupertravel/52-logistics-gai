@@ -285,6 +285,24 @@ function installFetchMock(state: ReturnType<typeof createHarnessState>) {
       if (url.pathname.includes('fail')) {
         return new Response('Not found', { status: 404 });
       }
+      if (url.pathname.includes('gone-410')) {
+        return new Response('Gone', { status: 410 });
+      }
+      if (url.pathname.includes('error-500')) {
+        return new Response('Server error', { status: 500 });
+      }
+      if (url.pathname.includes('blocked-401')) {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      if (url.pathname.includes('blocked-403')) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      if (url.pathname.includes('blocked-429')) {
+        return new Response('Too Many Requests', { status: 429 });
+      }
+      if (url.pathname.includes('dns-error')) {
+        throw new Error('getaddrinfo ENOTFOUND example.com');
+      }
       return new Response('OK', { status: 200 });
     }
 
@@ -677,7 +695,35 @@ test('admin lesson PUT rejects approval when unmet, enforces version bump change
         .includes('change summary is required')
     );
 
-    // 3. Modifying with valid changeSummary bumps version to 2 and logs audit without content
+    // 2b. Modifying approved lesson steps with identical changeSummary as previous version is rejected
+    const bumpWithIdenticalSummaryRes = await runAdminApi(
+      '/api/admin/systems/[slug]/lesson',
+      'PUT',
+      'https://staging.52logistics.test/api/admin/systems/motive/lesson',
+      ADMIN_ID,
+      'admin@52logisticsinc.com',
+      {
+        writtenStepsMarkdown: '1. New updated step sequence.',
+        troubleshootingMarkdown: 'Call dispatch.',
+        ownerId: ADMIN_ID,
+        backupOwnerId: BACKUP_OWNER_ID,
+        sourceUrl: 'https://example.com/guide',
+        sourceTitle: 'Guide',
+        effectiveDate: '2026-05-01',
+        changeSummary: 'Initial release',
+        completionEvidence: 'quiz',
+        approvalState: 'approved',
+        quizQuestions: [
+          { id: 'q1', prompt: 'Prompt', options: ['A', 'B'], correctIndex: 1 },
+        ],
+      },
+      (req) => putLessonAdmin(req, { params: Promise.resolve({ slug: 'motive' }) })
+    );
+    assert.equal(bumpWithIdenticalSummaryRes.status, 400);
+    const identicalSummaryJson = await bumpWithIdenticalSummaryRes.json();
+    assert.equal(identicalSummaryJson.error, 'Write a new Change Summary describing this edit.');
+
+    // 3. Modifying with valid new changeSummary bumps version to 2 and logs audit with summary history
     const successBumpRes = await runAdminApi(
       '/api/admin/systems/[slug]/lesson',
       'PUT',
@@ -709,8 +755,12 @@ test('admin lesson PUT rejects approval when unmet, enforces version bump change
       String(a.action || '').includes('system_lesson_saved')
     );
     assert.ok(auditEntry);
+    assert.equal(auditEntry.reason, 'Updated step sequence for v2 rollout');
     const meta = (auditEntry.metadata || {}) as Record<string, unknown>;
     assert.equal(meta.versionNumber, 2);
+    assert.equal(meta.previousVersionNumber, 1);
+    assert.equal(meta.previousChangeSummary, 'Initial release');
+    assert.equal(meta.changeSummary, 'Updated step sequence for v2 rollout');
     // Never leaks lesson content or quiz questions in audit metadata
     assert.equal(meta.writtenStepsMarkdown, undefined);
     assert.equal(meta.quizQuestions, undefined);
@@ -744,7 +794,7 @@ test('admin systems link tests update last_link_test_at, last_link_test_ok, and 
     assert.ok(motiveSys?.last_link_test_at);
     assert.equal(motiveSys?.last_link_test_ok, true);
 
-    // Test failing link reports failures
+    // Test failing link reports outcome='failed' and failingUrls
     motiveSys.web_url = 'https://example.com/fail';
     const testFailRes = await runAdminApi(
       '/api/admin/systems',
@@ -762,7 +812,74 @@ test('admin systems link tests update last_link_test_at, last_link_test_ok, and 
     const testFailJson = await testFailRes.json();
     assert.equal(testFailJson.allOk, false);
     assert.ok(testFailJson.failingUrls.some((u: string) => u.includes('fail')));
+    const failEntry = testFailJson.results.find((r: { url: string }) => r.url.includes('fail'));
+    assert.equal(failEntry?.outcome, 'failed');
+    assert.equal(failEntry?.ok, false);
     assert.equal(motiveSys.last_link_test_ok, false);
+
+    // Test blocked links (401/403/429) return outcome='blocked', ok=false, and do NOT auto-mark verified
+    motiveSys.web_url = 'https://example.com/blocked-403';
+    motiveSys.ios_url = 'https://example.com/blocked-429';
+    motiveSys.android_url = 'https://example.com/blocked-401';
+    const testBlockedRes = await runAdminApi(
+      '/api/admin/systems',
+      'POST',
+      'https://staging.52logistics.test/api/admin/systems',
+      ADMIN_ID,
+      'admin@52logisticsinc.com',
+      {
+        action: 'test_links',
+        id: '33330001-3333-4333-8333-333333333001',
+      },
+      (req) => postSystemsAdmin(req)
+    );
+    assert.equal(testBlockedRes.status, 200);
+    const testBlockedJson = await testBlockedRes.json();
+    assert.equal(testBlockedJson.allOk, false);
+    assert.equal(testBlockedJson.failedUrls.length, 0);
+    assert.equal(testBlockedJson.blockedUrls.length, 3);
+    for (const blockedItem of testBlockedJson.blockedUrls) {
+      assert.equal(blockedItem.outcome, 'blocked');
+      assert.equal(blockedItem.ok, false);
+    }
+    assert.equal(motiveSys.last_link_test_ok, false);
+
+    // Test 410, 500, DNS error, and unsafe URL are classified as failed, and bulk test_all_links aggregates counts
+    motiveSys.web_url = 'https://example.com/gone-410';
+    motiveSys.ios_url = 'https://example.com/error-500';
+    motiveSys.android_url = 'http://127.0.0.1/unsafe';
+    state.systems.push({
+      id: '33330002-3333-4333-8333-333333333002',
+      slug: 'whip-around',
+      name: 'Whip Around',
+      ios_url: null,
+      android_url: null,
+      web_url: 'https://example.com/blocked-403',
+      last_link_test_at: null,
+      last_link_test_ok: null,
+    });
+
+    const bulkRes = await runAdminApi(
+      '/api/admin/systems',
+      'POST',
+      'https://staging.52logistics.test/api/admin/systems',
+      ADMIN_ID,
+      'admin@52logisticsinc.com',
+      { action: 'test_all_links' },
+      (req) => postSystemsAdmin(req)
+    );
+    assert.equal(bulkRes.status, 200);
+    const bulkJson = await bulkRes.json();
+    assert.equal(bulkJson.allOk, false);
+    assert.equal(bulkJson.testedSystemsCount, 2);
+    assert.equal(bulkJson.failedSystemsCount, 1);
+    assert.equal(bulkJson.blockedSystemsCount, 1);
+    const whipEntry = bulkJson.resultsBySystem.find((r: { slug: string }) => r.slug === 'whip-around');
+    assert.equal(whipEntry.allOk, false);
+    assert.equal(whipEntry.failedUrls.length, 0);
+    assert.equal(whipEntry.blockedUrls.length, 1);
+    assert.equal(whipEntry.blockedUrls[0].outcome, 'blocked');
+    assert.equal(whipEntry.blockedUrls[0].ok, false);
   } finally {
     restore();
   }

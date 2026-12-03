@@ -233,3 +233,11 @@ export function isSafeExternalUrl(rawUrl: string): boolean {
     return false;
   }
 }
+
+export type LinkProbeOutcome = 'ok' | 'blocked' | 'failed';
+
+export function classifyHttpLinkOutcome(status: number): LinkProbeOutcome {
+  if (status >= 200 && status < 400) return 'ok';
+  if (status === 401 || status === 403 || status === 429) return 'blocked';
+  return 'failed';
+}

@@ -3,8 +3,22 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Activity, BookOpen, CheckCircle2, Lock, Save, XCircle } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
+  Lock,
+  Save,
+  XCircle,
+} from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  classifyHttpLinkOutcome,
+  isSafeExternalUrl,
+  type LinkProbeOutcome,
+} from '@/lib/domain/rules';
 import type { TerminalSummary } from '@/lib/domain/terminals';
 import {
   TerminalChips,
@@ -53,6 +67,7 @@ interface LinkCheckEntry {
   field: string;
   url: string;
   ok: boolean;
+  outcome?: LinkProbeOutcome;
   status: number;
   method: string;
   error?: string;
@@ -65,6 +80,35 @@ interface BulkLinkSystemEntry {
   allOk: boolean;
   results: LinkCheckEntry[];
   failedUrls: LinkCheckEntry[];
+  blockedUrls?: LinkCheckEntry[];
+}
+
+function getLinkOutcome(entry: LinkCheckEntry): LinkProbeOutcome {
+  if (entry.outcome) return entry.outcome;
+  if (entry.ok) return 'ok';
+  return classifyHttpLinkOutcome(entry.status);
+}
+
+function OpenLinkButton({ url }: { url: string }) {
+  if (!isSafeExternalUrl(url)) {
+    return (
+      <span className="inline-flex shrink-0 items-center border border-[#DDD9CF] bg-[#F7F6F2] px-2 py-0.5 font-sans text-[11px] font-semibold uppercase text-[#5C586E]">
+        Unsafe URL
+      </span>
+    );
+  }
+
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex shrink-0 items-center gap-1 border border-current bg-[#FFFFFF] px-2 py-0.5 font-sans text-[11px] font-bold uppercase hover:opacity-80"
+    >
+      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+      <span>Open link</span>
+    </a>
+  );
 }
 
 export function SystemsManagerClient({
@@ -154,17 +198,26 @@ export function SystemsManagerClient({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Link check failed.');
+      const results = (json.results ?? []) as LinkCheckEntry[];
       setSingleLinkResults({
         systemName: form.name,
-        results: (json.results ?? []) as LinkCheckEntry[],
+        results,
       });
+      const failedItems = results.filter((r) => getLinkOutcome(r) === 'failed');
+      const blockedItems = results.filter((r) => getLinkOutcome(r) === 'blocked');
       if (json.allOk) {
         toast.success(`All configured links for ${form.name} returned reachable HTTP statuses.`);
+      } else if (failedItems.length > 0) {
+        const failedList = failedItems.map((u) => u.url).join(', ');
+        toast.error(
+          `Failed link(s) for ${form.name}: ${failedList}${
+            blockedItems.length > 0 ? ` (${blockedItems.length} need manual check)` : ''
+          }`
+        );
       } else {
-        const failedList = ((json.failedUrls ?? []) as LinkCheckEntry[])
-          .map((u) => u.url)
-          .join(', ');
-        toast.error(`Failed link(s) for ${form.name}: ${failedList}`);
+        toast.warning(
+          `${blockedItems.length} link(s) for ${form.name} blocked automated checks — open in your browser to confirm.`
+        );
       }
       router.refresh();
     } catch (err) {
@@ -187,11 +240,21 @@ export function SystemsManagerClient({
       if (!res.ok) throw new Error(json.error || 'Bulk link check failed.');
       const entries = (json.resultsBySystem ?? []) as BulkLinkSystemEntry[];
       setBulkLinkResults(entries);
+      const failingSystems = entries.filter((entry) =>
+        entry.results.some((r) => getLinkOutcome(r) === 'failed')
+      ).length;
+      const manualCheckSystems = entries.filter((entry) =>
+        entry.results.some((r) => getLinkOutcome(r) === 'blocked')
+      ).length;
       if (json.allOk) {
         toast.success(`All ${json.testedSystemsCount} systems passed link checks.`);
-      } else {
+      } else if (failingSystems > 0) {
         toast.error(
-          `${json.failedSystemsCount} of ${json.testedSystemsCount} system(s) had failing URLs.`
+          `${failingSystems} failing, ${manualCheckSystems} need manual check across ${json.testedSystemsCount} systems.`
+        );
+      } else {
+        toast.warning(
+          `0 failing, ${manualCheckSystems} need manual check across ${json.testedSystemsCount} systems.`
         );
       }
       router.refresh();
@@ -212,13 +275,25 @@ export function SystemsManagerClient({
       form.lessonSummary?.visual_walkthrough_url
   );
 
+  const bulkFailingCount = bulkLinkResults
+    ? bulkLinkResults.filter((entry) =>
+        entry.results.some((r) => getLinkOutcome(r) === 'failed')
+      ).length
+    : 0;
+  const bulkManualCheckCount = bulkLinkResults
+    ? bulkLinkResults.filter((entry) =>
+        entry.results.some((r) => getLinkOutcome(r) === 'blocked')
+      ).length
+    : 0;
+
   return (
     <div className="space-y-6">
       {bulkLinkResults && (
         <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DDD9CF] pb-2">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#200C78]">
-              Bulk Link Check Results ({bulkLinkResults.filter((r) => !r.allOk).length} failing)
+              Bulk Link Check Results ({bulkFailingCount} failing, {bulkManualCheckCount} need manual
+              check)
             </h2>
             <button
               type="button"
@@ -229,30 +304,60 @@ export function SystemsManagerClient({
             </button>
           </div>
           <div className="mt-3 divide-y divide-[#DDD9CF]">
-            {bulkLinkResults.map((entry) => (
-              <div key={entry.systemId} className="py-2 text-xs">
-                <p className="flex items-center gap-1.5 font-semibold text-[#0E0B1F]">
-                  {entry.allOk ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
-                  ) : (
-                    <XCircle className="h-3.5 w-3.5 text-[#B91C1C]" aria-hidden="true" />
+            {bulkLinkResults.map((entry) => {
+              const failedItems = entry.results.filter((r) => getLinkOutcome(r) === 'failed');
+              const blockedItems = entry.results.filter((r) => getLinkOutcome(r) === 'blocked');
+
+              return (
+                <div key={entry.systemId} className="py-2 text-xs">
+                  <p className="flex items-center gap-1.5 font-semibold text-[#0E0B1F]">
+                    {failedItems.length > 0 ? (
+                      <XCircle className="h-3.5 w-3.5 text-[#B91C1C]" aria-hidden="true" />
+                    ) : blockedItems.length > 0 ? (
+                      <AlertTriangle className="h-3.5 w-3.5 text-[#B45309]" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
+                    )}
+                    <span>{entry.name}</span>
+                    <span className="font-mono text-[#5C586E]">
+                      ({entry.results.length} URL{entry.results.length === 1 ? '' : 's'})
+                    </span>
+                  </p>
+                  {failedItems.length > 0 && (
+                    <ul className="mt-1.5 space-y-1 pl-5 text-[#991B1B]">
+                      {failedItems.map((fail) => (
+                        <li
+                          key={`${entry.systemId}_fail_${fail.field}_${fail.url}`}
+                          className="flex flex-wrap items-center justify-between gap-2 font-mono"
+                        >
+                          <span>
+                            {fail.field}: {fail.url} — {fail.error || `HTTP ${fail.status}`}
+                          </span>
+                          <OpenLinkButton url={fail.url} />
+                        </li>
+                      ))}
+                    </ul>
                   )}
-                  <span>{entry.name}</span>
-                  <span className="font-mono text-[#5C586E]">
-                    ({entry.results.length} URL{entry.results.length === 1 ? '' : 's'})
-                  </span>
-                </p>
-                {entry.failedUrls.length > 0 && (
-                  <ul className="mt-1 space-y-0.5 pl-5 text-[#991B1B]">
-                    {entry.failedUrls.map((fail) => (
-                      <li key={`${entry.systemId}_${fail.field}_${fail.url}`} className="font-mono">
-                        {fail.field}: {fail.url} — {fail.error || `HTTP ${fail.status}`}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
+                  {blockedItems.length > 0 && (
+                    <ul className="mt-1.5 space-y-1 pl-5 text-[#92400E]">
+                      {blockedItems.map((blocked) => (
+                        <li
+                          key={`${entry.systemId}_blocked_${blocked.field}_${blocked.url}`}
+                          className="flex flex-wrap items-center justify-between gap-2 border border-[#F59E0B]/40 bg-[#FFFBEB] px-2 py-1 font-mono"
+                        >
+                          <span>
+                            {blocked.field}: {blocked.url} — Blocked for automated check — open it in
+                            your browser and confirm it works.
+                            {blocked.status ? ` (HTTP ${blocked.status})` : ''}
+                          </span>
+                          <OpenLinkButton url={blocked.url} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
       )}
@@ -310,7 +415,7 @@ export function SystemsManagerClient({
                     {r.last_link_test_ok === true
                       ? ' · Links OK'
                       : r.last_link_test_ok === false
-                        ? ' · Link Failed'
+                        ? ' · Links Unverified / Failed'
                         : ''}
                   </p>
                   <TerminalChips terminalIds={r.terminal_ids} terminals={terminals} />
@@ -380,27 +485,59 @@ export function SystemsManagerClient({
               <p className="font-bold uppercase tracking-wider text-[#0E0B1F]">
                 Link Check Results — {singleLinkResults.systemName}
               </p>
-              <ul className="mt-2 space-y-1">
-                {singleLinkResults.results.map((item) => (
-                  <li
-                    key={`${item.field}_${item.url}`}
-                    className={`flex items-start gap-1.5 font-mono ${
-                      item.ok ? 'text-[#15803D]' : 'text-[#991B1B]'
-                    }`}
-                  >
-                    {item.ok ? (
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>
-                      [{item.field}] {item.url} —{' '}
-                      {item.ok
-                        ? `OK (${item.method} ${item.status})`
-                        : `FAILED (${item.method}: ${item.error || `HTTP ${item.status}`})`}
-                    </span>
-                  </li>
-                ))}
+              <ul className="mt-2 space-y-1.5">
+                {singleLinkResults.results.map((item) => {
+                  const outcome = getLinkOutcome(item);
+                  if (outcome === 'ok') {
+                    return (
+                      <li
+                        key={`${item.field}_${item.url}`}
+                        className="flex items-start gap-1.5 font-mono text-[#15803D]"
+                      >
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          [{item.field}] {item.url} — OK ({item.method} {item.status})
+                        </span>
+                      </li>
+                    );
+                  }
+                  if (outcome === 'blocked') {
+                    return (
+                      <li
+                        key={`${item.field}_${item.url}`}
+                        className="flex flex-wrap items-center justify-between gap-2 border border-[#F59E0B]/40 bg-[#FFFBEB] px-2 py-1 font-mono text-[#92400E]"
+                      >
+                        <span className="flex items-start gap-1.5">
+                          <AlertTriangle
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B45309]"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            [{item.field}] {item.url} — Blocked for automated check — open it in
+                            your browser and confirm it works.
+                            {item.status ? ` (HTTP ${item.status})` : ''}
+                          </span>
+                        </span>
+                        <OpenLinkButton url={item.url} />
+                      </li>
+                    );
+                  }
+                  return (
+                    <li
+                      key={`${item.field}_${item.url}`}
+                      className="flex flex-wrap items-center justify-between gap-2 font-mono text-[#991B1B]"
+                    >
+                      <span className="flex items-start gap-1.5">
+                        <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          [{item.field}] {item.url} — FAILED ({item.method}:{' '}
+                          {item.error || `HTTP ${item.status}`})
+                        </span>
+                      </span>
+                      <OpenLinkButton url={item.url} />
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}

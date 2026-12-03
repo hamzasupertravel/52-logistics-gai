@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { recordAuditEvent } from '@/lib/audit';
 import { isSafePublicHttpsUrl } from '@/lib/admin/validation';
+import { classifyHttpLinkOutcome } from '@/lib/domain/rules';
 import { cleanupExpiredFadvPackages } from '@/lib/recruiting/fadv-package';
 
 function verifyCronAuthorization(request: NextRequest): boolean {
@@ -33,6 +34,8 @@ async function runMaintenance(request: NextRequest) {
   let expiredTempDevs = 0;
   let overdueMeetingsMarked = 0;
   let socialLinksChecked = 0;
+  let socialLinksWarned = 0;
+  let socialLinksFailed = 0;
   let expiredFadvPackagesRemoved = 0;
 
   // 1. Deactivate expired temporary developer accounts
@@ -74,7 +77,7 @@ async function runMaintenance(request: NextRequest) {
     overdueMeetingsMarked = updatedAtt?.length ?? 0;
   }
 
-  // 3. Health-check active social links cleanly
+  // 3. Health-check active social links cleanly (treat 401/403/429 as warning 'blocked', never failure or auto-verified 'ok')
   const { data: socialLinks } = await admin
     .from('social_links')
     .select('id, url')
@@ -92,9 +95,19 @@ async function runMaintenance(request: NextRequest) {
         signal: controller.signal,
         headers: { 'User-Agent': '52LogisticsLinkChecker/1.0' },
       });
-      checkStatus = res.status >= 200 && res.status < 406 ? 'ok' : `http_${res.status}`;
+      const outcome = classifyHttpLinkOutcome(res.status);
+      if (outcome === 'ok') {
+        checkStatus = 'ok';
+      } else if (outcome === 'blocked') {
+        checkStatus = 'blocked';
+        socialLinksWarned += 1;
+      } else {
+        checkStatus = `http_${res.status}`;
+        socialLinksFailed += 1;
+      }
     } catch {
       checkStatus = 'unreachable';
+      socialLinksFailed += 1;
     } finally {
       clearTimeout(timer);
     }
@@ -127,6 +140,8 @@ async function runMaintenance(request: NextRequest) {
       expiredTempDevs,
       overdueMeetingsMarked,
       socialLinksChecked,
+      socialLinksWarned,
+      socialLinksFailed,
       expiredFadvPackagesRemoved,
       expiredSystemLessonsMarked,
       ranAt: nowIso,
@@ -140,6 +155,8 @@ async function runMaintenance(request: NextRequest) {
     expiredTempDevs,
     overdueMeetingsMarked,
     socialLinksChecked,
+    socialLinksWarned,
+    socialLinksFailed,
     expiredFadvPackagesRemoved,
     expiredSystemLessonsMarked,
   });

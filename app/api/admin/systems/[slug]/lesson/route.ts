@@ -245,11 +245,23 @@ async function saveSystemLesson(
     incomingQuizQuestions: d.quizQuestions,
   });
 
-  if (versionBumped && !d.changeSummary.trim()) {
+  const trimmedSummary = d.changeSummary.trim();
+  const previousSummary = String(existingLesson?.change_summary ?? '').trim();
+
+  if (versionBumped && !trimmedSummary) {
     return NextResponse.json(
       {
         error:
           'A non-empty Change Summary is required when updating written steps, troubleshooting, or quiz questions on an approved lesson.',
+      },
+      { status: 400 }
+    );
+  }
+
+  if (versionBumped && previousSummary && trimmedSummary === previousSummary) {
+    return NextResponse.json(
+      {
+        error: 'Write a new Change Summary describing this edit.',
       },
       { status: 400 }
     );
@@ -283,7 +295,7 @@ async function saveSystemLesson(
     owner_id: d.ownerId ?? null,
     backup_owner_id: d.backupOwnerId ?? null,
     effective_date: d.effectiveDate ?? null,
-    change_summary: d.changeSummary,
+    change_summary: trimmedSummary || (!versionBumped ? previousSummary : ''),
     completion_evidence: d.completionEvidence,
     passing_score: d.passingScore,
     max_attempts: d.maxAttempts,
@@ -375,6 +387,7 @@ async function saveSystemLesson(
     action: 'admin_system_lesson_saved',
     entityType: 'system_lessons',
     entityId: String(savedLesson.id),
+    reason: versionBumped ? trimmedSummary : null,
     // Never log lesson body, troubleshooting steps, restricted text, or quiz questions/answers in audit metadata.
     metadata: {
       slug: system.slug,
@@ -386,6 +399,13 @@ async function saveSystemLesson(
       isRestricted: Boolean(savedLesson.is_restricted),
       terminalIds: termCheck.terminalIds,
       quizQuestionCount: d.quizQuestions.length,
+      ...(versionBumped
+        ? {
+            previousVersionNumber: currentVersionNumber,
+            previousChangeSummary: previousSummary || null,
+            changeSummary: trimmedSummary,
+          }
+        : {}),
     },
     ip,
   });

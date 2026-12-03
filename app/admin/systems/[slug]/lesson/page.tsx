@@ -71,7 +71,7 @@ function mapLessonRowToEditorData(
     owner_id: (row.owner_id as string | null) ?? null,
     backup_owner_id: (row.backup_owner_id as string | null) ?? null,
     effective_date: (row.effective_date as string | null) ?? null,
-    change_summary: String(row.change_summary ?? ''),
+    change_summary: '',
     completion_evidence: completionEvidence,
     passing_score: Number(row.passing_score ?? 80) || 80,
     max_attempts: Number(row.max_attempts ?? 5) || 5,
@@ -217,6 +217,10 @@ export default async function AdminSystemLessonPage({
   const initialLesson: AdminSystemLessonData | null = lessonRow
     ? mapLessonRowToEditorData(lessonRow as Record<string, unknown>, system.id)
     : null;
+  const lastChangeSummary =
+    lessonRow && typeof (lessonRow as Record<string, unknown>).change_summary === 'string'
+      ? String((lessonRow as Record<string, unknown>).change_summary)
+      : '';
   const initialQuizTitle = quizRow?.title ? String(quizRow.title) : 'Knowledge Check';
   const initialQuizQuestions: SystemLessonQuizQuestionInput[] = quizRow
     ? normalizeQuizQuestions(quizRow.questions)
@@ -249,6 +253,7 @@ export default async function AdminSystemLessonPage({
       <SystemLessonEditorClient
         system={system}
         initialLesson={initialLesson}
+        lastChangeSummary={lastChangeSummary}
         initialQuizTitle={initialQuizTitle}
         initialQuizQuestions={initialQuizQuestions}
         staffProfiles={staffProfiles}

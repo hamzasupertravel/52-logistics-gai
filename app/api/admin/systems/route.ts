@@ -8,6 +8,7 @@ import {
   findForbiddenLocationField,
   isSafePublicHttpsUrl,
 } from '@/lib/admin/validation';
+import { classifyHttpLinkOutcome, type LinkProbeOutcome } from '@/lib/domain/rules';
 import { validateTerminalIdsExist } from '@/lib/admin/terminals';
 
 const LINK_PROBE_TIMEOUT_MS = 8000;
@@ -27,6 +28,7 @@ export interface LinkProbeResult {
   url: string;
   finalUrl?: string;
   ok: boolean;
+  outcome: LinkProbeOutcome;
   status: number;
   method: 'HEAD' | 'GET' | 'BLOCKED';
   error?: string;
@@ -53,6 +55,7 @@ async function probeHttpsUrl(url: string, field = 'url'): Promise<LinkProbeResul
       field,
       url,
       ok: false,
+      outcome: 'failed',
       status: 400,
       method: 'BLOCKED',
       error: 'Blocked non-public or non-HTTPS URL.',
@@ -69,17 +72,19 @@ async function probeHttpsUrl(url: string, field = 'url'): Promise<LinkProbeResul
         url,
         finalUrl: headRes.url,
         ok: false,
+        outcome: 'failed',
         status: headRes.status || 400,
         method: 'HEAD',
         error: 'Redirect target failed public HTTPS SSRF validation.',
       };
     }
-    if (headRes.status >= 200 && headRes.status < 400) {
+    if (classifyHttpLinkOutcome(headRes.status) === 'ok') {
       return {
         field,
         url,
         finalUrl: headRes.url || url,
         ok: true,
+        outcome: 'ok',
         status: headRes.status,
         method: 'HEAD',
       };
@@ -97,17 +102,20 @@ async function probeHttpsUrl(url: string, field = 'url'): Promise<LinkProbeResul
         url,
         finalUrl: getRes.url,
         ok: false,
+        outcome: 'failed',
         status: getRes.status || 400,
         method: 'GET',
         error: 'Redirect target failed public HTTPS SSRF validation.',
       };
     }
-    const ok = getRes.status >= 200 && getRes.status < 400;
+    const outcome = classifyHttpLinkOutcome(getRes.status);
+    const ok = outcome === 'ok';
     return {
       field,
       url,
       finalUrl: getRes.url || url,
       ok,
+      outcome,
       status: getRes.status,
       method: 'GET',
       error: ok ? undefined : `HTTP ${getRes.status}`,
@@ -117,6 +125,7 @@ async function probeHttpsUrl(url: string, field = 'url'): Promise<LinkProbeResul
       field,
       url,
       ok: false,
+      outcome: 'failed',
       status: headStatus,
       method: 'GET',
       error: err instanceof Error ? err.message : 'Request failed or timed out.',
@@ -204,6 +213,7 @@ export async function POST(request: NextRequest) {
         allOk: boolean;
         results: LinkProbeResult[];
         failedUrls: LinkProbeResult[];
+        blockedUrls: LinkProbeResult[];
       }> = [];
 
       for (const sys of allSystems ?? []) {
@@ -211,8 +221,10 @@ export async function POST(request: NextRequest) {
         if (urls.length === 0) continue;
 
         const results = await Promise.all(urls.map((u) => probeHttpsUrl(u.url, u.field)));
-        const failedUrls = results.filter((r) => !r.ok);
-        const allOk = failedUrls.length === 0;
+        const failedUrls = results.filter((r) => r.outcome === 'failed');
+        const blockedUrls = results.filter((r) => r.outcome === 'blocked');
+        // Never auto-mark blocked links as verified: allOk is true only when every link returned 'ok'
+        const allOk = results.every((r) => r.outcome === 'ok');
 
         await admin
           .from('system_resources')
@@ -229,11 +241,13 @@ export async function POST(request: NextRequest) {
           allOk,
           results,
           failedUrls,
+          blockedUrls,
         });
       }
 
       const passedCount = resultsBySystem.filter((r) => r.allOk).length;
-      const failedSystems = resultsBySystem.filter((r) => !r.allOk);
+      const failedSystems = resultsBySystem.filter((r) => r.failedUrls.length > 0);
+      const blockedSystems = resultsBySystem.filter((r) => r.blockedUrls.length > 0);
 
       await recordAuditEvent({
         actorId: session.userId,
@@ -246,18 +260,21 @@ export async function POST(request: NextRequest) {
           testedSystemsCount: resultsBySystem.length,
           passedCount,
           failedCount: failedSystems.length,
+          blockedCount: blockedSystems.length,
           failedSlugs: failedSystems.map((f) => f.slug),
+          blockedSlugs: blockedSystems.map((b) => b.slug),
         },
         ip,
       });
 
       return NextResponse.json({
         ok: true,
-        allOk: failedSystems.length === 0,
+        allOk: resultsBySystem.every((r) => r.allOk),
         testedAt,
         testedSystemsCount: resultsBySystem.length,
         passedCount,
         failedSystemsCount: failedSystems.length,
+        blockedSystemsCount: blockedSystems.length,
         resultsBySystem,
       });
     }
@@ -287,8 +304,10 @@ export async function POST(request: NextRequest) {
     }
 
     const results = await Promise.all(urls.map((u) => probeHttpsUrl(u.url, u.field)));
-    const failedUrls = results.filter((r) => !r.ok);
-    const allOk = failedUrls.length === 0;
+    const failedUrls = results.filter((r) => r.outcome === 'failed');
+    const blockedUrls = results.filter((r) => r.outcome === 'blocked');
+    // Never auto-mark blocked links as verified: allOk is true only when every link returned 'ok'
+    const allOk = results.every((r) => r.outcome === 'ok');
 
     await admin
       .from('system_resources')
@@ -310,6 +329,7 @@ export async function POST(request: NextRequest) {
         allOk,
         resultsCount: results.length,
         failedCount: failedUrls.length,
+        blockedCount: blockedUrls.length,
       },
       ip,
     });
@@ -321,6 +341,7 @@ export async function POST(request: NextRequest) {
       tested: results.length,
       results,
       failedUrls,
+      blockedUrls,
       failingUrls: failedUrls.map((f) => f.url),
     });
   }

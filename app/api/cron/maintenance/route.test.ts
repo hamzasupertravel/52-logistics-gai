@@ -153,3 +153,105 @@ test('/api/cron/maintenance removes only fadv-packages objects older than 1 hour
     globalThis.fetch = origFetch;
   }
 });
+
+test('/api/cron/maintenance treats 401/403/429 social links as blocked warning, not failure or verified ok', async () => {
+  const socialUpdates: Array<{ id: string; last_check_status: string }> = [];
+  const auditPayloads: Record<string, unknown>[] = [];
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    );
+    const method = (init?.method || 'GET').toUpperCase();
+
+    if (url.origin === 'https://example.com') {
+      if (url.pathname === '/ok') return new Response('OK', { status: 200 });
+      if (url.pathname === '/blocked-403') return new Response('Forbidden', { status: 403 });
+      if (url.pathname === '/blocked-429') return new Response('Rate limited', { status: 429 });
+      if (url.pathname === '/missing-404') return new Response('Not found', { status: 404 });
+      throw new Error('Network failure');
+    }
+
+    if (url.pathname === '/rest/v1/social_links' && method === 'GET') {
+      return new Response(
+        JSON.stringify([
+          { id: 'soc-ok', url: 'https://example.com/ok' },
+          { id: 'soc-403', url: 'https://example.com/blocked-403' },
+          { id: 'soc-429', url: 'https://example.com/blocked-429' },
+          { id: 'soc-404', url: 'https://example.com/missing-404' },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.pathname === '/rest/v1/social_links' && method === 'PATCH') {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '') || '';
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      socialUpdates.push({ id, last_check_status: String(body.last_check_status) });
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (
+      (url.pathname === '/rest/v1/profiles' || url.pathname === '/rest/v1/safety_meetings') &&
+      method === 'GET'
+    ) {
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (url.pathname === '/rest/v1/storage/v1/object/list/fadv-packages' || url.pathname === '/storage/v1/object/list/fadv-packages') {
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (url.pathname === '/rest/v1/system_lesson_progress' && method === 'PATCH') {
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (url.pathname === '/rest/v1/audit_log' && method === 'POST') {
+      auditPayloads.push(typeof init?.body === 'string' ? JSON.parse(init.body) : {});
+      return new Response(JSON.stringify({ id: '1' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    throw new Error(`Unexpected fetch in maintenance blocked test: ${method} ${url.toString()}`);
+  }) as typeof fetch;
+
+  try {
+    await withEnv(
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+        SUPABASE_SECRET_KEY: 'sb_secret_test_key_1234567890',
+        CRON_SECRET: 'cron_secret_at_least_16_chars',
+      },
+      async () => {
+        const req = new NextRequest('https://staging.52logistics.test/api/cron/maintenance', {
+          method: 'POST',
+          headers: { authorization: 'Bearer cron_secret_at_least_16_chars' },
+        });
+        const res = await POST(req);
+        assert.equal(res.status, 200);
+        const json = await res.json();
+        assert.equal(json.ok, true);
+        assert.equal(json.socialLinksChecked, 4);
+        assert.equal(json.socialLinksWarned, 2);
+        assert.equal(json.socialLinksFailed, 1);
+
+        assert.deepEqual(socialUpdates, [
+          { id: 'soc-ok', last_check_status: 'ok' },
+          { id: 'soc-403', last_check_status: 'blocked' },
+          { id: 'soc-429', last_check_status: 'blocked' },
+          { id: 'soc-404', last_check_status: 'http_404' },
+        ]);
+
+        const meta = (auditPayloads[0]?.metadata || {}) as Record<string, unknown>;
+        assert.equal(meta.socialLinksWarned, 2);
+        assert.equal(meta.socialLinksFailed, 1);
+      }
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

@@ -124,6 +124,7 @@ function createBlankLesson(system: AdminSystemLessonSystemSummary): AdminSystemL
 export function SystemLessonEditorClient({
   system,
   initialLesson,
+  lastChangeSummary: initialLastChangeSummary = '',
   initialQuizTitle,
   initialQuizQuestions,
   staffProfiles,
@@ -131,6 +132,7 @@ export function SystemLessonEditorClient({
 }: {
   system: AdminSystemLessonSystemSummary;
   initialLesson: AdminSystemLessonData | null;
+  lastChangeSummary?: string;
   initialQuizTitle: string;
   initialQuizQuestions: SystemLessonQuizQuestionInput[];
   staffProfiles: StaffProfileOption[];
@@ -142,11 +144,13 @@ export function SystemLessonEditorClient({
   );
   const [savedQuizSnapshot, setSavedQuizSnapshot] =
     useState<SystemLessonQuizQuestionInput[]>(initialQuizQuestions);
+  const [lastChangeSummary, setLastChangeSummary] = useState<string>(initialLastChangeSummary);
 
   const [form, setForm] = useState<AdminSystemLessonData>(() =>
     initialLesson
       ? {
           ...initialLesson,
+          change_summary: '',
           source_label: normalizeSystemLessonSourceValue(initialLesson.source_label),
           terminal_ids: initialLesson.terminal_ids ?? [],
         }
@@ -186,6 +190,9 @@ export function SystemLessonEditorClient({
     existingQuizQuestions: savedQuizSnapshot,
     incomingQuizQuestions: quizQuestions,
   });
+
+  const missingRequiredChangeSummary =
+    willBumpVersion && form.change_summary.trim().length === 0;
 
   function addQuestion() {
     const nextIdx = quizQuestions.length + 1;
@@ -293,8 +300,11 @@ export function SystemLessonEditorClient({
 
       const nextLesson = json.lesson as AdminSystemLessonData;
       const nextQuestions = (json.quiz?.questions ?? quizQuestions) as SystemLessonQuizQuestionInput[];
+      const savedSummary = String(nextLesson.change_summary ?? '');
+      setLastChangeSummary(savedSummary);
       setForm({
         ...nextLesson,
+        change_summary: '',
         source_label: normalizeSystemLessonSourceValue(nextLesson.source_label),
         terminal_ids: nextLesson.terminal_ids ?? [],
       });
@@ -355,7 +365,7 @@ export function SystemLessonEditorClient({
           </button>
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || missingRequiredChangeSummary}
             className="inline-flex min-h-[40px] items-center gap-1.5 bg-[#200C78] px-5 py-2 text-xs font-bold uppercase text-[#F7F6F2] hover:bg-[#160755] disabled:opacity-60"
           >
             <Save className="h-3.5 w-3.5" aria-hidden="true" />
@@ -751,16 +761,35 @@ export function SystemLessonEditorClient({
         </div>
 
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]">
+          <label
+            htmlFor="lesson-change-summary"
+            className="block text-xs font-semibold uppercase tracking-wider text-[#5C586E]"
+          >
             Change Summary {willBumpVersion ? '(Required for version bump)' : ''}
           </label>
+          <p className="mt-1 text-xs text-[#5C586E]">
+            Previous version note:{' '}
+            <span className="font-medium text-[#0E0B1F]">
+              {lastChangeSummary.trim() ? lastChangeSummary : 'None'}
+            </span>
+          </p>
           <input
+            id="lesson-change-summary"
             type="text"
             value={form.change_summary}
             onChange={(e) => setForm({ ...form, change_summary: e.target.value })}
             placeholder="Describe what changed in this revision..."
-            className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
+            className={`mt-1 min-h-[40px] w-full border px-3 py-2 text-sm ${
+              missingRequiredChangeSummary
+                ? 'border-[#B91C1C] bg-[#FEF2F2]'
+                : 'border-[#DDD9CF] bg-[#F7F6F2]'
+            }`}
           />
+          {missingRequiredChangeSummary && (
+            <p role="alert" className="mt-1 text-xs font-semibold text-[#991B1B]">
+              Describe what changed (required)
+            </p>
+          )}
         </div>
       </section>
 
