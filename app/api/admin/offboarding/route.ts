@@ -74,6 +74,17 @@ async function insertDefaultOffboardingItems(admin: AdminClient, caseId: string)
   return admin.from('offboarding_items').insert(payload).select('*');
 }
 
+async function cleanupOffboardingStart(
+  admin: AdminClient,
+  caseId: string,
+  includeItems: boolean
+): Promise<void> {
+  if (includeItems) {
+    await admin.from('offboarding_items').delete().eq('case_id', caseId);
+  }
+  await admin.from('offboarding_cases').delete().eq('id', caseId);
+}
+
 async function suspendDriverReleaseGateIfPresent(
   admin: AdminClient,
   userId: string,
@@ -309,6 +320,7 @@ export async function POST(request: NextRequest) {
   );
 
   if (itemsInsertErr) {
+    await cleanupOffboardingStart(admin, caseRecord.id, false);
     return NextResponse.json(
       { error: itemsInsertErr.message || 'Unable to create default offboarding items.' },
       { status: 400 }
@@ -322,6 +334,7 @@ export async function POST(request: NextRequest) {
   });
 
   if (!accessRes.ok) {
+    await cleanupOffboardingStart(admin, caseRecord.id, true);
     return NextResponse.json({ error: accessRes.error }, { status: accessRes.status });
   }
 
@@ -332,6 +345,7 @@ export async function POST(request: NextRequest) {
     nowIso
   );
   if (gateRes.error) {
+    await cleanupOffboardingStart(admin, caseRecord.id, true);
     return NextResponse.json({ error: gateRes.error }, { status: 400 });
   }
 

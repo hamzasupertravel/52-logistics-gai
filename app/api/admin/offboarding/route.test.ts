@@ -184,6 +184,11 @@ function createState() {
     deletedTrainingOrAudit: false,
     simulateCloseTriggerError: false,
     simulateAuthUserBanned: false,
+    simulateItemsInsertError: false,
+    simulateDisableUserAccessError: false,
+    simulateReleaseGateSuspendError: false,
+    deletedCaseIds: [] as string[],
+    deletedItemCaseIds: [] as string[],
     nextCaseSeq: 1,
     nextItemSeq: 1,
   };
@@ -243,6 +248,12 @@ function installFetchMock(state: ReturnType<typeof createState>) {
     }
 
     if (url.pathname.startsWith('/auth/v1/admin/users/') && method === 'PUT') {
+      if (state.simulateDisableUserAccessError) {
+        return new Response(
+          JSON.stringify({ message: 'Simulated auth ban failure' }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
       const targetId = url.pathname.split('/').pop() || '';
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
       state.bannedUsers.set(targetId, {
@@ -327,6 +338,12 @@ function installFetchMock(state: ReturnType<typeof createState>) {
         });
       }
       if (method === 'PATCH') {
+        if (state.simulateReleaseGateSuspendError) {
+          return new Response(
+            JSON.stringify({ message: 'Simulated release gate suspension failure' }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
         if ('release_status' in body || 'reason_category' in body) {
           return new Response(
@@ -411,6 +428,20 @@ function installFetchMock(state: ReturnType<typeof createState>) {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      if (method === 'DELETE') {
+        const eqIdParam = url.searchParams.get('id');
+        if (!eqIdParam?.startsWith('eq.')) {
+          throw new Error(`offboarding_cases DELETE must filter by eq.<id>, got ${url.search}`);
+        }
+        const eqId = eqIdParam.replace(/^eq\./, '');
+        state.deletedCaseIds.push(eqId);
+        const existing = state.cases.get(eqId);
+        state.cases.delete(eqId);
+        return new Response(JSON.stringify(existing ? [existing] : []), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
     }
 
     if (url.pathname === '/rest/v1/offboarding_items') {
@@ -424,6 +455,12 @@ function installFetchMock(state: ReturnType<typeof createState>) {
         });
       }
       if (method === 'POST') {
+        if (state.simulateItemsInsertError) {
+          return new Response(
+            JSON.stringify({ message: 'Simulated items insert failure' }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
         const raw = typeof init?.body === 'string' ? JSON.parse(init.body) : [];
         const entries = Array.isArray(raw) ? raw : [raw];
         const saved: Record<string, unknown>[] = [];
@@ -453,6 +490,25 @@ function installFetchMock(state: ReturnType<typeof createState>) {
         const next = { ...prev, ...body };
         state.items.set(eqId, next);
         return new Response(JSON.stringify(wantsSingle ? next : [next]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'DELETE') {
+        const eqCaseParam = url.searchParams.get('case_id');
+        if (!eqCaseParam?.startsWith('eq.')) {
+          throw new Error(`offboarding_items DELETE must filter by eq.<case_id>, got ${url.search}`);
+        }
+        const eqCase = eqCaseParam.replace(/^eq\./, '');
+        state.deletedItemCaseIds.push(eqCase);
+        const deleted: Record<string, unknown>[] = [];
+        for (const [id, item] of state.items.entries()) {
+          if (item.case_id === eqCase) {
+            deleted.push(item);
+            state.items.delete(id);
+          }
+        }
+        return new Response(JSON.stringify(deleted), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -788,6 +844,159 @@ test('offboarding start creates 11 items, bans user, disables driver & profile, 
     );
     assert.equal(bannedErrSession.session, null);
     assert.equal(bannedErrSession.inactiveReason, 'disabled');
+  } finally {
+    restore();
+  }
+});
+
+test('offboarding start deletes created case when default items insertion fails so admin can retry', async () => {
+  const state = createState();
+  const existingCaseId = '99990000-0000-4000-8000-000000000001';
+  const existingItemId = '99990000-0000-4000-8000-000000000002';
+  state.cases.set(existingCaseId, {
+    id: existingCaseId,
+    user_id: DRIVER_NO_GATE_ID,
+    status: 'open',
+    reason_category: 'resignation',
+    effective_at: '2026-12-01T12:00:00.000Z',
+  });
+  state.items.set(existingItemId, {
+    id: existingItemId,
+    case_id: existingCaseId,
+    item_type: 'company_badge',
+    label: 'Company badge',
+    status: 'open',
+    note: '',
+  });
+
+  state.simulateItemsInsertError = true;
+  const restore = installFetchMock(state);
+  try {
+    const failRes = await runWithCookies(
+      AUTH_ADMIN_ID,
+      'admin1@52logisticsinc.com',
+      'aal2',
+      'https://staging.52logistics.test/api/admin/offboarding',
+      'POST',
+      { userId: DRIVER_WITH_GATE_ID, reasonCategory: 'safety' },
+      (req) => listRoute.POST(req)
+    );
+    assert.equal(failRes.status, 400);
+    const failJson = await failRes.json();
+    assert.match(failJson.error, /Simulated items insert failure/);
+
+    assert.deepEqual(state.deletedCaseIds, ['33330000-0000-4000-8000-000000000001']);
+    assert.deepEqual(state.deletedItemCaseIds, []);
+    assert.equal(state.cases.size, 1);
+    assert.ok(state.cases.has(existingCaseId));
+    assert.equal(state.items.size, 1);
+    assert.ok(state.items.has(existingItemId));
+    assert.equal(state.deletedTrainingOrAudit, false);
+
+    // Retry succeeds cleanly
+    state.simulateItemsInsertError = false;
+    const retryRes = await runWithCookies(
+      AUTH_ADMIN_ID,
+      'admin1@52logisticsinc.com',
+      'aal2',
+      'https://staging.52logistics.test/api/admin/offboarding',
+      'POST',
+      { userId: DRIVER_WITH_GATE_ID, reasonCategory: 'safety' },
+      (req) => listRoute.POST(req)
+    );
+    assert.equal(retryRes.status, 201);
+  } finally {
+    restore();
+  }
+});
+
+test('offboarding start deletes created items and case when disableUserAccess or release gate suspension fails so admin can retry', async () => {
+  const state = createState();
+  const existingCaseId = '99990000-0000-4000-8000-000000000001';
+  const existingItemId = '99990000-0000-4000-8000-000000000002';
+  state.cases.set(existingCaseId, {
+    id: existingCaseId,
+    user_id: DRIVER_NO_GATE_ID,
+    status: 'open',
+    reason_category: 'resignation',
+    effective_at: '2026-12-01T12:00:00.000Z',
+  });
+  state.items.set(existingItemId, {
+    id: existingItemId,
+    case_id: existingCaseId,
+    item_type: 'company_badge',
+    label: 'Company badge',
+    status: 'open',
+    note: '',
+  });
+
+  const restore = installFetchMock(state);
+  try {
+    // Path A: disableUserAccess fails
+    state.simulateDisableUserAccessError = true;
+    const accessFailRes = await runWithCookies(
+      AUTH_ADMIN_ID,
+      'admin1@52logisticsinc.com',
+      'aal2',
+      'https://staging.52logistics.test/api/admin/offboarding',
+      'POST',
+      { userId: DRIVER_WITH_GATE_ID, reasonCategory: 'safety' },
+      (req) => listRoute.POST(req)
+    );
+    assert.equal(accessFailRes.status, 500);
+    const accessFailJson = await accessFailRes.json();
+    assert.match(accessFailJson.error, /Simulated auth ban failure/);
+
+    assert.deepEqual(state.deletedItemCaseIds, ['33330000-0000-4000-8000-000000000001']);
+    assert.deepEqual(state.deletedCaseIds, ['33330000-0000-4000-8000-000000000001']);
+    assert.equal(state.cases.size, 1);
+    assert.ok(state.cases.has(existingCaseId));
+    assert.equal(state.items.size, 1);
+    assert.ok(state.items.has(existingItemId));
+    assert.equal(state.deletedTrainingOrAudit, false);
+
+    // Path B: suspendDriverReleaseGateIfPresent fails
+    state.simulateDisableUserAccessError = false;
+    state.simulateReleaseGateSuspendError = true;
+    const gateFailRes = await runWithCookies(
+      AUTH_ADMIN_ID,
+      'admin1@52logisticsinc.com',
+      'aal2',
+      'https://staging.52logistics.test/api/admin/offboarding',
+      'POST',
+      { userId: DRIVER_WITH_GATE_ID, reasonCategory: 'safety' },
+      (req) => listRoute.POST(req)
+    );
+    assert.equal(gateFailRes.status, 400);
+    const gateFailJson = await gateFailRes.json();
+    assert.match(gateFailJson.error, /Simulated release gate suspension failure/);
+
+    assert.deepEqual(state.deletedItemCaseIds, [
+      '33330000-0000-4000-8000-000000000001',
+      '33330000-0000-4000-8000-000000000002',
+    ]);
+    assert.deepEqual(state.deletedCaseIds, [
+      '33330000-0000-4000-8000-000000000001',
+      '33330000-0000-4000-8000-000000000002',
+    ]);
+    assert.equal(state.cases.size, 1);
+    assert.ok(state.cases.has(existingCaseId));
+    assert.equal(state.items.size, 1);
+    assert.ok(state.items.has(existingItemId));
+    assert.equal(state.deletedTrainingOrAudit, false);
+
+    // Retry succeeds cleanly without 409 duplicate open case error
+    state.simulateReleaseGateSuspendError = false;
+    const retryRes = await runWithCookies(
+      AUTH_ADMIN_ID,
+      'admin1@52logisticsinc.com',
+      'aal2',
+      'https://staging.52logistics.test/api/admin/offboarding',
+      'POST',
+      { userId: DRIVER_WITH_GATE_ID, reasonCategory: 'safety' },
+      (req) => listRoute.POST(req)
+    );
+    assert.equal(retryRes.status, 201);
   } finally {
     restore();
   }
