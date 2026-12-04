@@ -167,8 +167,8 @@ function createState() {
       DRIVER_WITH_GATE_ID,
       {
         driver_id: DRIVER_WITH_GATE_ID,
-        release_status: 'released',
-        reason_category: null,
+        status: 'released',
+        status_reason_category: null,
       },
     ],
   ]);
@@ -638,8 +638,8 @@ test('offboarding start creates 11 items, bans user, disables driver & profile, 
 
     // Release gate suspended with administrative category
     const gate = state.releaseGates.get(DRIVER_WITH_GATE_ID);
-    assert.equal(gate?.release_status, 'suspended');
-    assert.equal(gate?.reason_category, 'administrative');
+    assert.equal(gate?.status, 'suspended');
+    assert.equal(gate?.status_reason_category, 'administrative');
     assert.equal(gate?.status_changed_by, AUTH_ADMIN_ID);
 
     // Never deletes training/audit records

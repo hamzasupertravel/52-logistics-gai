@@ -276,7 +276,7 @@ export function IncidentsClient({ incidents }: { incidents: AdminIncidentView[] 
                     <textarea
                       id="incident-mgmt-notes"
                       rows={4}
-                      maxLength={4000}
+                      maxLength={1500}
                       value={currentNotes}
                       onChange={(e) =>
                         setNotesDrafts((curr) => ({

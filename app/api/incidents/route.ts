@@ -2,12 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { isMissingColumnError, type AdminClient } from '@/lib/admin/user-access';
+import type { AdminClient } from '@/lib/admin/user-access';
 import { recordAuditEvent } from '@/lib/audit';
 import { sendPlatformEmail } from '@/lib/email/mailer';
 import { getRequestSiteUrl } from '@/lib/env';
 import {
-  generateIncidentReference,
+  formatIncidentReference,
   INCIDENT_CATEGORIES,
 } from '@/lib/domain/incidents';
 
@@ -36,7 +36,6 @@ const createIncidentSchema = z
 async function insertIncidentRow(
   admin: AdminClient,
   params: {
-    referenceNumber: string;
     reporterId: string;
     discoveredAt: string;
     category: string;
@@ -44,44 +43,18 @@ async function insertIncidentRow(
     containmentAction: string;
   }
 ) {
-  const first = await admin
+  return admin
     .from('data_incidents')
     .insert({
-      reference_number: params.referenceNumber,
       reporter_id: params.reporterId,
       discovered_at: params.discoveredAt,
-      category: params.category,
+      affected_category: params.category,
       description: params.description,
       containment_action: params.containmentAction,
       status: 'new',
     })
-    .select('id, reference_number')
+    .select('id')
     .single();
-
-  if (first.error && isMissingColumnError(first.error)) {
-    const categoryKey = isMissingColumnError(first.error, 'category')
-      ? 'affected_category'
-      : 'category';
-    const containmentKey = isMissingColumnError(first.error, 'containment_action')
-      ? 'containment_taken'
-      : 'containment_action';
-
-    return admin
-      .from('data_incidents')
-      .insert({
-        reference_number: params.referenceNumber,
-        reporter_id: params.reporterId,
-        discovered_at: params.discoveredAt,
-        [categoryKey]: params.category,
-        description: params.description,
-        [containmentKey]: params.containmentAction,
-        status: 'new',
-      })
-      .select('id, reference_number')
-      .single();
-  }
-
-  return first;
 }
 
 export async function POST(request: NextRequest) {
@@ -131,11 +104,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const referenceNumber = generateIncidentReference();
   const discoveredAtIso = new Date(parsed.data.discoveredAt).toISOString();
 
   const { data: inserted, error: insertErr } = await insertIncidentRow(admin, {
-    referenceNumber,
     reporterId: session.userId,
     discoveredAt: discoveredAtIso,
     category: parsed.data.category,
@@ -151,9 +122,7 @@ export async function POST(request: NextRequest) {
   }
 
   const incidentId = String((inserted as Record<string, unknown>).id);
-  const storedRef = String(
-    (inserted as Record<string, unknown>).reference_number || referenceNumber
-  );
+  const storedRef = formatIncidentReference(incidentId);
 
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   await recordAuditEvent({

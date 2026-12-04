@@ -136,7 +136,7 @@ export function LessonsLearnedClient({
               type="text"
               required
               minLength={3}
-              maxLength={200}
+              maxLength={160}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Short summary of the lesson"
@@ -190,7 +190,7 @@ export function LessonsLearnedClient({
               id="ll-happened"
               required
               minLength={5}
-              maxLength={3000}
+              maxLength={2000}
               rows={3}
               value={whatHappened}
               onChange={(e) => setWhatHappened(e.target.value)}
@@ -207,7 +207,7 @@ export function LessonsLearnedClient({
               id="ll-changed"
               required
               minLength={5}
-              maxLength={3000}
+              maxLength={2000}
               rows={3}
               value={whatChanged}
               onChange={(e) => setWhatChanged(e.target.value)}
@@ -303,7 +303,7 @@ export function LessonsLearnedClient({
                       className={`font-mono text-xs font-bold uppercase ${
                         entry.status === 'closed'
                           ? 'text-[#15803D]'
-                          : entry.status === 'in_progress'
+                          : entry.status === 'action_taken'
                             ? 'text-[#200C78]'
                             : 'text-[#B45309]'
                       }`}

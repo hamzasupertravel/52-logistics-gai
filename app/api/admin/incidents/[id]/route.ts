@@ -13,7 +13,7 @@ const updateIncidentSchema = z.object({
   managementNotes: z
     .string()
     .trim()
-    .max(4000, 'Management notes must be 4000 characters or less.')
+    .max(1500, 'Management notes must be 1500 characters or less.')
     .optional(),
   markManagementNotified: z.boolean().optional(),
 });

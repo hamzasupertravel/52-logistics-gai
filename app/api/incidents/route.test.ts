@@ -521,7 +521,7 @@ test('POST /api/incidents enforces role & rate limit, suppresses description eve
     assert.equal(okRecruiter.status, 201);
     const okJson = await okRecruiter.json();
     assert.equal(okJson.ok, true);
-    assert.match(okJson.referenceNumber, /^INC-\d{4}-[0-9A-F]{8}$/);
+    assert.match(okJson.referenceNumber, /^INC-[0-9A-F]{8}$/);
     assert.equal('description' in okJson, false);
     assert.equal(JSON.stringify(okJson).includes(secretDesc), false);
 
@@ -680,8 +680,27 @@ test('admin incidents and lessons learned APIs enforce role/MFA/authorizedManage
       },
       (req) => lessonsLearnedRoute.POST(req)
     );
-    assert.equal(postLesson.status, 201);
-    const lessonJson = await postLesson.json();
+    assert.equal(postLesson.status, 400);
+
+    const postLessonOk = await runWithCookies(
+      ADMIN_ID,
+      'admin@52logisticsinc.com',
+      'aal2',
+      'https://staging.52logistics.test/api/admin/lessons-learned',
+      'POST',
+      {
+        title: 'Shared tablet logout policy update',
+        category: 'integration',
+        whatHappened: secretHappened,
+        whatChanged: secretChanged,
+        ownerId: ADMIN_ID,
+        status: 'open',
+        incidentId,
+      },
+      (req) => lessonsLearnedRoute.POST(req)
+    );
+    assert.equal(postLessonOk.status, 201);
+    const lessonJson = await postLessonOk.json();
 
     const closeLesson = await runWithCookies(
       ADMIN_ID,
@@ -692,7 +711,7 @@ test('admin incidents and lessons learned APIs enforce role/MFA/authorizedManage
       {
         id: lessonJson.entry.id,
         title: 'Shared tablet logout policy update',
-        category: 'technology',
+        category: 'integration',
         whatHappened: secretHappened,
         whatChanged: secretChanged,
         ownerId: ADMIN_ID,
@@ -702,7 +721,7 @@ test('admin incidents and lessons learned APIs enforce role/MFA/authorizedManage
       (req) => lessonsLearnedRoute.PATCH(req)
     );
     assert.equal(closeLesson.status, 200);
-    assert.equal(state.lessons.get(lessonJson.entry.id)?.closed_by, ADMIN_ID);
+    assert.equal(state.lessons.get(lessonJson.entry.id)?.status, 'closed');
 
     const auditDump = JSON.stringify(state.auditLogs);
     assert.equal(auditDump.includes(secretMgmtNote), false);

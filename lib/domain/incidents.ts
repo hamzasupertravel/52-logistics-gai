@@ -40,36 +40,34 @@ export const INCIDENT_STATUS_LABELS: Record<IncidentStatus, string> = {
   closed: 'Closed',
 };
 
-export const LESSONS_LEARNED_STATUSES = ['open', 'in_progress', 'closed'] as const;
+export const LESSONS_LEARNED_STATUSES = ['open', 'action_taken', 'closed'] as const;
 export type LessonLearnedStatus = (typeof LESSONS_LEARNED_STATUSES)[number];
 
 export const LESSONS_LEARNED_STATUS_LABELS: Record<LessonLearnedStatus, string> = {
   open: 'Open',
-  in_progress: 'In progress',
+  action_taken: 'Action taken',
   closed: 'Closed',
 };
 
 export const LESSONS_LEARNED_CATEGORIES = [
+  'process',
   'security',
-  'safety',
-  'technology',
-  'operations',
   'training',
-  'offboarding',
-  'vendor',
+  'content',
+  'integration',
+  'release',
   'other',
 ] as const;
 
 export type LessonLearnedCategory = (typeof LESSONS_LEARNED_CATEGORIES)[number];
 
 export const LESSONS_LEARNED_CATEGORY_LABELS: Record<LessonLearnedCategory, string> = {
+  process: 'Process',
   security: 'Security & privacy',
-  safety: 'Safety',
-  technology: 'Technology & systems',
-  operations: 'Operations',
   training: 'Training & onboarding',
-  offboarding: 'Offboarding & access',
-  vendor: 'Vendor / third party',
+  content: 'Content & documentation',
+  integration: 'Integration & systems',
+  release: 'Release & gate controls',
   other: 'Other',
 };
 
@@ -105,6 +103,11 @@ export interface LessonLearnedRecord {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export function formatIncidentReference(incidentId: string): string {
+  const clean = incidentId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase();
+  return clean ? `INC-${clean}` : 'INC-UNKNOWN';
 }
 
 export function generateIncidentReference(): string {
@@ -146,11 +149,12 @@ export function normalizeLessonLearnedStatus(raw: string | null | undefined): Le
 }
 
 export function mapDataIncidentRow(raw: Record<string, unknown>): DataIncidentRecord {
+  const id = String(raw.id ?? '');
   const categoryRaw =
-    typeof raw.category === 'string'
-      ? raw.category
-      : typeof raw.affected_category === 'string'
-        ? raw.affected_category
+    typeof raw.affected_category === 'string'
+      ? raw.affected_category
+      : typeof raw.category === 'string'
+        ? raw.category
         : 'other';
 
   const containmentRaw =
@@ -168,8 +172,11 @@ export function mapDataIncidentRow(raw: Record<string, unknown>): DataIncidentRe
         : '';
 
   return {
-    id: String(raw.id ?? ''),
-    reference_number: String(raw.reference_number ?? raw.id ?? ''),
+    id,
+    reference_number:
+      typeof raw.reference_number === 'string' && raw.reference_number.trim()
+        ? raw.reference_number
+        : formatIncidentReference(id),
     reporter_id: (raw.reporter_id as string | null) ?? null,
     discovered_at: String(raw.discovered_at ?? raw.created_at ?? ''),
     category: normalizeIncidentCategory(categoryRaw),

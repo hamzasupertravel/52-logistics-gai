@@ -63,48 +63,15 @@ async function insertOffboardingCase(
 }
 
 async function insertDefaultOffboardingItems(admin: AdminClient, caseId: string) {
-  const primaryPayload = DEFAULT_OFFBOARDING_ITEMS.map((item, idx) => ({
+  const payload = DEFAULT_OFFBOARDING_ITEMS.map((item) => ({
     case_id: caseId,
-    item_kind: item.item_kind,
+    item_type: item.item_kind,
     label: item.label,
     status: 'open',
     note: '',
-    sort_order: idx,
   }));
 
-  const first = await admin.from('offboarding_items').insert(primaryPayload).select('*');
-  if (!first.error || !isMissingColumnError(first.error)) {
-    return first;
-  }
-
-  const keyField = isMissingColumnError(first.error, 'item_kind')
-    ? 'item_type'
-    : 'item_kind';
-  const labelField = isMissingColumnError(first.error, 'label') ? 'title' : 'label';
-  const includeSortOrder = !isMissingColumnError(first.error, 'sort_order');
-
-  const altPayload = DEFAULT_OFFBOARDING_ITEMS.map((item, idx) => ({
-    case_id: caseId,
-    [keyField]: item.item_kind,
-    [labelField]: item.label,
-    status: 'open',
-    note: '',
-    ...(includeSortOrder ? { sort_order: idx } : {}),
-  }));
-
-  const second = await admin.from('offboarding_items').insert(altPayload).select('*');
-  if (second.error && isMissingColumnError(second.error, 'item_type')) {
-    const thirdPayload = DEFAULT_OFFBOARDING_ITEMS.map((item, idx) => ({
-      case_id: caseId,
-      category: item.item_kind,
-      [labelField]: item.label,
-      status: 'open',
-      note: '',
-      ...(includeSortOrder ? { sort_order: idx } : {}),
-    }));
-    return admin.from('offboarding_items').insert(thirdPayload).select('*');
-  }
-  return second;
+  return admin.from('offboarding_items').insert(payload).select('*');
 }
 
 async function suspendDriverReleaseGateIfPresent(
@@ -115,7 +82,7 @@ async function suspendDriverReleaseGateIfPresent(
 ): Promise<{ present: boolean; error?: string }> {
   const { data: existingGate, error: gateReadErr } = await admin
     .from('driver_release_gates')
-    .select('*')
+    .select('driver_id')
     .eq('driver_id', userId)
     .maybeSingle();
 
@@ -126,40 +93,20 @@ async function suspendDriverReleaseGateIfPresent(
     return { present: false };
   }
 
-  const updateFields = {
-    release_status: 'suspended',
-    reason_category: 'administrative',
-    status_changed_by: actorId,
-    status_changed_at: nowIso,
-  };
-
-  const first = await admin
+  const { error: updateErr } = await admin
     .from('driver_release_gates')
-    .update(updateFields)
+    .update({
+      status: 'suspended',
+      status_reason_category: 'administrative',
+      status_changed_by: actorId,
+      status_changed_at: nowIso,
+    })
     .eq('driver_id', userId)
     .select('*')
     .single();
 
-  if (first.error && isMissingColumnError(first.error, 'release_status')) {
-    const { error: retryErr } = await admin
-      .from('driver_release_gates')
-      .update({
-        status: 'suspended',
-        reason_category: 'administrative',
-        status_changed_by: actorId,
-        status_changed_at: nowIso,
-      })
-      .eq('driver_id', userId)
-      .select('*')
-      .single();
-    if (retryErr) {
-      return { present: true, error: retryErr.message };
-    }
-    return { present: true };
-  }
-
-  if (first.error) {
-    return { present: true, error: first.error.message };
+  if (updateErr) {
+    return { present: true, error: updateErr.message };
   }
 
   return { present: true };

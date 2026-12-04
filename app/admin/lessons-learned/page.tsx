@@ -11,7 +11,7 @@ import {
   type LessonLearnedView,
   type StaffOwnerOption,
 } from '@/components/admin/LessonsLearnedClient';
-import { mapLessonLearnedRow } from '@/lib/domain/incidents';
+import { formatIncidentReference, mapLessonLearnedRow } from '@/lib/domain/incidents';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +34,7 @@ export default async function AdminLessonsLearnedPage() {
         .eq('account_status', 'active'),
       admin
         .from('data_incidents')
-        .select('id, reference_number')
+        .select('id, created_at')
         .order('created_at', { ascending: false }),
     ]);
 
@@ -55,10 +55,13 @@ export default async function AdminLessonsLearnedPage() {
       profileMap.set(st.id, st);
     }
 
-    incidentOptions = ((incRes.data ?? []) as Array<Record<string, unknown>>).map((inc) => ({
-      id: String(inc.id),
-      reference_number: String(inc.reference_number ?? inc.id),
-    }));
+    incidentOptions = ((incRes.data ?? []) as Array<Record<string, unknown>>).map((inc) => {
+      const incId = String(inc.id);
+      return {
+        id: incId,
+        reference_number: formatIncidentReference(incId),
+      };
+    });
 
     const incidentRefMap = new Map<string, string>();
     for (const inc of incidentOptions) {

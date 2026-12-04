@@ -2,26 +2,28 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { isMissingColumnError, type AdminClient } from '@/lib/admin/user-access';
+import type { AdminClient } from '@/lib/admin/user-access';
 import { recordAuditEvent } from '@/lib/audit';
 import {
+  formatIncidentReference,
+  LESSONS_LEARNED_CATEGORIES,
   LESSONS_LEARNED_STATUSES,
   mapLessonLearnedRow,
 } from '@/lib/domain/incidents';
 
 const createLessonSchema = z.object({
-  title: z.string().trim().min(3, 'Title must be at least 3 characters.').max(200),
-  category: z.string().trim().min(1, 'Category is required.').max(60),
+  title: z.string().trim().min(3, 'Title must be at least 3 characters.').max(160),
+  category: z.enum(LESSONS_LEARNED_CATEGORIES),
   whatHappened: z
     .string()
     .trim()
     .min(5, 'Describe what happened (at least 5 characters).')
-    .max(3000),
+    .max(2000),
   whatChanged: z
     .string()
     .trim()
     .min(5, 'Describe what changed (at least 5 characters).')
-    .max(3000),
+    .max(2000),
   ownerId: z.string().uuid().nullable().optional(),
   status: z.enum(LESSONS_LEARNED_STATUSES).optional().default('open'),
   incidentId: z.string().uuid().nullable().optional(),
@@ -42,39 +44,14 @@ async function writeLessonRow(
     what_changed: string;
     owner_id: string | null;
     status: string;
-    incident_id: string | null;
-    closed_by: string | null;
-    closed_at: string | null;
+    related_incident_id: string | null;
     created_by?: string;
   }
 ) {
-  const attempt = async (p: Record<string, unknown>) => {
-    if (mode === 'insert') {
-      return admin.from('lessons_learned').insert(p).select('*').single();
-    }
-    return admin.from('lessons_learned').update(p).eq('id', id!).select('*').single();
-  };
-
-  let current: Record<string, unknown> = { ...payload };
-  let res = await attempt(current);
-
-  for (let i = 0; i < 3 && res.error && isMissingColumnError(res.error); i += 1) {
-    if (isMissingColumnError(res.error, 'incident_id') && 'incident_id' in current) {
-      const { incident_id, ...rest } = current;
-      current = { ...rest, related_incident_id: incident_id };
-    } else if (isMissingColumnError(res.error, 'closed_by')) {
-      const { closed_by: _cb, closed_at: _ca, ...rest } = current;
-      current = rest;
-    } else if (isMissingColumnError(res.error, 'created_by')) {
-      const { created_by: _cr, ...rest } = current;
-      current = rest;
-    } else {
-      break;
-    }
-    res = await attempt(current);
+  if (mode === 'insert') {
+    return admin.from('lessons_learned').insert(payload).select('*').single();
   }
-
-  return res;
+  return admin.from('lessons_learned').update(payload).eq('id', id!).select('*').single();
 }
 
 export async function GET() {
@@ -89,7 +66,7 @@ export async function GET() {
   const [{ data: rows, error }, { data: profiles }, { data: incidents }] = await Promise.all([
     admin.from('lessons_learned').select('*').order('updated_at', { ascending: false }),
     admin.from('profiles').select('id, email, full_name, role'),
-    admin.from('data_incidents').select('id, reference_number, status').order('created_at', { ascending: false }),
+    admin.from('data_incidents').select('id, status, created_at').order('created_at', { ascending: false }),
   ]);
 
   if (error) {
@@ -108,7 +85,8 @@ export async function GET() {
 
   const incidentRefMap = new Map<string, string>();
   for (const inc of (incidents ?? []) as Array<Record<string, unknown>>) {
-    incidentRefMap.set(String(inc.id), String(inc.reference_number ?? inc.id));
+    const incId = String(inc.id);
+    incidentRefMap.set(incId, formatIncidentReference(incId));
   }
 
   const entries = (rows ?? []).map((row) => {
@@ -149,8 +127,6 @@ export async function POST(request: NextRequest) {
   }
 
   const d = parsed.data;
-  const nowIso = new Date().toISOString();
-  const isClosed = d.status === 'closed';
 
   const { data: saved, error } = await writeLessonRow(admin, 'insert', null, {
     title: d.title,
@@ -159,9 +135,7 @@ export async function POST(request: NextRequest) {
     what_changed: d.whatChanged,
     owner_id: d.ownerId ?? null,
     status: d.status,
-    incident_id: d.incidentId ?? null,
-    closed_by: isClosed ? session.userId : null,
-    closed_at: isClosed ? nowIso : null,
+    related_incident_id: d.incidentId ?? null,
     created_by: session.userId,
   });
 
@@ -217,8 +191,6 @@ export async function PATCH(request: NextRequest) {
   }
 
   const d = parsed.data;
-  const nowIso = new Date().toISOString();
-  const isClosed = d.status === 'closed';
 
   const { data: saved, error } = await writeLessonRow(admin, 'update', d.id, {
     title: d.title,
@@ -227,9 +199,7 @@ export async function PATCH(request: NextRequest) {
     what_changed: d.whatChanged,
     owner_id: d.ownerId ?? null,
     status: d.status,
-    incident_id: d.incidentId ?? null,
-    closed_by: isClosed ? session.userId : null,
-    closed_at: isClosed ? nowIso : null,
+    related_incident_id: d.incidentId ?? null,
   });
 
   if (error || !saved) {
