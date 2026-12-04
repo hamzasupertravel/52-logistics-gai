@@ -41,12 +41,7 @@ export async function getDriverReleaseStatus(
     return 'not_released';
   }
   const row = data as Record<string, unknown>;
-  const rawStatus =
-    typeof row.release_status === 'string'
-      ? row.release_status
-      : typeof row.status === 'string'
-        ? row.status
-        : null;
+  const rawStatus = typeof row.status === 'string' ? row.status : null;
   return normalizeReleaseStatus(rawStatus);
 }
 

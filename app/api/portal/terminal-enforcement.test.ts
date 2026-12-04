@@ -904,7 +904,7 @@ test('portal API endpoints return 404 to T176 driver for T170-only resources and
 
 test('access-restricted release status hides restricted safety_resources and system_resources from drivers without touching normal training', async () => {
   const releaseGates = new Map<string, Record<string, unknown>>([
-    [DRIVER_T170_ID, { driver_id: DRIVER_T170_ID, release_status: 'restricted' }],
+    [DRIVER_T170_ID, { driver_id: DRIVER_T170_ID, status: 'restricted' }],
   ]);
   const origSafeRestricted = FIXTURE_SAFETY[0].is_restricted;
   const origSysRestricted = FIXTURE_SYSTEMS[0].is_restricted;

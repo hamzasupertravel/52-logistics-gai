@@ -5,6 +5,7 @@ import {
   GATE_KEY_LABELS,
   GATE_KEYS,
   isAccessRestrictedStatus,
+  mapReleaseGateRow,
   orderGateItems,
   REASON_CATEGORIES,
   RELEASE_STATUS_LABELS,
@@ -103,4 +104,28 @@ test('orderGateItems sorts by GATE_KEYS and fills missing keys as unverified', (
   assert.equal(ordered[5].verified, true);
   assert.equal(ordered[5].evidence_reference, 'Unit #1');
   assert.equal(ordered[0].verified, false);
+});
+
+test('mapReleaseGateRow reads status and status_reason_category DB columns', () => {
+  const mapped = mapReleaseGateRow('drv-1', {
+    driver_id: 'drv-1',
+    status: 'suspended',
+    release_scope: 'Terminal 170',
+    limitations: 'None',
+    status_reason_category: 'safety',
+    released_by: null,
+    released_at: null,
+    status_changed_by: 'adm-1',
+    status_changed_at: '2026-12-04T10:00:00.000Z',
+  });
+  assert.equal(mapped.release_status, 'suspended');
+  assert.equal(mapped.reason_category, 'safety');
+
+  const ignoresLegacyOnly = mapReleaseGateRow('drv-1', {
+    driver_id: 'drv-1',
+    release_status: 'released',
+    reason_category: 'training',
+  });
+  assert.equal(ignoresLegacyOnly.release_status, 'not_released');
+  assert.equal(ignoresLegacyOnly.reason_category, null);
 });

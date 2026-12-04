@@ -126,12 +126,7 @@ export default async function AdminDriversPage() {
     for (const row of releaseGatesRes.data ?? []) {
       const rec = row as Record<string, unknown>;
       const dId = String(rec.driver_id || '');
-      const raw =
-        typeof rec.release_status === 'string'
-          ? rec.release_status
-          : typeof rec.status === 'string'
-            ? rec.status
-            : null;
+      const raw = typeof rec.status === 'string' ? rec.status : null;
       if (dId) {
         releaseStatusByDriver.set(dId, normalizeReleaseStatus(raw));
       }

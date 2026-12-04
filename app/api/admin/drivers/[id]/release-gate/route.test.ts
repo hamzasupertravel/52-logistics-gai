@@ -65,6 +65,7 @@ function createState() {
     gates: new Map<string, Record<string, unknown>>(),
     items: new Map<string, Record<string, unknown>>(),
     auditLogs: [] as Array<Record<string, unknown>>,
+    gateWrites: [] as Array<Record<string, unknown>>,
     enforceDbRules: true,
     disabledUpdated: false,
     profileStatusUpdated: false,
@@ -193,13 +194,24 @@ function installFetchMock(state: ReturnType<typeof createState>) {
 
       if (method === 'POST' || method === 'PATCH') {
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+        state.gateWrites.push(body);
+        if ('release_status' in body || 'reason_category' in body) {
+          return new Response(
+            JSON.stringify({
+              code: 'PGRST204',
+              message:
+                "Could not find the 'release_status' or 'reason_category' column of 'driver_release_gates' in the schema cache",
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
         const driverId = String(body.driver_id || url.searchParams.get('driver_id')?.replace(/^eq\./, '') || '');
         const existing = state.gates.get(driverId) ?? {
           driver_id: driverId,
-          release_status: 'not_released',
+          status: 'not_released',
           release_scope: '',
           limitations: '',
-          reason_category: null,
+          status_reason_category: null,
           released_by: null,
           released_at: null,
           status_changed_by: null,
@@ -249,7 +261,7 @@ function installFetchMock(state: ReturnType<typeof createState>) {
 
         if (
           state.enforceDbRules &&
-          gate?.release_status === 'released' &&
+          gate?.status === 'released' &&
           body.verified === false
         ) {
           return new Response(
@@ -517,6 +529,64 @@ test('release-gate API initializes 6 items on GET, sets actor IDs from session, 
     assert.ok(state.auditLogs.some((a) => a.action === 'admin_release_gate_verified'));
     assert.ok(state.auditLogs.some((a) => a.action === 'admin_driver_released'));
     assert.ok(state.auditLogs.some((a) => a.action === 'admin_driver_status_changed'));
+  } finally {
+    restore();
+  }
+});
+
+test('driver_release_gates writes use status and status_reason_category and never release_status or reason_category', async () => {
+  const state = createState();
+  for (const gateKey of GATE_KEYS) {
+    state.items.set(`${DRIVER_ID}:${gateKey}`, {
+      driver_id: DRIVER_ID,
+      gate_key: gateKey,
+      verified: true,
+      evidence_reference: `Ref ${gateKey}`,
+      verified_by: AUTH_ADMIN_ID,
+      verified_at: '2026-12-04T10:00:00.000Z',
+    });
+  }
+  state.gates.set(DRIVER_ID, {
+    driver_id: DRIVER_ID,
+    status: 'not_released',
+    release_scope: '',
+    limitations: '',
+    status_reason_category: null,
+    released_by: null,
+    released_at: null,
+    status_changed_by: null,
+    status_changed_at: null,
+  });
+
+  const restore = installFetchMock(state);
+  try {
+    const releaseRes = await callRoute(
+      'POST',
+      DRIVER_ID,
+      AUTH_ADMIN_ID,
+      'admin@52logisticsinc.com',
+      { action: 'release', releaseScope: 'Terminal 170', limitations: '' }
+    );
+    assert.equal(releaseRes.status, 200);
+
+    const statusRes = await callRoute(
+      'POST',
+      DRIVER_ID,
+      AUTH_ADMIN_ID,
+      'admin@52logisticsinc.com',
+      { action: 'set_status', status: 'restricted', reasonCategory: 'training' }
+    );
+    assert.equal(statusRes.status, 200);
+
+    assert.equal(state.gateWrites.length, 2);
+    for (const write of state.gateWrites) {
+      assert.equal('release_status' in write, false, 'Must never write release_status to driver_release_gates');
+      assert.equal('reason_category' in write, false, 'Must never write reason_category to driver_release_gates');
+    }
+    assert.equal(state.gateWrites[0].status, 'released');
+    assert.equal(state.gateWrites[0].status_reason_category, null);
+    assert.equal(state.gateWrites[1].status, 'restricted');
+    assert.equal(state.gateWrites[1].status_reason_category, 'training');
   } finally {
     restore();
   }

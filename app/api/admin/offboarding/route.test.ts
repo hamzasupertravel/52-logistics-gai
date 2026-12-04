@@ -328,6 +328,16 @@ function installFetchMock(state: ReturnType<typeof createState>) {
       }
       if (method === 'PATCH') {
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+        if ('release_status' in body || 'reason_category' in body) {
+          return new Response(
+            JSON.stringify({
+              code: 'PGRST204',
+              message:
+                "Could not find the 'release_status' or 'reason_category' column of 'driver_release_gates' in the schema cache",
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
         const prev = state.releaseGates.get(driverId);
         if (!prev) {
           return new Response(JSON.stringify(null), {

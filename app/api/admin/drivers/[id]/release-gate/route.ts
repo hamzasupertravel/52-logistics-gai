@@ -74,46 +74,21 @@ const releaseGateActionSchema = z.discriminatedUnion('action', [
 
 type AdminClient = NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
 
-function isMissingReleaseStatusColumnError(err: { code?: string; message?: string } | null): boolean {
-  if (!err) return false;
-  const code = err.code ?? '';
-  const msg = err.message ?? '';
-  return (
-    (code === '42703' || code === 'PGRST204' || msg.includes('release_status')) &&
-    (msg.includes('Could not find the \'release_status\' column') ||
-      msg.includes('column "release_status"') ||
-      msg.includes('release_status does not exist'))
-  );
-}
-
 async function upsertGateRecord(
   admin: AdminClient,
   driverId: string,
   fields: Record<string, unknown>
 ): Promise<{ data: Record<string, unknown> | null; error: { code?: string; message: string } | null }> {
   const payload = { driver_id: driverId, ...fields };
-  const first = await admin
+  const result = await admin
     .from('driver_release_gates')
     .upsert(payload, { onConflict: 'driver_id' })
     .select('*')
     .single();
 
-  if (first.error && isMissingReleaseStatusColumnError(first.error) && 'release_status' in payload) {
-    const { release_status, ...rest } = payload;
-    const retry = await admin
-      .from('driver_release_gates')
-      .upsert({ ...rest, status: release_status }, { onConflict: 'driver_id' })
-      .select('*')
-      .single();
-    return {
-      data: (retry.data as Record<string, unknown> | null) ?? null,
-      error: retry.error ? { code: retry.error.code, message: retry.error.message } : null,
-    };
-  }
-
   return {
-    data: (first.data as Record<string, unknown> | null) ?? null,
-    error: first.error ? { code: first.error.code, message: first.error.message } : null,
+    data: (result.data as Record<string, unknown> | null) ?? null,
+    error: result.error ? { code: result.error.code, message: result.error.message } : null,
   };
 }
 
@@ -406,10 +381,10 @@ export async function POST(
     }
 
     const updated = await upsertGateRecord(admin, id, {
-      release_status: 'released',
+      status: 'released',
       release_scope: payload.releaseScope,
       limitations: payload.limitations?.trim() ?? '',
-      reason_category: null,
+      status_reason_category: null,
       released_by: session.userId,
       released_at: nowIso,
       status_changed_by: session.userId,
@@ -435,8 +410,8 @@ export async function POST(
     });
   } else if (payload.action === 'set_status') {
     const updated = await upsertGateRecord(admin, id, {
-      release_status: payload.status,
-      reason_category: payload.reasonCategory ?? null,
+      status: payload.status,
+      status_reason_category: payload.reasonCategory ?? null,
       status_changed_by: session.userId,
       status_changed_at: nowIso,
     });

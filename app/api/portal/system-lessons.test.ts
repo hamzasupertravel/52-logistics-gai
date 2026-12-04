@@ -845,7 +845,7 @@ test('access-restricted release statuses cut off restricted system lesson routes
     // Suspended driver loses restricted lesson access, keeps non-restricted lesson access
     state.releaseGates.set(DRIVER_170_ID, {
       driver_id: DRIVER_170_ID,
-      release_status: 'suspended',
+      status: 'suspended',
     });
 
     const blockedRestricted = await runApi(

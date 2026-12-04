@@ -149,12 +149,7 @@ export function mapReleaseGateRow(
   if (!raw) {
     return createDefaultGateRecord(driverId);
   }
-  const rawStatus =
-    typeof raw.release_status === 'string'
-      ? raw.release_status
-      : typeof raw.status === 'string'
-        ? raw.status
-        : 'not_released';
+  const rawStatus = typeof raw.status === 'string' ? raw.status : 'not_released';
 
   return {
     driver_id: String(raw.driver_id || driverId),
@@ -162,7 +157,7 @@ export function mapReleaseGateRow(
     release_scope: String(raw.release_scope ?? ''),
     limitations: String(raw.limitations ?? ''),
     reason_category: normalizeReasonCategory(
-      typeof raw.reason_category === 'string' ? raw.reason_category : null
+      typeof raw.status_reason_category === 'string' ? raw.status_reason_category : null
     ),
     released_by: (raw.released_by as string | null) ?? null,
     released_at: (raw.released_at as string | null) ?? null,
