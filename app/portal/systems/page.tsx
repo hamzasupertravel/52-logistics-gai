@@ -1,5 +1,4 @@
-import { redirect } from 'next/navigation';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { ensureDriverRecord, getSystemResourcesData } from '@/lib/portal/data';
 import { getSystemLessonsDirectoryMap } from '@/lib/portal/system-lessons';
 import { SystemLinksClient } from '@/components/portal/SystemLinksClient';
@@ -7,8 +6,9 @@ import { SystemLinksClient } from '@/components/portal/SystemLinksClient';
 export const dynamic = 'force-dynamic';
 
 export default async function PortalSystemsPage() {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const [systems, driverRecord] = await Promise.all([
     getSystemResourcesData(session),

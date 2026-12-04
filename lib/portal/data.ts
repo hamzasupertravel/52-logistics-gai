@@ -21,6 +21,34 @@ import {
   type SystemLessonProgressRecord,
 } from '@/lib/domain/system-lessons';
 import { resolveTerminalName, terminalApplies } from '@/lib/domain/terminals';
+import {
+  isAccessRestrictedStatus,
+  normalizeReleaseStatus,
+  type ReleaseStatus,
+} from '@/lib/domain/release-gate';
+
+export async function getDriverReleaseStatus(
+  admin: NonNullable<ReturnType<typeof createSupabaseAdminClient>>,
+  driverId: string
+): Promise<ReleaseStatus> {
+  const { data, error } = await admin
+    .from('driver_release_gates')
+    .select('*')
+    .eq('driver_id', driverId)
+    .maybeSingle();
+
+  if (error || !data) {
+    return 'not_released';
+  }
+  const row = data as Record<string, unknown>;
+  const rawStatus =
+    typeof row.release_status === 'string'
+      ? row.release_status
+      : typeof row.status === 'string'
+        ? row.status
+        : null;
+  return normalizeReleaseStatus(rawStatus);
+}
 
 export interface DriverRecord {
   id: string;
@@ -98,11 +126,16 @@ export async function getModule3SystemLessonsChecklist(
   admin: NonNullable<ReturnType<typeof createSupabaseAdminClient>>,
   driver: { id: string; terminal_id: string | null; disabled_at: string | null },
   accountStatus: string | null | undefined,
-  now: Date = new Date()
+  now: Date = new Date(),
+  releaseStatus?: ReleaseStatus | string | null
 ): Promise<{
   items: Module3SystemChecklistItem[];
   evaluation: Module3CompletionEvaluation;
 }> {
+  const resolvedReleaseStatus =
+    releaseStatus !== undefined
+      ? releaseStatus
+      : await getDriverReleaseStatus(admin, driver.id);
   const { data: rawProgressRows } = await admin
     .from('system_lesson_progress')
     .select('*')
@@ -169,6 +202,7 @@ export async function getModule3SystemLessonsChecklist(
         terminal_id: driver.terminal_id,
         disabled_at: driver.disabled_at,
         account_status: accountStatus ?? 'active',
+        release_status: resolvedReleaseStatus,
       },
       sys
     );
@@ -485,9 +519,19 @@ export async function getAcademyOverviewData(session: SessionContext): Promise<{
   );
 
   const module3Row = visibleRawModules.find((m) => m.module_number === 3) ?? null;
+  const driverReleaseStatus =
+    isDriverViewer && driverRecord
+      ? await getDriverReleaseStatus(admin, driverRecord.id)
+      : 'not_released';
   const module3Data =
     isDriverViewer && driverRecord && module3Row
-      ? await getModule3SystemLessonsChecklist(admin, driverRecord, session.accountStatus)
+      ? await getModule3SystemLessonsChecklist(
+          admin,
+          driverRecord,
+          session.accountStatus,
+          new Date(),
+          driverReleaseStatus
+        )
       : null;
 
   const modules: PortalModuleOverview[] = visibleRawModules.map((mod) => {
@@ -608,11 +652,17 @@ export async function getAcademyModuleDetail(session: SessionContext, slugOrNumb
           .order('sort_order', { ascending: true })
       : { data: [] };
 
-  const systems = (rawSystems ?? []).filter((s) =>
-    session.role === 'driver'
-      ? terminalApplies(s.terminal_ids as string[] | null, driverRecord?.terminal_id)
-      : true
-  );
+  const driverReleaseStatus =
+    session.role === 'driver' && target.module_number === 3
+      ? await getDriverReleaseStatus(admin, session.userId)
+      : 'not_released';
+
+  const systems = (rawSystems ?? []).filter((s) => {
+    if (session.role !== 'driver') return true;
+    if (!terminalApplies(s.terminal_ids as string[] | null, driverRecord?.terminal_id)) return false;
+    if (Boolean(s.is_restricted) && isAccessRestrictedStatus(driverReleaseStatus)) return false;
+    return true;
+  });
 
   // Module 6 management verification queue for authorized management or admin
   let verificationQueue: Array<{
@@ -693,8 +743,13 @@ export async function getSystemResourcesData(
   const admin = createSupabaseAdminClient();
   if (!admin) return [];
 
-  const driverRecord =
-    session?.role === 'driver' ? await ensureDriverRecord(session) : null;
+  const [driverRecord, driverReleaseStatus] =
+    session?.role === 'driver'
+      ? await Promise.all([
+          ensureDriverRecord(session),
+          getDriverReleaseStatus(admin, session.userId),
+        ])
+      : [null, 'not_released' as ReleaseStatus];
 
   const { data } = await admin
     .from('system_resources')
@@ -703,11 +758,12 @@ export async function getSystemResourcesData(
     )
     .order('sort_order', { ascending: true });
 
-  return ((data ?? []) as PortalSystemResource[]).filter((sys) =>
-    session?.role === 'driver'
-      ? terminalApplies(sys.terminal_ids, driverRecord?.terminal_id)
-      : true
-  );
+  return ((data ?? []) as PortalSystemResource[]).filter((sys) => {
+    if (session?.role !== 'driver') return true;
+    if (!terminalApplies(sys.terminal_ids, driverRecord?.terminal_id)) return false;
+    if (sys.is_restricted && isAccessRestrictedStatus(driverReleaseStatus)) return false;
+    return true;
+  });
 }
 
 export async function getHandbookData(session: SessionContext): Promise<{
@@ -770,8 +826,13 @@ export async function getSafetyCenterData(session: SessionContext): Promise<{
   const admin = createSupabaseAdminClient();
   if (!admin) return { driverRecord: null, topics: [] };
 
-  const driverRecord =
-    session.role === 'driver' ? await ensureDriverRecord(session) : null;
+  const [driverRecord, driverReleaseStatus] =
+    session.role === 'driver'
+      ? await Promise.all([
+          ensureDriverRecord(session),
+          getDriverReleaseStatus(admin, session.userId),
+        ])
+      : [null, 'not_released' as ReleaseStatus];
 
   const [{ data: resources }, { data: acks }] = await Promise.all([
     admin
@@ -792,11 +853,12 @@ export async function getSafetyCenterData(session: SessionContext): Promise<{
     if (!ackMap.has(a.object_id)) ackMap.set(a.object_id, a.signed_at);
   }
 
-  const visibleResources = ((resources ?? []) as SafetyResourceRecord[]).filter((r) =>
-    session.role === 'driver'
-      ? terminalApplies(r.terminal_ids, driverRecord?.terminal_id)
-      : true
-  );
+  const visibleResources = ((resources ?? []) as SafetyResourceRecord[]).filter((r) => {
+    if (session.role !== 'driver') return true;
+    if (!terminalApplies(r.terminal_ids, driverRecord?.terminal_id)) return false;
+    if (r.is_restricted && isAccessRestrictedStatus(driverReleaseStatus)) return false;
+    return true;
+  });
 
   return {
     driverRecord,
@@ -825,8 +887,14 @@ export async function getSafetyResourceDetail(session: SessionContext, slugOrId:
   if (!resource) return null;
 
   if (session.role === 'driver') {
-    const driverRecord = await ensureDriverRecord(session);
+    const [driverRecord, driverReleaseStatus] = await Promise.all([
+      ensureDriverRecord(session),
+      getDriverReleaseStatus(admin, session.userId),
+    ]);
     if (!terminalApplies(resource.terminal_ids as string[] | null, driverRecord?.terminal_id)) {
+      return null;
+    }
+    if (Boolean(resource.is_restricted) && isAccessRestrictedStatus(driverReleaseStatus)) {
       return null;
     }
   }
@@ -1196,6 +1264,7 @@ export async function getPortalContactsData() {
 }
 
 export async function getPortalDashboardData(session: SessionContext) {
+  const admin = createSupabaseAdminClient();
   const [
     profileData,
     academy,
@@ -1205,6 +1274,7 @@ export async function getPortalDashboardData(session: SessionContext) {
     announcements,
     acknowledgements,
     contacts,
+    driverReleaseStatus,
   ] = await Promise.all([
     getDriverProfileData(session),
     getAcademyOverviewData(session),
@@ -1214,6 +1284,9 @@ export async function getPortalDashboardData(session: SessionContext) {
     getAnnouncementsData(session),
     getAcknowledgementsLedgerData(session),
     getPortalContactsData(),
+    session.role === 'driver' && admin
+      ? getDriverReleaseStatus(admin, session.userId)
+      : Promise.resolve<ReleaseStatus>('released'),
   ]);
 
   const approvedModules = academy.modules.filter((m) => m.approval_state === 'approved');
@@ -1253,6 +1326,7 @@ export async function getPortalDashboardData(session: SessionContext) {
     announcements,
     acknowledgements,
     contacts,
+    driverReleaseStatus,
     summary: {
       totalModules: academy.modules.length,
       approvedModulesCount: approvedModules.length,

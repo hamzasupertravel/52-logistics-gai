@@ -1,6 +1,6 @@
-import { redirect } from 'next/navigation';
+import Link from 'next/link';
 import { ExternalLink, Mail, MapPin, PhoneCall, ShieldAlert } from 'lucide-react';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { getPortalContactsData } from '@/lib/portal/data';
 import { shouldShowTerminalMapPin } from '@/lib/domain/terminals';
 import { isStaging } from '@/lib/env';
@@ -8,8 +8,9 @@ import { isStaging } from '@/lib/env';
 export const dynamic = 'force-dynamic';
 
 export default async function PortalContactsPage() {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const contacts = await getPortalContactsData();
   const stagingMode = isStaging();
@@ -119,6 +120,12 @@ export default async function PortalContactsPage() {
             <p className="mt-1 text-xs leading-relaxed text-[#5C586E]">
               Do not send Social Security numbers, driver&rsquo;s-license photos, medical certificates, background-check documents, passwords, gate codes, or AVR PINs by email or unsecured messages. Emergency roadside danger should always go directly to 911 first, then company dispatch according to approved procedures.
             </p>
+            <Link
+              href="/portal/report-incident"
+              className="mt-3 inline-flex min-h-[36px] items-center border border-[#B91C1C] bg-[#FFFFFF] px-3 py-1.5 text-xs font-bold text-[#B91C1C] hover:bg-[#FEE2E2]"
+            >
+              Report a Technology or Data Incident
+            </Link>
           </div>
         </div>
       </section>

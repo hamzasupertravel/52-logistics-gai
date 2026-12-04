@@ -1,13 +1,13 @@
-import { redirect } from 'next/navigation';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { getAnnouncementsData } from '@/lib/portal/data';
 import { AnnouncementFeedClient } from '@/components/portal/AnnouncementFeedClient';
 
 export const dynamic = 'force-dynamic';
 
 export default async function PortalAnnouncementsPage() {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const announcements = await getAnnouncementsData(session);
 

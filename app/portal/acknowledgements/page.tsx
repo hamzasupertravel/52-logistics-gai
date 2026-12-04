@@ -1,13 +1,13 @@
-import { redirect } from 'next/navigation';
 import { Download, FileCheck2 } from 'lucide-react';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { getAcknowledgementsLedgerData } from '@/lib/portal/data';
 
 export const dynamic = 'force-dynamic';
 
 export default async function PortalAcknowledgementsPage() {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const records = await getAcknowledgementsLedgerData(session);
 

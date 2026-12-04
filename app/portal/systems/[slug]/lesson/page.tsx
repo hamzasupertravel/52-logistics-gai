@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { headers } from 'next/headers';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { getSystemLessonDetail } from '@/lib/portal/system-lessons';
 import { SystemLessonWorkspace } from '@/components/portal/SystemLessonWorkspace';
 
@@ -22,8 +22,9 @@ export default async function PortalSystemLessonPage({
 }: {
   params: Promise<{ slug: string }>;
 }) {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const { slug } = await params;
   const hdrs = await headers();

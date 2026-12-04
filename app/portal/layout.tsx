@@ -23,22 +23,30 @@ const PORTAL_NAV: WorkspaceNavItem[] = [
   { href: '/portal/announcements', label: 'Announcements' },
   { href: '/portal/acknowledgements', label: 'Acknowledgements' },
   { href: '/portal/contacts', label: 'Company Contacts' },
+  { href: '/portal/report-incident', label: 'Report Incident' },
+];
+
+const RECRUITER_PORTAL_NAV: WorkspaceNavItem[] = [
+  { href: '/recruiter', label: 'Recruiter Dashboard' },
+  { href: '/portal/report-incident', label: 'Report Incident' },
 ];
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
-  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+  const session = await requireRole(['driver', 'recruiter', 'admin', 'content_manager'], {
     requireMfa: false,
   });
 
+  const isRecruiter = session.role === 'recruiter';
+
   return (
     <WorkspaceShell
-      area="portal"
-      homeHref="/portal"
-      homeLabel="Portal Home"
+      area={isRecruiter ? 'recruiter' : 'portal'}
+      homeHref={isRecruiter ? '/recruiter' : '/portal'}
+      homeLabel={isRecruiter ? 'Recruiter Dashboard' : 'Portal Home'}
       userEmail={session.email}
       userName={session.fullName || session.preferredName}
       role={session.role}
-      navItems={PORTAL_NAV}
+      navItems={isRecruiter ? RECRUITER_PORTAL_NAV : PORTAL_NAV}
     >
       {children}
     </WorkspaceShell>

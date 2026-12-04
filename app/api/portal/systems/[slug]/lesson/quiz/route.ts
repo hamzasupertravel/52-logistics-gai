@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { ensureDriverRecord, type PortalSystemResource } from '@/lib/portal/data';
+import {
+  ensureDriverRecord,
+  getDriverReleaseStatus,
+  type PortalSystemResource,
+} from '@/lib/portal/data';
 import { gradeQuizSubmission } from '@/lib/portal/academy';
 import {
   ensureCurrentLessonVersionProgress,
@@ -56,13 +60,14 @@ export async function POST(
   }
 
   const { slug } = await context.params;
-  const [{ data: sysRow }, driverRecord] = await Promise.all([
+  const [{ data: sysRow }, driverRecord, driverReleaseStatus] = await Promise.all([
     admin
       .from('system_resources')
       .select('id, slug, name, is_restricted, owner_approved, terminal_ids')
       .eq('slug', slug)
       .maybeSingle(),
     ensureDriverRecord(session),
+    getDriverReleaseStatus(admin, session.userId),
   ]);
 
   if (!sysRow) {
@@ -92,6 +97,7 @@ export async function POST(
           terminal_id: driverRecord.terminal_id,
           disabled_at: driverRecord.disabled_at,
           account_status: session.accountStatus,
+          release_status: driverReleaseStatus,
         }
       : null,
     system

@@ -264,6 +264,15 @@ export function WorkspaceShell({
                   </Link>
                 );
               })}
+              {role !== 'temp_developer' && (
+                <Link
+                  href="/portal/report-incident"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex min-h-[44px] items-center border-t border-[#DDD9CF] px-3 pt-3 text-sm font-semibold text-[#B91C1C]"
+                >
+                  Report Technology / Data Incident
+                </Link>
+              )}
               <Link
                 href="/"
                 onClick={() => setMobileOpen(false)}
@@ -298,12 +307,22 @@ export function WorkspaceShell({
               );
             })}
 
-            <div className="mt-6 border-t border-[#DDD9CF] pt-4 text-xs text-[#5C586E]">
+            <div className="mt-6 border-t border-[#DDD9CF] pt-4 text-xs text-[#5C586E] space-y-2">
               <p className="flex items-center gap-1.5 font-medium text-[#0E0B1F]">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
                 <span>Terminals 170 &amp; 176 (PA)</span>
               </p>
-              <p className="mt-1">Server-verified session</p>
+              <p>Server-verified session</p>
+              {role !== 'temp_developer' && (
+                <div className="pt-2 border-t border-[#DDD9CF]">
+                  <Link
+                    href="/portal/report-incident"
+                    className="inline-block font-semibold text-[#B91C1C] hover:underline"
+                  >
+                    Report Technology / Data Incident
+                  </Link>
+                </div>
+              )}
             </div>
           </nav>
         </aside>

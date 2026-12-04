@@ -7,7 +7,8 @@ import {
   sanitizeQuizForDriver,
   SIGNATURE_INPUT_SCHEMA,
 } from '@/lib/portal/academy';
-import { ensureDriverRecord } from '@/lib/portal/data';
+import { ensureDriverRecord, getDriverReleaseStatus } from '@/lib/portal/data';
+import { isAccessRestrictedStatus } from '@/lib/domain/release-gate';
 import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
 
@@ -64,7 +65,7 @@ export async function POST(
 
   const { data: resource } = await admin
     .from('safety_resources')
-    .select('id, slug, topic, version_label, status, acknowledgement_statement, terminal_ids')
+    .select('id, slug, topic, version_label, status, is_restricted, acknowledgement_statement, terminal_ids')
     .eq('id', id)
     .maybeSingle();
 
@@ -72,9 +73,13 @@ export async function POST(
     return NextResponse.json({ error: 'Safety resource not found.' }, { status: 404 });
   }
 
-  const driverRecord = await ensureDriverRecord(session);
+  const [driverRecord, driverReleaseStatus] = await Promise.all([
+    ensureDriverRecord(session),
+    getDriverReleaseStatus(admin, session.userId),
+  ]);
   if (
-    !terminalApplies(resource.terminal_ids as string[] | null, driverRecord?.terminal_id)
+    !terminalApplies(resource.terminal_ids as string[] | null, driverRecord?.terminal_id) ||
+    (Boolean(resource.is_restricted) && isAccessRestrictedStatus(driverReleaseStatus))
   ) {
     return NextResponse.json({ error: 'Safety resource not found.' }, { status: 404 });
   }

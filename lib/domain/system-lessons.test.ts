@@ -340,6 +340,46 @@ test('lessonVisibleToDriver enforces approval_state, terminal_ids, restricted ow
     ),
     false
   );
+
+  // Access-restricted release statuses hide restricted lessons, keep normal lessons visible
+  for (const status of ['restricted', 'suspended', 'pending_investigation'] as const) {
+    assert.equal(
+      lessonVisibleToDriver(
+        { ...baseLesson, is_restricted: true },
+        { ...driver170, release_status: status },
+        { is_restricted: true, owner_approved: true, terminal_ids: ['t-170'] }
+      ),
+      false
+    );
+    assert.equal(
+      lessonVisibleToDriver(
+        baseLesson,
+        { ...driver170, release_status: status },
+        { is_restricted: true, owner_approved: true, terminal_ids: ['t-170'] }
+      ),
+      false
+    );
+    assert.equal(
+      lessonVisibleToDriver(
+        baseLesson,
+        { ...driver170, release_status: status },
+        sysApproved
+      ),
+      true
+    );
+  }
+
+  // released and not_released (including missing) drivers keep restricted lessons when owner_approved
+  for (const status of ['released', 'not_released', null, undefined] as const) {
+    assert.equal(
+      lessonVisibleToDriver(
+        { ...baseLesson, is_restricted: true },
+        { ...driver170, release_status: status },
+        { is_restricted: true, owner_approved: true, terminal_ids: ['t-170'] }
+      ),
+      true
+    );
+  }
 });
 
 test('getSystemLessonApprovalUnmetRequirements checks owner, backup owner, source, effective date, content pending, and quiz', () => {

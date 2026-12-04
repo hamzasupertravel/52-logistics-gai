@@ -66,6 +66,7 @@ export default async function AdminUsersPage() {
       ) : (
         <UsersManagerClient
           currentUserId={session.userId}
+          authorizedManagement={session.authorizedManagement}
           users={users}
           pendingInvites={pendingInvites}
           isStaging={isStaging()}

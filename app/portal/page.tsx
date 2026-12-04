@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import {
   ArrowRight,
   Bell,
@@ -10,19 +9,21 @@ import {
   Laptop,
   ShieldAlert,
 } from 'lucide-react';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { getPortalDashboardData, isModuleEffectivelyCompleted } from '@/lib/portal/data';
 import {
   ANNOUNCEMENT_CATEGORY_LABELS,
   MEETING_STATE_LABELS,
   MODULE_STATUS_LABELS,
 } from '@/lib/portal/academy';
+import { isAccessRestrictedStatus } from '@/lib/domain/release-gate';
 
 export const dynamic = 'force-dynamic';
 
 export default async function PortalHomePage() {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const data = await getPortalDashboardData(session);
   const { summary, academy, handbook, announcements, meetingsData, contacts } = data;
@@ -58,6 +59,22 @@ export default async function PortalHomePage() {
           </p>
           <p className="mt-1 text-xs text-[#5C586E]">
             You can inspect driver portal screens and manage Module 6 verification or meeting rosters. Driver-only completions and signatures are recorded strictly on active driver accounts.
+          </p>
+        </div>
+      )}
+
+      {!isStaffPreview && data.driverReleaseStatus === 'not_released' && (
+        <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-4 text-sm text-[#0E0B1F]">
+          <p className="font-medium text-[#0E0B1F]">
+            You are not yet released to service. Management will confirm when you are.
+          </p>
+        </div>
+      )}
+
+      {!isStaffPreview && isAccessRestrictedStatus(data.driverReleaseStatus) && (
+        <div className="border border-[#B45309]/40 bg-[#FEF3C7] p-4 text-sm text-[#92400E]">
+          <p className="font-medium">
+            Your portal access is limited. Please contact management.
           </p>
         </div>
       )}
@@ -232,6 +249,16 @@ export default async function PortalHomePage() {
                   <span>Announcements &amp; Updates</span>
                 </span>
                 <ArrowRight className="h-4 w-4 text-[#5C586E]" aria-hidden="true" />
+              </Link>
+              <Link
+                href="/portal/report-incident"
+                className="flex min-h-[44px] items-center justify-between py-2.5 text-sm font-medium text-[#B91C1C] hover:underline"
+              >
+                <span className="flex items-center gap-2.5">
+                  <ShieldAlert className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+                  <span>Report Technology / Data Incident</span>
+                </span>
+                <ArrowRight className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
               </Link>
             </nav>
           </section>

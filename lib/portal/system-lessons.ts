@@ -1,6 +1,10 @@
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import type { SessionContext } from '@/lib/auth/guards';
-import { ensureDriverRecord, type PortalSystemResource } from '@/lib/portal/data';
+import {
+  ensureDriverRecord,
+  getDriverReleaseStatus,
+  type PortalSystemResource,
+} from '@/lib/portal/data';
 import {
   sanitizeQuizForDriver,
   type QuizQuestionDriver,
@@ -104,7 +108,12 @@ export async function getSystemLessonsDirectoryMap(
   if (!admin || systems.length === 0) return {};
 
   const isDriverViewer = session.role === 'driver';
-  const driverRecord = isDriverViewer ? await ensureDriverRecord(session) : null;
+  const [driverRecord, driverReleaseStatus] = isDriverViewer
+    ? await Promise.all([
+        ensureDriverRecord(session),
+        getDriverReleaseStatus(admin, session.userId),
+      ])
+    : [null, null];
 
   const { data: rawLessons, error: lessonsErr } = await admin
     .from('system_lessons')
@@ -131,6 +140,7 @@ export async function getSystemLessonsDirectoryMap(
                 terminal_id: driverRecord.terminal_id,
                 disabled_at: driverRecord.disabled_at,
                 account_status: session.accountStatus,
+                release_status: driverReleaseStatus,
               }
             : null,
           sys
@@ -220,7 +230,10 @@ export async function getSystemLessonDetail(
   let progress: SystemLessonProgressRecord | null = null;
 
   if (session.role === 'driver') {
-    const driverRecord = await ensureDriverRecord(session);
+    const [driverRecord, driverReleaseStatus] = await Promise.all([
+      ensureDriverRecord(session),
+      getDriverReleaseStatus(admin, session.userId),
+    ]);
     const visible = lessonVisibleToDriver(
       lesson,
       driverRecord
@@ -229,6 +242,7 @@ export async function getSystemLessonDetail(
             terminal_id: driverRecord.terminal_id,
             disabled_at: driverRecord.disabled_at,
             account_status: session.accountStatus,
+            release_status: driverReleaseStatus,
           }
         : null,
       system

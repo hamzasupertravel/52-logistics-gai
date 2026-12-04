@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { disableUserAccess, type DisabledProfileRow } from '@/lib/admin/user-access';
 import { recordAuditEvent } from '@/lib/audit';
 import {
   adminUserInviteSchema,
@@ -168,97 +169,95 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'User profile not found.' }, { status: 404 });
   }
 
-  // Enforce server-side auth block on disable and restore on re-enable
+  let updated: DisabledProfileRow | null = null;
+
   if (d.accountStatus === 'inactive_disabled') {
-    const { error: banErr } = await admin.auth.admin.updateUserById(d.userId, {
-      ban_duration: '876000h',
+    const disabledRes = await disableUserAccess(admin, {
+      userId: d.userId,
+      disabledReason: d.reason,
+      profileUpdates: {
+        role: d.role,
+        authorized_management: d.authorizedManagement,
+        expires_at: d.expiresAt ?? null,
+      },
     });
-    if (banErr) {
+    if (!disabledRes.ok || !disabledRes.user) {
       return NextResponse.json(
-        { error: `Failed to revoke user sessions: ${banErr.message}` },
-        { status: 500 }
+        { error: disabledRes.ok ? 'Unable to update user.' : disabledRes.error },
+        { status: disabledRes.ok ? 500 : disabledRes.status }
       );
     }
-  } else if (
-    d.accountStatus === 'active' &&
-    existingProfile.account_status === 'inactive_disabled'
-  ) {
-    const { error: unbanErr } = await admin.auth.admin.updateUserById(d.userId, {
-      ban_duration: 'none',
-    });
-    if (unbanErr) {
-      return NextResponse.json(
-        { error: `Failed to restore user sign-in access: ${unbanErr.message}` },
-        { status: 500 }
-      );
+    updated = disabledRes.user;
+  } else {
+    if (d.accountStatus === 'active' && existingProfile.account_status === 'inactive_disabled') {
+      const { error: unbanErr } = await admin.auth.admin.updateUserById(d.userId, {
+        ban_duration: 'none',
+      });
+      if (unbanErr) {
+        return NextResponse.json(
+          { error: `Failed to restore user sign-in access: ${unbanErr.message}` },
+          { status: 500 }
+        );
+      }
     }
-  }
 
-  const { data: updated, error } = await admin
-    .from('profiles')
-    .update({
-      role: d.role,
-      account_status: d.accountStatus,
-      authorized_management: d.authorizedManagement,
-      expires_at: d.expiresAt ?? null,
-    })
-    .eq('id', d.userId)
-    .select('id, email, full_name, role, account_status, authorized_management, expires_at')
-    .single();
-
-  if (error || !updated) {
-    return NextResponse.json({ error: error?.message || 'Unable to update user.' }, { status: 500 });
-  }
-
-  // Ensure driver row exists if active driver; preserve terminal assignment on restore
-  if (d.role === 'driver' && d.accountStatus === 'active') {
-    const { data: existingDriver } = await admin
-      .from('drivers')
-      .select('id')
+    const { data: updProfile, error } = await admin
+      .from('profiles')
+      .update({
+        role: d.role,
+        account_status: d.accountStatus,
+        authorized_management: d.authorizedManagement,
+        expires_at: d.expiresAt ?? null,
+      })
       .eq('id', d.userId)
-      .maybeSingle();
+      .select('id, email, full_name, role, account_status, authorized_management, expires_at')
+      .single();
 
-    if (existingDriver) {
-      const { error: drvUpdErr } = await admin
+    if (error || !updProfile) {
+      return NextResponse.json({ error: error?.message || 'Unable to update user.' }, { status: 500 });
+    }
+    updated = updProfile as DisabledProfileRow;
+
+    // Ensure driver row exists if active driver; preserve terminal assignment on restore
+    if (d.role === 'driver' && d.accountStatus === 'active') {
+      const { data: existingDriver } = await admin
+        .from('drivers')
+        .select('id')
+        .eq('id', d.userId)
+        .maybeSingle();
+
+      if (existingDriver) {
+        const { error: drvUpdErr } = await admin
+          .from('drivers')
+          .update({ disabled_at: null, disabled_reason: null })
+          .eq('id', d.userId);
+        if (drvUpdErr) {
+          return NextResponse.json({ error: drvUpdErr.message }, { status: 500 });
+        }
+      } else {
+        const { data: t170 } = await admin
+          .from('terminals')
+          .select('id, name')
+          .eq('code', '170')
+          .eq('is_active', true)
+          .maybeSingle();
+        const { error: drvInsErr } = await admin.from('drivers').insert({
+          id: d.userId,
+          terminal_id: t170?.id ?? null,
+          terminal: t170?.name ?? 'Terminal not assigned yet',
+          disabled_at: null,
+          disabled_reason: null,
+        });
+        if (drvInsErr) {
+          return NextResponse.json({ error: drvInsErr.message }, { status: 500 });
+        }
+      }
+    } else if (existingProfile.account_status === 'inactive_disabled' && d.accountStatus === 'active') {
+      await admin
         .from('drivers')
         .update({ disabled_at: null, disabled_reason: null })
         .eq('id', d.userId);
-      if (drvUpdErr) {
-        return NextResponse.json({ error: drvUpdErr.message }, { status: 500 });
-      }
-    } else {
-      const { data: t170 } = await admin
-        .from('terminals')
-        .select('id, name')
-        .eq('code', '170')
-        .eq('is_active', true)
-        .maybeSingle();
-      const { error: drvInsErr } = await admin.from('drivers').insert({
-        id: d.userId,
-        terminal_id: t170?.id ?? null,
-        terminal: t170?.name ?? 'Terminal not assigned yet',
-        disabled_at: null,
-        disabled_reason: null,
-      });
-      if (drvInsErr) {
-        return NextResponse.json({ error: drvInsErr.message }, { status: 500 });
-      }
     }
-  }
-
-  if (d.accountStatus === 'inactive_disabled') {
-    const { error: drvDisErr } = await admin
-      .from('drivers')
-      .update({ disabled_at: new Date().toISOString(), disabled_reason: d.reason })
-      .eq('id', d.userId);
-    if (drvDisErr) {
-      return NextResponse.json({ error: drvDisErr.message }, { status: 500 });
-    }
-  } else if (existingProfile.account_status === 'inactive_disabled' && d.accountStatus === 'active') {
-    await admin
-      .from('drivers')
-      .update({ disabled_at: null, disabled_reason: null })
-      .eq('id', d.userId);
   }
 
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';

@@ -1,15 +1,15 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Lock } from 'lucide-react';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { getAcademyOverviewData, isModuleEffectivelyCompleted } from '@/lib/portal/data';
 import { MODULE_STATUS_LABELS } from '@/lib/portal/academy';
 
 export const dynamic = 'force-dynamic';
 
 export default async function PortalAcademyPage() {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const { driverRecord, modules } = await getAcademyOverviewData(session);
   const completedCount = modules.filter((m) => isModuleEffectivelyCompleted(m)).length;

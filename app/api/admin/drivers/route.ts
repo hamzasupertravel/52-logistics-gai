@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { disableUserAccess } from '@/lib/admin/user-access';
 import { recordAuditEvent } from '@/lib/audit';
 import { adminDriverUpdateSchema, findForbiddenLocationField } from '@/lib/admin/validation';
 import { renderAndSendTemplateEmail } from '@/lib/email/mailer';
@@ -12,6 +13,7 @@ import {
   lessonVisibleToDriver,
   type DriverVisibilityContext,
 } from '@/lib/domain/system-lessons';
+import { normalizeReleaseStatus, type ReleaseStatus } from '@/lib/domain/release-gate';
 
 type AdminClient = NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
 
@@ -95,11 +97,14 @@ async function assignApprovedSystemLessonsToDrivers(
 
   const driverIds = targetDrivers.map((d) => d.id);
   const lessonIds = lessons.map((l) => String(l.id));
-  const { data: existingProg, error: existingErr } = await admin
-    .from('system_lesson_progress')
-    .select('driver_id, system_lesson_id, lesson_version')
-    .in('driver_id', driverIds)
-    .in('system_lesson_id', lessonIds);
+  const [{ data: existingProg, error: existingErr }, { data: releaseGateRows }] = await Promise.all([
+    admin
+      .from('system_lesson_progress')
+      .select('driver_id, system_lesson_id, lesson_version')
+      .in('driver_id', driverIds)
+      .in('system_lesson_id', lessonIds),
+    admin.from('driver_release_gates').select('*').in('driver_id', driverIds),
+  ]);
 
   if (existingErr) {
     return {
@@ -111,6 +116,21 @@ async function assignApprovedSystemLessonsToDrivers(
       approvedLessonsCount: lessons.length,
       error: existingErr.message,
     };
+  }
+
+  const releaseStatusByDriver = new Map<string, ReleaseStatus>();
+  for (const row of releaseGateRows ?? []) {
+    const rec = row as Record<string, unknown>;
+    const dId = String(rec.driver_id || '');
+    const raw =
+      typeof rec.release_status === 'string'
+        ? rec.release_status
+        : typeof rec.status === 'string'
+          ? rec.status
+          : null;
+    if (dId) {
+      releaseStatusByDriver.set(dId, normalizeReleaseStatus(raw));
+    }
   }
 
   const existingKeys = new Set<string>();
@@ -130,6 +150,7 @@ async function assignApprovedSystemLessonsToDrivers(
       terminal_id: driver.terminal_id,
       disabled_at: driver.disabled_at,
       account_status: driver.account_status ?? 'active',
+      release_status: releaseStatusByDriver.get(driver.id) ?? 'not_released',
     };
 
     for (const lesson of lessons) {
@@ -431,33 +452,12 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const { error: banErr } = await admin.auth.admin.updateUserById(driver.id, {
-      ban_duration: '876000h',
+    const disabledRes = await disableUserAccess(admin, {
+      userId: driver.id,
+      disabledReason: d.reason.trim(),
     });
-    if (banErr) {
-      return NextResponse.json(
-        { error: `Failed to revoke driver authentication access: ${banErr.message}` },
-        { status: 500 }
-      );
-    }
-
-    const nowIso = new Date().toISOString();
-    const [{ error: drvErr }, { error: profErr }] = await Promise.all([
-      admin
-        .from('drivers')
-        .update({ disabled_at: nowIso, disabled_reason: d.reason.trim() })
-        .eq('id', driver.id),
-      admin
-        .from('profiles')
-        .update({ account_status: 'inactive_disabled' })
-        .eq('id', driver.id),
-    ]);
-
-    if (drvErr || profErr) {
-      return NextResponse.json(
-        { error: drvErr?.message || profErr?.message || 'Unable to update disabled status.' },
-        { status: 500 }
-      );
+    if (!disabledRes.ok) {
+      return NextResponse.json({ error: disabledRes.error }, { status: disabledRes.status });
     }
 
     await recordAuditEvent({

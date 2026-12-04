@@ -1,7 +1,7 @@
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { getSafetyResourceDetail } from '@/lib/portal/data';
 import { SafeProse } from '@/components/portal/SafeProse';
 import { SafetyAckClient } from '@/components/portal/SafetyAckClient';
@@ -13,8 +13,9 @@ export default async function PortalSafetyDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const { id } = await params;
   const detail = await getSafetyResourceDetail(session, id);

@@ -208,6 +208,7 @@ function createHarnessState() {
     ] as Array<Record<string, unknown>>,
     quizAttempts: [] as Array<Record<string, unknown>>,
     auditLogs: [] as Array<Record<string, unknown>>,
+    releaseGates: new Map<string, Record<string, unknown>>(),
   };
 }
 
@@ -467,6 +468,16 @@ function installFetchMock(state: ReturnType<typeof createHarnessState>) {
         status: 201,
         headers: { 'Content-Type': 'application/json' },
       });
+    }
+
+    if (url.pathname === '/rest/v1/driver_release_gates' && method === 'GET') {
+      const driverId = url.searchParams.get('driver_id')?.replace(/^eq\./, '') || '';
+      const row = state.releaseGates.get(driverId) ?? null;
+      const accept = headers.get('accept') || '';
+      return new Response(
+        accept.includes('vnd.pgrst.object') ? JSON.stringify(row) : JSON.stringify(row ? [row] : []),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
     }
 
     if (url.pathname === '/rest/v1/audit_log' && method === 'POST') {
@@ -798,6 +809,66 @@ test('unassigned driver receives 404 on lesson detail, event, and quiz until ass
       (req) => postQuiz(req, { params: Promise.resolve({ slug: 'motive' }) })
     );
     assert.equal(quizRes.status, 404);
+  } finally {
+    restore();
+  }
+});
+
+test('access-restricted release statuses cut off restricted system lesson routes while preserving non-restricted lessons', async () => {
+  const state = createHarnessState();
+  state.lessons[1].approval_state = 'approved';
+  state.systems[1].owner_approved = true;
+  state.progress.push({
+    id: '77770000-7777-4777-8777-000000000002',
+    driver_id: DRIVER_170_ID,
+    system_lesson_id: state.lessons[1].id,
+    lesson_version: 1,
+    status: 'not_started',
+    links_opened: [],
+    due_at: '2026-04-08T12:00:00Z',
+  });
+
+  const restore = installFetchMock(state);
+  try {
+    // Normal (not_released) driver can access assigned restricted lesson
+    const normalRes = await runApi(
+      '/api/portal/systems/[slug]/lesson',
+      'GET',
+      'https://staging.52logistics.test/api/portal/systems/gate-restricted/lesson',
+      DRIVER_170_ID,
+      'd170@52logisticsinc.com',
+      undefined,
+      (req) => getLesson(req, { params: Promise.resolve({ slug: 'gate-restricted' }) })
+    );
+    assert.equal(normalRes.status, 200);
+
+    // Suspended driver loses restricted lesson access, keeps non-restricted lesson access
+    state.releaseGates.set(DRIVER_170_ID, {
+      driver_id: DRIVER_170_ID,
+      release_status: 'suspended',
+    });
+
+    const blockedRestricted = await runApi(
+      '/api/portal/systems/[slug]/lesson',
+      'GET',
+      'https://staging.52logistics.test/api/portal/systems/gate-restricted/lesson',
+      DRIVER_170_ID,
+      'd170@52logisticsinc.com',
+      undefined,
+      (req) => getLesson(req, { params: Promise.resolve({ slug: 'gate-restricted' }) })
+    );
+    assert.equal(blockedRestricted.status, 404);
+
+    const allowedNormal = await runApi(
+      '/api/portal/systems/[slug]/lesson',
+      'GET',
+      'https://staging.52logistics.test/api/portal/systems/motive/lesson',
+      DRIVER_170_ID,
+      'd170@52logisticsinc.com',
+      undefined,
+      (req) => getLesson(req, { params: Promise.resolve({ slug: 'motive' }) })
+    );
+    assert.equal(allowedNormal.status, 200);
   } finally {
     restore();
   }

@@ -9,7 +9,8 @@ import {
   sanitizeQuizForDriver,
   SIGNATURE_INPUT_SCHEMA,
 } from '@/lib/portal/academy';
-import { ensureDriverRecord } from '@/lib/portal/data';
+import { ensureDriverRecord, getDriverReleaseStatus } from '@/lib/portal/data';
+import { isAccessRestrictedStatus } from '@/lib/domain/release-gate';
 import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
 import { renderAndSendTemplateEmail } from '@/lib/email/mailer';
@@ -325,16 +326,20 @@ export async function POST(
   if (payload.action === 'record_link_open') {
     const { data: targetSystem } = await admin
       .from('system_resources')
-      .select('id, terminal_ids')
+      .select('id, is_restricted, terminal_ids')
       .eq('slug', payload.slug)
       .maybeSingle();
 
-    if (
-      targetSystem &&
-      session.role === 'driver' &&
-      !terminalApplies(targetSystem.terminal_ids as string[] | null, driverRecord.terminal_id)
-    ) {
-      return NextResponse.json({ error: 'System resource not found.' }, { status: 404 });
+    if (targetSystem && session.role === 'driver') {
+      const releaseStatus = targetSystem.is_restricted
+        ? await getDriverReleaseStatus(admin, session.userId)
+        : 'not_released';
+      if (
+        !terminalApplies(targetSystem.terminal_ids as string[] | null, driverRecord.terminal_id) ||
+        (Boolean(targetSystem.is_restricted) && isAccessRestrictedStatus(releaseStatus))
+      ) {
+        return NextResponse.json({ error: 'System resource not found.' }, { status: 404 });
+      }
     }
 
     const existingLinks = Array.isArray(existingProgress?.links_opened)

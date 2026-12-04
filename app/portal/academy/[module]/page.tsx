@@ -1,7 +1,7 @@
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { getAcademyModuleDetail } from '@/lib/portal/data';
 import { ModuleWorkspace } from '@/components/portal/ModuleWorkspace';
 
@@ -12,8 +12,9 @@ export default async function PortalAcademyModulePage({
 }: {
   params: Promise<{ module: string }>;
 }) {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const { module: moduleParam } = await params;
   const detail = await getAcademyModuleDetail(session, moduleParam);

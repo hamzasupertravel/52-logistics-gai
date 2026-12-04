@@ -1,4 +1,5 @@
 import { terminalApplies } from '@/lib/domain/terminals';
+import { isAccessRestrictedStatus, type ReleaseStatus } from '@/lib/domain/release-gate';
 
 export const SYSTEM_LESSON_STATUSES = [
   'not_started',
@@ -356,6 +357,7 @@ export interface DriverVisibilityContext {
   terminal_id: string | null | undefined;
   disabled_at?: string | null;
   account_status?: string | null;
+  release_status?: ReleaseStatus | string | null;
 }
 
 export interface SystemResourceVisibilityContext {
@@ -466,6 +468,9 @@ export function lessonVisibleToDriver(
 
   const restricted = Boolean(lesson.is_restricted || systemResource.is_restricted);
   if (restricted && !systemResource.owner_approved) {
+    return false;
+  }
+  if (restricted && isAccessRestrictedStatus(driver.release_status)) {
     return false;
   }
 

@@ -8,6 +8,7 @@ const RECRUITER_NAV: WorkspaceNavItem[] = [
   { href: '/recruiter/applications', label: 'Applications Pipeline' },
   { href: '/recruiter/flex', label: 'Flex Driver Pool' },
   { href: '/recruiter/exports', label: 'Approved Exports' },
+  { href: '/portal/report-incident', label: 'Report Incident' },
 ];
 
 export default async function RecruiterLayout({ children }: { children: React.ReactNode }) {

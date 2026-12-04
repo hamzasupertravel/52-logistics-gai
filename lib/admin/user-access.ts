@@ -1,0 +1,103 @@
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import type { AppRole } from '@/lib/domain/rules';
+
+export type AdminClient = NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
+
+export function isMissingColumnError(
+  err: { code?: string; message?: string } | null | undefined,
+  columnName?: string
+): boolean {
+  if (!err) return false;
+  const code = err.code ?? '';
+  const msg = err.message ?? '';
+  const isColErr =
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('Could not find the') ||
+    msg.includes('does not exist');
+  if (!isColErr) return false;
+  if (!columnName) return true;
+  return msg.includes(columnName);
+}
+
+export interface DisableUserAccessParams {
+  userId: string;
+  disabledReason: string;
+  nowIso?: string;
+  profileUpdates?: {
+    role?: AppRole;
+    authorized_management?: boolean;
+    expires_at?: string | null;
+  };
+}
+
+export interface DisabledProfileRow {
+  id: string;
+  email: string;
+  full_name: string;
+  role: AppRole;
+  account_status: string;
+  authorized_management: boolean;
+  expires_at: string | null;
+}
+
+export type DisableUserAccessResult =
+  | { ok: true; user: DisabledProfileRow | null }
+  | { ok: false; error: string; status: number };
+
+/**
+ * Shared portal access removal used by Users, Drivers, and Offboarding.
+ * Bans the auth user, marks profiles.account_status = 'inactive_disabled',
+ * and disables any matching drivers row without deleting training,
+ * acknowledgement, or audit records.
+ */
+export async function disableUserAccess(
+  admin: AdminClient,
+  params: DisableUserAccessParams
+): Promise<DisableUserAccessResult> {
+  const { error: banErr } = await admin.auth.admin.updateUserById(params.userId, {
+    ban_duration: '876000h',
+  });
+  if (banErr) {
+    return {
+      ok: false,
+      error: `Failed to revoke user authentication access: ${banErr.message}`,
+      status: 500,
+    };
+  }
+
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const profilePatch: Record<string, unknown> = {
+    ...(params.profileUpdates ?? {}),
+    account_status: 'inactive_disabled',
+  };
+
+  const [{ data: updatedProfile, error: profErr }, { error: drvErr }] = await Promise.all([
+    admin
+      .from('profiles')
+      .update(profilePatch)
+      .eq('id', params.userId)
+      .select('id, email, full_name, role, account_status, authorized_management, expires_at')
+      .single(),
+    admin
+      .from('drivers')
+      .update({
+        disabled_at: nowIso,
+        disabled_reason: params.disabledReason,
+      })
+      .eq('id', params.userId),
+  ]);
+
+  if (profErr || drvErr) {
+    return {
+      ok: false,
+      error: profErr?.message || drvErr?.message || 'Unable to update disabled status.',
+      status: 500,
+    };
+  }
+
+  return {
+    ok: true,
+    user: (updatedProfile as DisabledProfileRow | null) ?? null,
+  };
+}

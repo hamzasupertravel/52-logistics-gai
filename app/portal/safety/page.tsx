@@ -1,14 +1,14 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { ArrowRight, CheckCircle2, Clock, Lock } from 'lucide-react';
-import { getCurrentSessionContext } from '@/lib/auth/guards';
+import { requireRole } from '@/lib/auth/guards';
 import { getSafetyCenterData } from '@/lib/portal/data';
 
 export const dynamic = 'force-dynamic';
 
 export default async function PortalSafetyPage() {
-  const { session } = await getCurrentSessionContext();
-  if (!session) redirect('/auth');
+  const session = await requireRole(['driver', 'admin', 'content_manager'], {
+    requireMfa: false,
+  });
 
   const { driverRecord, topics } = await getSafetyCenterData(session);
 

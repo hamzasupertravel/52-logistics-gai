@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { ensureDriverRecord } from '@/lib/portal/data';
+import { ensureDriverRecord, getDriverReleaseStatus } from '@/lib/portal/data';
+import { isAccessRestrictedStatus } from '@/lib/domain/release-gate';
 import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
 
@@ -23,7 +24,7 @@ export async function POST(
 
   const { data: system } = await admin
     .from('system_resources')
-    .select('id, slug, name, owner_approved, terminal_ids')
+    .select('id, slug, name, is_restricted, owner_approved, terminal_ids')
     .eq('slug', slug)
     .maybeSingle();
 
@@ -31,12 +32,18 @@ export async function POST(
     return NextResponse.json({ error: 'System resource not found.' }, { status: 404 });
   }
 
-  const driverRecord =
-    session.role === 'driver' ? await ensureDriverRecord(session) : null;
+  const [driverRecord, driverReleaseStatus] =
+    session.role === 'driver'
+      ? await Promise.all([
+          ensureDriverRecord(session),
+          getDriverReleaseStatus(admin, session.userId),
+        ])
+      : [null, 'not_released'];
 
   if (
     session.role === 'driver' &&
-    !terminalApplies(system.terminal_ids as string[] | null, driverRecord?.terminal_id)
+    (!terminalApplies(system.terminal_ids as string[] | null, driverRecord?.terminal_id) ||
+      (Boolean(system.is_restricted) && isAccessRestrictedStatus(driverReleaseStatus)))
   ) {
     return NextResponse.json({ error: 'System resource not found.' }, { status: 404 });
   }

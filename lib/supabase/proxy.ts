@@ -127,6 +127,10 @@ async function performSingleFlightRefresh(
       return { kind: 'invalid_token' };
     }
 
+    if (refreshResponse.status === 403) {
+      return { kind: 'invalid_token' };
+    }
+
     if (!refreshResponse.ok) {
       return { kind: 'transient_error' };
     }

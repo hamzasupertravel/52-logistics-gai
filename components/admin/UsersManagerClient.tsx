@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Copy, KeyRound, ShieldAlert, UserPlus, XCircle } from 'lucide-react';
+import { Copy, KeyRound, ShieldAlert, UserMinus, UserPlus, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
+import { StartOffboardingModal } from '@/components/admin/StartOffboardingModal';
 
 export interface AdminUserProfileRow {
   id: string;
@@ -29,6 +30,7 @@ export interface PendingInvitationRow {
 
 interface UsersManagerClientProps {
   currentUserId: string;
+  authorizedManagement?: boolean;
   users: AdminUserProfileRow[];
   pendingInvites: PendingInvitationRow[];
   isStaging: boolean;
@@ -36,6 +38,7 @@ interface UsersManagerClientProps {
 
 export function UsersManagerClient({
   currentUserId,
+  authorizedManagement = false,
   users,
   pendingInvites,
   isStaging,
@@ -56,6 +59,7 @@ export function UsersManagerClient({
   const [editExpiresAt, setEditExpiresAt] = useState('');
   const [editReason, setEditReason] = useState('');
   const [savingUser, setSavingUser] = useState(false);
+  const [offboardTarget, setOffboardTarget] = useState<{ id: string; label: string } | null>(null);
 
   function openEdit(u: AdminUserProfileRow) {
     setEditingUser(u);
@@ -415,13 +419,30 @@ export function UsersManagerClient({
                     {u.expires_at ? new Date(u.expires_at).toLocaleDateString() : '—'}
                   </td>
                   <td className="px-4 py-3">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(u)}
-                      className="text-xs font-semibold text-[#200C78] hover:underline"
-                    >
-                      {u.id === currentUserId ? 'View (Self)' : 'Edit Role / Access'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(u)}
+                        className="text-xs font-semibold text-[#200C78] hover:underline"
+                      >
+                        {u.id === currentUserId ? 'View (Self)' : 'Edit Role / Access'}
+                      </button>
+                      {authorizedManagement && u.id !== currentUserId && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOffboardTarget({
+                              id: u.id,
+                              label: u.full_name ? `${u.full_name} (${u.email})` : u.email,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#B91C1C] hover:underline"
+                        >
+                          <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Start offboarding</span>
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -465,6 +486,12 @@ export function UsersManagerClient({
           </div>
         </section>
       )}
+      <StartOffboardingModal
+        open={Boolean(offboardTarget)}
+        targetUserId={offboardTarget?.id || ''}
+        targetLabel={offboardTarget?.label || ''}
+        onClose={() => setOffboardTarget(null)}
+      />
     </div>
   );
 }

@@ -44,7 +44,20 @@ export async function getCurrentSessionContext(): Promise<{
   } = await supabase.auth.getUser();
 
   if (userError || !user) {
+    const errCode = (userError as { code?: string } | null)?.code || '';
+    const errMsg = userError?.message || '';
+    if (errCode === 'user_banned' || /banned/i.test(errMsg)) {
+      return { configured: true, session: null, inactiveReason: 'disabled' };
+    }
     return { configured: true, session: null };
+  }
+
+  const bannedUntil = (user as { banned_until?: string | null }).banned_until;
+  if (bannedUntil) {
+    const bannedTs = Date.parse(bannedUntil);
+    if (!Number.isNaN(bannedTs) && bannedTs > Date.now()) {
+      return { configured: true, session: null, inactiveReason: 'disabled' };
+    }
   }
 
   interface ProfileRow {

@@ -347,7 +347,9 @@ function buildFakeSessionCookieValue(userId: string, email: string) {
   );
 }
 
-function installPortalFetchMock() {
+function installPortalFetchMock(
+  releaseGates: Map<string, Record<string, unknown>> = new Map()
+) {
   const origFetch = globalThis.fetch;
 
   const profiles = new Map([
@@ -570,6 +572,15 @@ function installPortalFetchMock() {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+    }
+
+    if (url.pathname === '/rest/v1/driver_release_gates' && method === 'GET') {
+      const driverId = url.searchParams.get('driver_id')?.replace(/^eq\./, '') || '';
+      const row = releaseGates.get(driverId) ?? null;
+      return new Response(JSON.stringify(wantsSingle ? row : row ? [row] : []), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
 
     if (url.pathname === '/rest/v1/audit_log' && method === 'POST') {
@@ -887,6 +898,65 @@ test('portal API endpoints return 404 to T176 driver for T170-only resources and
     );
     assert.equal(annAdminAtt.status, 200);
   } finally {
+    restoreFetch();
+  }
+});
+
+test('access-restricted release status hides restricted safety_resources and system_resources from drivers without touching normal training', async () => {
+  const releaseGates = new Map<string, Record<string, unknown>>([
+    [DRIVER_T170_ID, { driver_id: DRIVER_T170_ID, release_status: 'restricted' }],
+  ]);
+  const origSafeRestricted = FIXTURE_SAFETY[0].is_restricted;
+  const origSysRestricted = FIXTURE_SYSTEMS[0].is_restricted;
+  FIXTURE_SAFETY[0].is_restricted = true;
+  FIXTURE_SYSTEMS[0].is_restricted = true;
+
+  const restoreFetch = installPortalFetchMock(releaseGates);
+  try {
+    await withEnv(
+      {
+        NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
+        SUPABASE_SECRET_KEY: 'sb_secret_test_key_1234567890',
+      },
+      async () => {
+        const d170 = makeSession('driver', DRIVER_T170_ID, 'd170@52logisticsinc.com');
+        assert.deepEqual(
+          (await getSafetyCenterData(d170)).topics.map((t) => t.slug),
+          ['hos-compliance']
+        );
+        assert.equal(await getSafetyResourceDetail(d170, 't170-doubles-yard'), null);
+        assert.deepEqual(
+          (await getSystemResourcesData(d170)).map((s) => s.slug),
+          ['motive-eld']
+        );
+      }
+    );
+
+    const blockedClick = await runPortalApi(
+      '/api/portal/systems/[slug]/click',
+      'POST',
+      'https://staging.52logistics.test/api/portal/systems/t170-dispatch-line/click',
+      DRIVER_T170_ID,
+      'd170@52logisticsinc.com',
+      undefined,
+      (req) => postSystemClick(req, { params: Promise.resolve({ slug: 't170-dispatch-line' }) })
+    );
+    assert.equal(blockedClick.status, 404);
+
+    const blockedSafetyAck = await runPortalApi(
+      '/api/portal/safety/[id]/acknowledge',
+      'POST',
+      `https://staging.52logistics.test/api/portal/safety/${SAFE_170_ID}/acknowledge`,
+      DRIVER_T170_ID,
+      'd170@52logisticsinc.com',
+      { action: 'acknowledge', signatureName: 'Driver 170', confirmedStatement: true },
+      (req) => postSafetyAck(req, { params: Promise.resolve({ id: SAFE_170_ID }) })
+    );
+    assert.equal(blockedSafetyAck.status, 404);
+  } finally {
+    FIXTURE_SAFETY[0].is_restricted = origSafeRestricted;
+    FIXTURE_SYSTEMS[0].is_restricted = origSysRestricted;
     restoreFetch();
   }
 });

@@ -11,11 +11,22 @@ import {
   type AdminDriverTerminalOption,
 } from '@/components/admin/DriversManagerClient';
 import { resolveTerminalName } from '@/lib/domain/terminals';
+import {
+  lessonVisibleToDriver,
+  mapSystemLessonProgressRow,
+  mapSystemLessonRow,
+  resolveEffectiveLessonStatus,
+  type SystemLessonProgressRecord,
+} from '@/lib/domain/system-lessons';
+import {
+  normalizeReleaseStatus,
+  type ReleaseStatus,
+} from '@/lib/domain/release-gate';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminDriversPage() {
-  await requireRole(['admin'], { requireMfa: true });
+  const session = await requireRole(['admin'], { requireMfa: true });
   const admin = createSupabaseAdminClient();
 
   let drivers: AdminDriverRow[] = [];
@@ -23,7 +34,16 @@ export default async function AdminDriversPage() {
   let queryError: string | null = admin ? null : MISSING_SUPABASE_SECRET_ERROR;
 
   if (admin) {
-    const [driversRes, modulesRes, progressRes, terminalsRes] = await Promise.all([
+    const [
+      driversRes,
+      modulesRes,
+      progressRes,
+      terminalsRes,
+      sysRes,
+      lessonsRes,
+      lessonProgRes,
+      releaseGatesRes,
+    ] = await Promise.all([
       admin
         .from('drivers')
         .select(
@@ -36,10 +56,26 @@ export default async function AdminDriversPage() {
         .from('terminals')
         .select('id, code, name, city, state, is_active')
         .order('sort_order', { ascending: true }),
+      admin
+        .from('system_resources')
+        .select('id, is_required, is_restricted, owner_approved, terminal_ids'),
+      admin
+        .from('system_lessons')
+        .select('*')
+        .eq('approval_state', 'approved'),
+      admin
+        .from('system_lesson_progress')
+        .select('driver_id, system_lesson_id, lesson_version, status, expires_at'),
+      admin.from('driver_release_gates').select('*'),
     ]);
 
     queryError = firstQueryErrorMessage(
-      [driversRes.error, modulesRes.error, progressRes.error, terminalsRes.error],
+      [
+        driversRes.error,
+        modulesRes.error,
+        progressRes.error,
+        terminalsRes.error,
+      ],
       'Unable to load drivers roster'
     );
 
@@ -53,12 +89,85 @@ export default async function AdminDriversPage() {
       }
     }
 
+    const sysById = new Map<
+      string,
+      {
+        id: string;
+        is_required: boolean;
+        is_restricted: boolean;
+        owner_approved: boolean;
+        terminal_ids: string[] | null;
+      }
+    >();
+    for (const s of sysRes.data ?? []) {
+      sysById.set(String(s.id), {
+        id: String(s.id),
+        is_required: Boolean(s.is_required),
+        is_restricted: Boolean(s.is_restricted),
+        owner_approved: Boolean(s.owner_approved),
+        terminal_ids: (s.terminal_ids as string[] | null) ?? [],
+      });
+    }
+
+    const approvedRequiredLessons = (lessonsRes.data ?? [])
+      .map((row) => mapSystemLessonRow(row as Record<string, unknown>))
+      .filter((lesson) => Boolean(sysById.get(lesson.system_resource_id)?.is_required));
+
+    const lessonProgByKey = new Map<string, SystemLessonProgressRecord>();
+    for (const row of lessonProgRes.data ?? []) {
+      const mapped = mapSystemLessonProgressRow(row as Record<string, unknown>);
+      lessonProgByKey.set(
+        `${mapped.driver_id}:${mapped.system_lesson_id}:${mapped.lesson_version}`,
+        mapped
+      );
+    }
+
+    const releaseStatusByDriver = new Map<string, ReleaseStatus>();
+    for (const row of releaseGatesRes.data ?? []) {
+      const rec = row as Record<string, unknown>;
+      const dId = String(rec.driver_id || '');
+      const raw =
+        typeof rec.release_status === 'string'
+          ? rec.release_status
+          : typeof rec.status === 'string'
+            ? rec.status
+            : null;
+      if (dId) {
+        releaseStatusByDriver.set(dId, normalizeReleaseStatus(raw));
+      }
+    }
+
+    const now = new Date();
     drivers = (driversRes.data ?? []).map((row) => {
       const pRaw = row.profiles as unknown as
         | { email?: string; full_name?: string; account_status?: string }
         | Array<{ email?: string; full_name?: string; account_status?: string }>
         | null;
       const prof = Array.isArray(pRaw) ? pRaw[0] : pRaw;
+      const accountStatus = prof?.account_status || 'active';
+      const releaseStatus = releaseStatusByDriver.get(row.id) ?? 'not_released';
+
+      const applicableRequiredLessons = approvedRequiredLessons.filter((lesson) => {
+        const sys = sysById.get(lesson.system_resource_id);
+        if (!sys) return false;
+        return lessonVisibleToDriver(
+          lesson,
+          {
+            id: row.id,
+            terminal_id: row.terminal_id ?? null,
+            disabled_at: row.disabled_at,
+            account_status: accountStatus,
+            release_status: releaseStatus,
+          },
+          sys
+        );
+      });
+
+      const completedSystemLessonsCount = applicableRequiredLessons.filter((lesson) => {
+        const prog = lessonProgByKey.get(`${row.id}:${lesson.id}:${lesson.version_number}`);
+        return resolveEffectiveLessonStatus(prog, now) === 'complete';
+      }).length;
+
       return {
         id: row.id,
         employee_code: row.employee_code,
@@ -71,9 +180,12 @@ export default async function AdminDriversPage() {
         disabled_reason: row.disabled_reason,
         email: prof?.email || '',
         full_name: prof?.full_name || '',
-        account_status: prof?.account_status || 'active',
+        account_status: accountStatus,
         completedModulesCount: completedByDriver.get(row.id) ?? 0,
         totalModulesCount,
+        completedSystemLessonsCount,
+        totalRequiredSystemLessonsCount: applicableRequiredLessons.length,
+        releaseStatus,
       };
     });
   }
@@ -85,8 +197,8 @@ export default async function AdminDriversPage() {
           Drivers Roster &amp; Portal Access
         </h1>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Manage driver roster metadata, terminal assignments, onboarding module assignments, and
-          immediate portal access revocation.
+          Manage driver roster metadata, terminal assignments, onboarding module assignments,
+          release-to-service verification, and immediate portal access revocation.
         </p>
       </div>
 
@@ -96,7 +208,12 @@ export default async function AdminDriversPage() {
           message={queryError}
         />
       ) : (
-        <DriversManagerClient drivers={drivers} terminals={terminals} />
+        <DriversManagerClient
+          drivers={drivers}
+          terminals={terminals}
+          currentUserId={session.userId}
+          authorizedManagement={session.authorizedManagement}
+        />
       )}
     </div>
   );

@@ -76,6 +76,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const { data: profileRow } = await supabase
+    .from('profiles')
+    .select('account_status')
+    .eq('id', user.id)
+    .maybeSingle();
+  if (profileRow && profileRow.account_status === 'inactive_disabled') {
+    await supabase.auth.signOut();
+    return NextResponse.json(
+      { error: 'Account is disabled. Contact 52 Logistics administration.' },
+      { status: 403 }
+    );
+  }
+
   const { error: updateError } = await supabase.auth.updateUser({
     password: parsed.data.password,
   });
