@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { hasSupabaseConfig } from '@/lib/env';
+import { type AccountStatus, type AppRole, isProfileActive } from '@/lib/domain/rules';
 
 const resetSchema = z.object({
   tokenHash: z.string().optional(),
@@ -76,15 +78,52 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { data: profileRow } = await supabase
+  interface ResetProfileRow {
+    role: AppRole;
+    account_status: AccountStatus;
+    authorized_management: boolean;
+    expires_at: string | null;
+  }
+
+  let profileRow: ResetProfileRow | null = null;
+
+  const { data: ownProfile } = await supabase
     .from('profiles')
-    .select('account_status')
+    .select('role, account_status, authorized_management, expires_at')
     .eq('id', user.id)
     .maybeSingle();
-  if (profileRow && profileRow.account_status === 'inactive_disabled') {
+
+  profileRow = (ownProfile as ResetProfileRow | null) ?? null;
+
+  if (!profileRow) {
+    const admin = createSupabaseAdminClient();
+    if (admin) {
+      const { data: adminProfile } = await admin
+        .from('profiles')
+        .select('role, account_status, authorized_management, expires_at')
+        .eq('id', user.id)
+        .maybeSingle();
+      profileRow = (adminProfile as ResetProfileRow | null) ?? null;
+    }
+  }
+
+  if (
+    !profileRow ||
+    !isProfileActive({
+      role: profileRow.role,
+      accountStatus: profileRow.account_status,
+      authorizedManagement: Boolean(profileRow.authorized_management),
+      expiresAt: profileRow.expires_at ?? null,
+    })
+  ) {
     await supabase.auth.signOut();
     return NextResponse.json(
-      { error: 'Account is disabled. Contact 52 Logistics administration.' },
+      {
+        error:
+          profileRow?.account_status === 'inactive_disabled'
+            ? 'Account is disabled. Contact 52 Logistics administration.'
+            : 'Account access is inactive or expired. Contact 52 Logistics administration.',
+      },
       { status: 403 }
     );
   }

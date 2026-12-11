@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { SafeProse } from '@/components/portal/SafeProse';
+import { ProtectedContent } from '@/components/security/ProtectedContent';
 import { isSafeExternalUrl } from '@/lib/domain/rules';
 import {
   COMPLETION_EVIDENCE_LABELS,
@@ -191,8 +192,22 @@ export function SystemLessonWorkspace({ detail }: { detail: PortalSystemLessonDe
     }
   }
 
+  const isRestricted = Boolean(lesson.is_restricted || system.is_restricted);
+
   return (
-    <div className="space-y-6">
+    <ProtectedContent enabled={isRestricted} className="space-y-6">
+      {isRestricted && (
+        <div
+          role="note"
+          className="flex items-start gap-2.5 border border-[#DDD9CF] bg-[#FFFFFF] px-4 py-3 text-xs text-[#0E0B1F]"
+        >
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#200C78]" aria-hidden="true" />
+          <p className="font-medium leading-relaxed">
+            Access is logged and watermarked. Copying and printing are limited; this does not stop screenshots.
+          </p>
+        </div>
+      )}
+
       {isStaffPreview && (
         <div className="border border-[#B45309]/40 bg-[#FFFBEB] p-4 text-sm text-[#0E0B1F]">
           <p className="font-bold">
@@ -750,6 +765,6 @@ export function SystemLessonWorkspace({ detail }: { detail: PortalSystemLessonDe
           </div>
         )}
       </section>
-    </div>
+    </ProtectedContent>
   );
 }

@@ -9,6 +9,7 @@ import {
   SignaturePadField,
   type ElectronicSignaturePayload,
 } from '@/components/portal/SignaturePadField';
+import { ProtectedContent } from '@/components/security/ProtectedContent';
 import {
   ANNOUNCEMENT_CATEGORY_LABELS,
   type AnnouncementCategory,
@@ -121,48 +122,50 @@ export function AnnouncementFeedClient({
         <div className="space-y-5">
           {filtered.map((item) => (
             <article key={item.id} className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#DDD9CF] pb-3">
-                <div>
-                  <p className="font-mono text-xs uppercase text-[#5C586E] tabular-nums">
-                    {ANNOUNCEMENT_CATEGORY_LABELS[item.category]}
-                    {item.priority === 'critical' ? ' · CRITICAL' : item.priority === 'high' ? ' · HIGH PRIORITY' : ''}
-                    {item.source_date ? ` · ${item.source_date}` : ''}
-                    {` · v${item.version}`}
-                  </p>
-                  <h2 className="mt-1 text-lg font-bold text-[#0E0B1F]">{item.title}</h2>
+              <ProtectedContent>
+                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#DDD9CF] pb-3">
+                  <div>
+                    <p className="font-mono text-xs uppercase text-[#5C586E] tabular-nums">
+                      {ANNOUNCEMENT_CATEGORY_LABELS[item.category]}
+                      {item.priority === 'critical' ? ' · CRITICAL' : item.priority === 'high' ? ' · HIGH PRIORITY' : ''}
+                      {item.source_date ? ` · ${item.source_date}` : ''}
+                      {` · v${item.version}`}
+                    </p>
+                    <h2 className="mt-1 text-lg font-bold text-[#0E0B1F]">{item.title}</h2>
+                  </div>
+                  {item.deadline_at && (
+                    <span className="font-mono text-xs font-semibold text-[#B45309] tabular-nums">
+                      Due {new Date(item.deadline_at).toLocaleDateString()}
+                    </span>
+                  )}
                 </div>
-                {item.deadline_at && (
-                  <span className="font-mono text-xs font-semibold text-[#B45309] tabular-nums">
-                    Due {new Date(item.deadline_at).toLocaleDateString()}
-                  </span>
+
+                {item.summary && (
+                  <p className="mt-3 text-sm font-medium text-[#0E0B1F]">{item.summary}</p>
                 )}
-              </div>
 
-              {item.summary && (
-                <p className="mt-3 text-sm font-medium text-[#0E0B1F]">{item.summary}</p>
-              )}
+                {item.content_markdown && (
+                  <div className="mt-3">
+                    <SafeProse markdown={item.content_markdown} />
+                  </div>
+                )}
 
-              {item.content_markdown && (
-                <div className="mt-3">
-                  <SafeProse markdown={item.content_markdown} />
-                </div>
-              )}
+                <p className="mt-3 font-mono text-xs text-[#5C586E]">
+                  Source: {item.source_attribution}
+                </p>
 
-              <p className="mt-3 font-mono text-xs text-[#5C586E]">
-                Source: {item.source_attribution}
-              </p>
-
-              {item.attachment_path && (
-                <div className="mt-4">
-                  <a
-                    href={`/api/portal/announcements/${item.id}/attachment`}
-                    className="inline-flex min-h-[40px] items-center gap-2 border border-[#DDD9CF] bg-[#F7F6F2] px-4 py-2 text-xs font-semibold text-[#0E0B1F] hover:border-[#200C78]"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Download Attachment</span>
-                  </a>
-                </div>
-              )}
+                {item.attachment_path && (
+                  <div className="mt-4">
+                    <a
+                      href={`/api/portal/announcements/${item.id}/attachment`}
+                      className="inline-flex min-h-[40px] items-center gap-2 border border-[#DDD9CF] bg-[#F7F6F2] px-4 py-2 text-xs font-semibold text-[#0E0B1F] hover:border-[#200C78]"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Download Attachment</span>
+                    </a>
+                  </div>
+                )}
+              </ProtectedContent>
 
               {item.requires_acknowledgement && (
                 <div className="mt-5">

@@ -32,6 +32,10 @@ import {
   type ApplicationStatus,
 } from '@/lib/domain/rules';
 import {
+  getExtensionFromPath,
+  isWatermarkableExtension,
+} from '@/lib/security/watermark-text';
+import {
   formatApplicationFileKindLabel,
   HOW_HEARD_LABELS,
   type ApplicationFormPayload,
@@ -460,25 +464,36 @@ export function RecruiterDetailWorkspace({
     }
   }
 
-  async function handleDownloadFile(fileId: string) {
+  async function handleDownloadFile(fileId: string, fallbackFilename?: string) {
     setFileErr(null);
     setDownloadingFileId(fileId);
     try {
       const res = await fetch(`/api/recruiter/applications/${application.id}/files/${fileId}`);
-      const data = await res.json();
       if (!res.ok) {
-        setFileErr(data.error || 'Unable to create signed file URL.');
+        let errMessage = 'Unable to download application file.';
+        try {
+          const data = await res.json();
+          if (data?.error) errMessage = data.error;
+        } catch {
+          // Response was not JSON
+        }
+        setFileErr(errMessage);
         return;
       }
+      const blob = await res.blob();
+      const disposition = res.headers.get('content-disposition') || '';
+      const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";\r\n]+)"?/i);
+      const filename = match?.[1] || fallbackFilename || 'document';
+      const objectUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = data.signedUrl;
-      a.download = data.filename || 'document';
-      a.rel = 'noopener noreferrer';
+      a.href = objectUrl;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     } catch {
-      setFileErr('Network error fetching file link.');
+      setFileErr('Network error downloading file.');
     } finally {
       setDownloadingFileId(null);
     }
@@ -990,36 +1005,47 @@ export function RecruiterDetailWorkspace({
               <p className="text-xs text-[#5C586E]">No files uploaded with this application.</p>
             ) : (
               <ul className="divide-y divide-[#DDD9CF] border border-[#DDD9CF]">
-                {files.map((f) => (
-                  <li
-                    key={f.id}
-                    className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="flex items-center gap-2 font-semibold text-[#0E0B1F]">
-                        <FileText className="h-4 w-4 shrink-0 text-[#200C78]" aria-hidden="true" />
-                        <span className="truncate">{f.original_filename}</span>
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-[#5C586E] tabular-nums">
-                        {formatApplicationFileKindLabel(f.file_kind)} ·{' '}
-                        {Math.max(1, Math.round(f.byte_size / 1024))} KB · scan: {f.scan_status}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadFile(f.id)}
-                      disabled={downloadingFileId === f.id}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 border border-[#0E0B1F] bg-[#F7F6F2] px-3 py-1.5 font-semibold text-[#0E0B1F] hover:bg-[#0E0B1F] hover:text-[#F7F6F2] disabled:opacity-50"
+                {files.map((f) => {
+                  const ext = getExtensionFromPath(f.original_filename);
+                  const canWatermark = isWatermarkableExtension(ext);
+                  return (
+                    <li
+                      key={f.id}
+                      className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs"
                     >
-                      {downloadingFileId === f.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>Download (60s Link)</span>
-                    </button>
-                  </li>
-                ))}
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-2 font-semibold text-[#0E0B1F]">
+                          <FileText className="h-4 w-4 shrink-0 text-[#200C78]" aria-hidden="true" />
+                          <span className="truncate">{f.original_filename}</span>
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] text-[#5C586E] tabular-nums">
+                          {formatApplicationFileKindLabel(f.file_kind)} ·{' '}
+                          {Math.max(1, Math.round(f.byte_size / 1024))} KB · scan: {f.scan_status}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!canWatermark && (
+                          <span className="font-mono text-[11px] text-[#5C586E]">
+                            not watermarked: file type
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadFile(f.id, f.original_filename)}
+                          disabled={downloadingFileId === f.id}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 border border-[#0E0B1F] bg-[#F7F6F2] px-3 py-1.5 font-semibold text-[#0E0B1F] hover:bg-[#0E0B1F] hover:text-[#F7F6F2] disabled:opacity-50"
+                        >
+                          {downloadingFileId === f.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>Download</span>
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>

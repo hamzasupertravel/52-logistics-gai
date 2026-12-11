@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { disableUserAccess, type DisabledProfileRow } from '@/lib/admin/user-access';
+import {
+  assertOwnerSafeguards,
+  disableUserAccess,
+  type DisabledProfileRow,
+} from '@/lib/admin/user-access';
 import { recordAuditEvent } from '@/lib/audit';
 import {
+  adminUserBulkDisableSchema,
   adminUserInviteSchema,
   adminUserRevokeInviteSchema,
   adminUserUpdateSchema,
@@ -12,6 +17,12 @@ import { generateSecureToken, hashToken } from '@/lib/security/tokens';
 import { getRequestSiteUrl, hasSmtpConfig, isStaging } from '@/lib/env';
 import { renderAndSendTemplateEmail, SMTP_NOT_CONFIGURED_REASON } from '@/lib/email/mailer';
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
+
+export interface BulkDisableUserResult {
+  userId: string;
+  status: 'disabled' | 'already_disabled' | 'failed';
+  error?: string;
+}
 
 export async function POST(request: NextRequest) {
   const guard = await requireApiRole(['admin'], { requireMfa: true });
@@ -23,6 +34,157 @@ export async function POST(request: NextRequest) {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
+  }
+
+  const action =
+    body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>).action
+      : undefined;
+
+  if (action === 'bulk_disable') {
+    if (!session.authorizedManagement) {
+      return NextResponse.json(
+        { error: 'Only authorized management can disable users in bulk.' },
+        { status: 403 }
+      );
+    }
+
+    const parsedBulk = adminUserBulkDisableSchema.safeParse(body);
+    if (!parsedBulk.success) {
+      return NextResponse.json(
+        { error: parsedBulk.error.issues[0]?.message || 'Invalid bulk disable payload.' },
+        { status: 400 }
+      );
+    }
+
+    const admin = createSupabaseAdminClient();
+    if (!admin) {
+      return NextResponse.json({ error: 'Database client unavailable.' }, { status: 503 });
+    }
+
+    const { data: allowed } = await admin.rpc('check_rate_limit', {
+      p_key: `bulk_disable:${session.userId}`,
+      p_max: 5,
+      p_window_seconds: 3600,
+    });
+    if (allowed === false) {
+      return NextResponse.json(
+        { error: 'Bulk deactivation rate limit exceeded (max 5 requests per hour). Try again later.' },
+        { status: 429 }
+      );
+    }
+
+    const { userIds, reason } = parsedBulk.data;
+    const safeguard = await assertOwnerSafeguards(admin, {
+      targetUserIds: userIds,
+      actorId: session.userId,
+    });
+    if (!safeguard.ok) {
+      return NextResponse.json({ error: safeguard.error }, { status: safeguard.status });
+    }
+
+    const { data: existingProfiles, error: fetchErr } = await admin
+      .from('profiles')
+      .select('id, email, full_name, role, account_status, authorized_management, expires_at')
+      .in('id', userIds);
+
+    if (fetchErr) {
+      return NextResponse.json({ error: fetchErr.message }, { status: 500 });
+    }
+
+    const profileMap = new Map<string, DisabledProfileRow>();
+    for (const row of (existingProfiles ?? []) as DisabledProfileRow[]) {
+      profileMap.set(row.id, row);
+    }
+
+    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+    const results: BulkDisableUserResult[] = [];
+
+    for (const targetUserId of userIds) {
+      const existing = profileMap.get(targetUserId);
+      if (!existing) {
+        results.push({
+          userId: targetUserId,
+          status: 'failed',
+          error: 'User profile not found.',
+        });
+        continue;
+      }
+
+      if (existing.account_status === 'inactive_disabled') {
+        results.push({
+          userId: targetUserId,
+          status: 'already_disabled',
+        });
+        continue;
+      }
+
+      const disableRes = await disableUserAccess(admin, {
+        userId: targetUserId,
+        disabledReason: reason,
+      });
+
+      if (!disableRes.ok || !disableRes.user) {
+        results.push({
+          userId: targetUserId,
+          status: 'failed',
+          error: disableRes.ok ? 'Unable to disable user.' : disableRes.error,
+        });
+        continue;
+      }
+
+      await recordAuditEvent({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: 'admin_user_access_disabled',
+        entityType: 'profiles',
+        entityId: disableRes.user.id,
+        reason,
+        metadata: {
+          targetEmail: disableRes.user.email,
+          previousStatus: existing.account_status,
+          role: disableRes.user.role,
+          accountStatus: disableRes.user.account_status,
+          authorizedManagement: disableRes.user.authorized_management,
+          expiresAt: disableRes.user.expires_at,
+          bulk: true,
+        },
+        ip,
+      });
+
+      results.push({
+        userId: targetUserId,
+        status: 'disabled',
+      });
+    }
+
+    const disabledCount = results.filter((r) => r.status === 'disabled').length;
+    const alreadyDisabledCount = results.filter((r) => r.status === 'already_disabled').length;
+    const failedCount = results.filter((r) => r.status === 'failed').length;
+
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'admin_users_bulk_disabled',
+      entityType: 'profiles',
+      entityId: null,
+      reason,
+      metadata: {
+        count: disabledCount,
+        requestedCount: userIds.length,
+        alreadyDisabledCount,
+        failedCount,
+        userIds,
+      },
+      ip,
+    });
+
+    return NextResponse.json({
+      ok: failedCount === 0,
+      results,
+    });
   }
 
   const parsed = adminUserInviteSchema.safeParse(body);
@@ -140,13 +302,6 @@ export async function PATCH(request: NextRequest) {
   }
 
   const d = parsed.data;
-  if (d.userId === session.userId && (d.role !== 'admin' || d.accountStatus !== 'active')) {
-    return NextResponse.json(
-      { error: 'Administrators cannot demote or disable their own active admin account.' },
-      { status: 400 }
-    );
-  }
-
   if (d.role === 'temp_developer' && !d.expiresAt) {
     return NextResponse.json(
       { error: 'Temporary Developer accounts require an expiration timestamp.' },
@@ -161,12 +316,39 @@ export async function PATCH(request: NextRequest) {
 
   const { data: existingProfile } = await admin
     .from('profiles')
-    .select('id, role, account_status')
+    .select('id, role, account_status, authorized_management')
     .eq('id', d.userId)
     .maybeSingle();
 
   if (!existingProfile) {
     return NextResponse.json({ error: 'User profile not found.' }, { status: 404 });
+  }
+
+  const shouldCheckOwnerSafeguards =
+    d.accountStatus === 'inactive_disabled' ||
+    d.role !== 'admin' ||
+    (d.userId === session.userId && d.accountStatus !== 'active') ||
+    (existingProfile.role === 'admin' &&
+      Boolean(existingProfile.authorized_management) &&
+      !d.authorizedManagement);
+
+  if (shouldCheckOwnerSafeguards) {
+    const safeguard = await assertOwnerSafeguards(admin, {
+      targetUserIds: [d.userId],
+      actorId: session.userId,
+    });
+    if (!safeguard.ok) {
+      return NextResponse.json({ error: safeguard.error }, { status: safeguard.status });
+    }
+  }
+
+  if (d.accountStatus === 'active' && existingProfile.account_status === 'inactive_disabled') {
+    if (!session.authorizedManagement) {
+      return NextResponse.json(
+        { error: 'Only authorized management can re-enable a user' },
+        { status: 403 }
+      );
+    }
   }
 
   let updated: DisabledProfileRow | null = null;

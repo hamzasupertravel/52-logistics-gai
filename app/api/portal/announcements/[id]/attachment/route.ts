@@ -4,6 +4,23 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { ensureDriverRecord } from '@/lib/portal/data';
 import { terminalApplies } from '@/lib/domain/terminals';
 import { recordAuditEvent } from '@/lib/audit';
+import {
+  buildWatermarkText,
+  getExtensionFromPath,
+  watermarkFile,
+} from '@/lib/security/watermark';
+
+const FALLBACK_CONTENT_TYPES: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  txt: 'text/plain; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
 
 export async function GET(
   request: NextRequest,
@@ -51,6 +68,28 @@ export async function GET(
     return NextResponse.json({ error: 'Unable to retrieve attachment.' }, { status: 404 });
   }
 
+  const rawBytes = new Uint8Array(await blob.arrayBuffer());
+  const rawExt = getExtensionFromPath(announcement.attachment_path);
+  const safeExt = (rawExt || 'bin').replace(/[^a-z0-9]/gi, '') || 'bin';
+  const watermarkText = buildWatermarkText({
+    fullName: session.fullName || session.preferredName,
+    email: session.email,
+    userId: session.userId,
+  });
+
+  const result = await watermarkFile({
+    bytes: rawBytes,
+    extension: rawExt,
+    text: watermarkText,
+  });
+
+  if (!result.ok) {
+    return NextResponse.json(
+      { error: result.reason },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   await recordAuditEvent({
     actorId: session.userId,
@@ -59,26 +98,22 @@ export async function GET(
     action: 'announcement_attachment_downloaded',
     entityType: 'announcements',
     entityId: announcement.id,
+    metadata: {
+      watermarked: result.watermarked,
+    },
     ip,
   });
 
-  const rawExt = announcement.attachment_path.split('.').pop()?.toLowerCase() || 'pdf';
-  const ext = ['pdf', 'png', 'jpg', 'jpeg', 'webp'].includes(rawExt) ? rawExt : 'pdf';
-  const contentType =
-    ext === 'png'
-      ? 'image/png'
-      : ext === 'jpg' || ext === 'jpeg'
-        ? 'image/jpeg'
-        : ext === 'webp'
-          ? 'image/webp'
-          : 'application/pdf';
+  const outBytes = result.watermarked ? result.bytes : rawBytes;
+  const contentType = result.watermarked
+    ? result.contentType
+    : blob.type || FALLBACK_CONTENT_TYPES[safeExt] || 'application/octet-stream';
 
-  const arrayBuffer = await blob.arrayBuffer();
-  return new NextResponse(Buffer.from(arrayBuffer), {
+  return new NextResponse(Buffer.from(outBytes), {
     status: 200,
     headers: {
       'Content-Type': contentType,
-      'Content-Disposition': `attachment; filename="52logistics-announcement-${id.slice(0, 8)}.${ext}"`,
+      'Content-Disposition': `attachment; filename="52logistics-announcement-${id.slice(0, 8)}.${safeExt}"`,
       'Cache-Control': 'no-store',
     },
   });

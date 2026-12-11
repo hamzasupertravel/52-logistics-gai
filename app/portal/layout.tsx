@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { requireRole } from '@/lib/auth/guards';
 import { WorkspaceShell, type WorkspaceNavItem } from '@/components/layout/WorkspaceShell';
+import { PortalProtectedSurface } from '@/components/security/ProtectedWatermark';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,7 +49,14 @@ export default async function PortalLayout({ children }: { children: React.React
       role={session.role}
       navItems={isRecruiter ? RECRUITER_PORTAL_NAV : PORTAL_NAV}
     >
-      {children}
+      <PortalProtectedSurface
+        name={session.fullName || session.preferredName}
+        email={session.email}
+        userId={session.userId}
+        issuedAtIso={new Date().toISOString()}
+      >
+        {children}
+      </PortalProtectedSurface>
     </WorkspaceShell>
   );
 }

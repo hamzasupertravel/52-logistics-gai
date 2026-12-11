@@ -8,6 +8,7 @@ import {
   SignaturePadField,
   type ElectronicSignaturePayload,
 } from '@/components/portal/SignaturePadField';
+import { ProtectedContent } from '@/components/security/ProtectedContent';
 import type { HandbookVersionRecord } from '@/lib/portal/data';
 
 interface HandbookViewerClientProps {
@@ -76,55 +77,57 @@ export function HandbookViewerClient({
       )}
 
       {/* Handbook Header & Server-Gated Downloads */}
-      <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
-        <div className="flex flex-col gap-4 border-b border-[#DDD9CF] pb-5 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <p className="font-mono text-xs uppercase text-[#5C586E] tabular-nums">
-              Version {currentVersion.version_label} ·{' '}
-              {isApproved ? 'Owner Approved' : 'Draft / Pending Approval'}
-              {currentVersion.effective_date ? ` · Effective ${currentVersion.effective_date}` : ''}
-            </p>
-            <h2 className="mt-1 text-xl font-bold text-[#0E0B1F]">{currentVersion.title}</h2>
-            {currentVersion.change_summary && (
-              <p className="mt-2 text-sm text-[#5C586E]">{currentVersion.change_summary}</p>
-            )}
-          </div>
+      <ProtectedContent>
+        <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
+          <div className="flex flex-col gap-4 border-b border-[#DDD9CF] pb-5 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <p className="font-mono text-xs uppercase text-[#5C586E] tabular-nums">
+                Version {currentVersion.version_label} ·{' '}
+                {isApproved ? 'Owner Approved' : 'Draft / Pending Approval'}
+                {currentVersion.effective_date ? ` · Effective ${currentVersion.effective_date}` : ''}
+              </p>
+              <h2 className="mt-1 text-xl font-bold text-[#0E0B1F]">{currentVersion.title}</h2>
+              {currentVersion.change_summary && (
+                <p className="mt-2 text-sm text-[#5C586E]">{currentVersion.change_summary}</p>
+              )}
+            </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            {canDownload ? (
-              <>
-                <a
-                  href={`/api/portal/handbook/${currentVersion.id}/download`}
-                  className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap bg-[#200C78] px-4 py-2 text-sm font-semibold text-[#F7F6F2] transition-colors hover:bg-[#2C1299]"
-                >
-                  <Download className="h-4 w-4" aria-hidden="true" />
-                  <span>Download Handbook PDF</span>
-                </a>
-                <a
-                  href={`/api/portal/handbook/${currentVersion.id}/receipt`}
-                  className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap border border-[#DDD9CF] bg-[#FFFFFF] px-4 py-2 text-sm font-semibold text-[#0E0B1F] hover:border-[#200C78]"
-                >
-                  <FileText className="h-4 w-4" aria-hidden="true" />
-                  <span>Download Signed Receipt</span>
-                </a>
-              </>
-            ) : (
-              <span className="inline-flex min-h-[44px] items-center gap-2 border border-[#DDD9CF] bg-[#F7F6F2] px-4 py-2 text-xs font-semibold text-[#5C586E]">
-                <Lock className="h-4 w-4" aria-hidden="true" />
-                <span>
-                  {!isApproved
-                    ? 'Download Locked (Pending Approved Handbook)'
-                    : 'Sign Below to Unlock PDF Download'}
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              {canDownload ? (
+                <>
+                  <a
+                    href={`/api/portal/handbook/${currentVersion.id}/download`}
+                    className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap bg-[#200C78] px-4 py-2 text-sm font-semibold text-[#F7F6F2] transition-colors hover:bg-[#2C1299]"
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    <span>Download Handbook PDF</span>
+                  </a>
+                  <a
+                    href={`/api/portal/handbook/${currentVersion.id}/receipt`}
+                    className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap border border-[#DDD9CF] bg-[#FFFFFF] px-4 py-2 text-sm font-semibold text-[#0E0B1F] hover:border-[#200C78]"
+                  >
+                    <FileText className="h-4 w-4" aria-hidden="true" />
+                    <span>Download Signed Receipt</span>
+                  </a>
+                </>
+              ) : (
+                <span className="inline-flex min-h-[44px] items-center gap-2 border border-[#DDD9CF] bg-[#F7F6F2] px-4 py-2 text-xs font-semibold text-[#5C586E]">
+                  <Lock className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {!isApproved
+                      ? 'Download Locked (Pending Approved Handbook)'
+                      : 'Sign Below to Unlock PDF Download'}
+                  </span>
                 </span>
-              </span>
-            )}
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className="mt-5">
-          <SafeProse markdown={currentVersion.content_markdown} />
-        </div>
-      </section>
+          <div className="mt-5">
+            <SafeProse markdown={currentVersion.content_markdown} />
+          </div>
+        </section>
+      </ProtectedContent>
 
       {/* Electronic Signature Section */}
       <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">

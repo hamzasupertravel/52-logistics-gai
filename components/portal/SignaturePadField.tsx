@@ -116,7 +116,11 @@ export function SignaturePadField({
   }
 
   return (
-    <form onSubmit={handleFormSubmit} className="space-y-4 border-t border-[#DDD9CF] pt-5">
+    <form
+      onSubmit={handleFormSubmit}
+      data-protected-exempt="true"
+      className="space-y-4 border-t border-[#DDD9CF] pt-5"
+    >
       <div className="bg-[#F7F6F2] p-4 text-sm text-[#0E0B1F]">
         <p className="text-xs font-semibold uppercase tracking-wide text-[#5C586E]">
           Acknowledgement Statement

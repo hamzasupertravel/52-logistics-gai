@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { requireRole } from '@/lib/auth/guards';
 import { getAcademyModuleDetail } from '@/lib/portal/data';
 import { ModuleWorkspace } from '@/components/portal/ModuleWorkspace';
+import { ProtectedContent } from '@/components/security/ProtectedContent';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,14 +48,16 @@ export default async function PortalAcademyModulePage({
         </div>
       </div>
 
-      <ModuleWorkspace
-        module={detail.module}
-        quiz={detail.quiz}
-        systems={detail.systems}
-        defaultSignerName={session.fullName || ''}
-        isVerifier={detail.isVerifier}
-        verificationQueue={detail.verificationQueue}
-      />
+      <ProtectedContent>
+        <ModuleWorkspace
+          module={detail.module}
+          quiz={detail.quiz}
+          systems={detail.systems}
+          defaultSignerName={session.fullName || ''}
+          isVerifier={detail.isVerifier}
+          verificationQueue={detail.verificationQueue}
+        />
+      </ProtectedContent>
 
       <nav
         aria-label="Module sequence navigation"

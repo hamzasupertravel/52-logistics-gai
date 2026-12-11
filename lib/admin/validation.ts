@@ -199,7 +199,7 @@ export const adminDriverUpdateSchema = z.object({
 });
 
 export const adminUserInviteSchema = z.object({
-  action: z.literal('invite'),
+  action: z.literal('invite').optional().default('invite'),
   email: z.string().trim().email('Enter a valid email address.'),
   fullName: z.string().trim().min(2).max(140),
   targetRole: z.enum(STAFF_ROLES),
@@ -211,6 +211,22 @@ export const adminUserInviteSchema = z.object({
     .nullable()
     .transform((v) => (v && v.length > 0 ? v : null)),
   inviteExpiresInHours: z.coerce.number().int().min(1).max(168).default(72),
+});
+
+export const adminUserBulkDisableSchema = z.object({
+  action: z.literal('bulk_disable'),
+  userIds: z
+    .array(z.string().uuid('Each selected user ID must be a valid UUID.'))
+    .min(1, 'Select at least one user to disable.')
+    .max(25, 'Bulk deactivation is limited to 25 users per request.')
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: 'Duplicate user IDs are not allowed in bulk deactivation.',
+    }),
+  reason: z
+    .string()
+    .trim()
+    .min(3, 'Provide an audit reason of at least 3 characters.')
+    .max(500, 'Audit reason must be 500 characters or fewer.'),
 });
 
 export const adminUserUpdateSchema = z.object({

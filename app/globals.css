@@ -101,3 +101,45 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Content protection (SRS 25.1): keep form inputs & signature fields selectable inside ProtectedContent */
+.protected-content-root input,
+.protected-content-root textarea,
+.protected-content-root select,
+.protected-content-root [contenteditable='true'],
+.protected-content-root [data-protected-exempt='true'] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.protected-print-notice {
+  display: none;
+}
+
+@media print {
+  body[data-protected-page='true'] header,
+  body[data-protected-page='true'] nav,
+  body[data-protected-page='true'] aside,
+  body[data-protected-page='true'] footer,
+  body[data-protected-page='true'] .protected-surface-children,
+  body[data-protected-page='true'] [data-protected-watermark='true'],
+  body:has([data-protected-surface='true']) header,
+  body:has([data-protected-surface='true']) nav,
+  body:has([data-protected-surface='true']) aside,
+  body:has([data-protected-surface='true']) footer,
+  body:has([data-protected-surface='true']) .protected-surface-children,
+  body:has([data-protected-surface='true']) [data-protected-watermark='true'] {
+    display: none !important;
+  }
+
+  body[data-protected-page='true'] .protected-print-notice,
+  body:has([data-protected-surface='true']) .protected-print-notice {
+    display: block !important;
+    padding: 2rem;
+    border: 1px solid #ddd9cf;
+    background: #ffffff;
+    color: #0e0b1f;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+}

@@ -286,7 +286,9 @@ export async function getSystemLessonDetail(
     }
   } else if (!isStaffPreview) {
     return null;
-  } else if ((lesson.is_restricted || system.is_restricted) && options.auditStaffRestrictedView !== false) {
+  }
+
+  if ((lesson.is_restricted || system.is_restricted) && options.auditStaffRestrictedView !== false) {
     await recordAuditEvent({
       actorId: session.userId,
       actorEmail: session.email,

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { PDFDocument } from 'pdf-lib';
 import type { SessionContext } from '@/lib/auth/guards';
 
 if (!('AsyncLocalStorage' in globalThis)) {
@@ -591,7 +592,10 @@ function installPortalFetchMock(
     }
 
     if (url.pathname.startsWith('/storage/v1/object/portal-documents/')) {
-      return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+      const pdfDoc = await PDFDocument.create();
+      pdfDoc.addPage([612, 792]);
+      const pdfBytes = await pdfDoc.save();
+      return new Response(Buffer.from(pdfBytes), {
         status: 200,
         headers: { 'Content-Type': 'application/pdf' },
       });

@@ -4,6 +4,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { getRequestSiteUrl, hasSmtpConfig, hasSupabaseAdminConfig } from '@/lib/env';
 import { sendPlatformEmail, SMTP_NOT_CONFIGURED_REASON } from '@/lib/email/mailer';
 import { recordAuditEvent } from '@/lib/audit';
+import { type AccountStatus, type AppRole, isProfileActive } from '@/lib/domain/rules';
 
 const schema = z.object({
   email: z.string().trim().email('Enter a valid email address.'),
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest) {
   // Do NOT rely on Supabase built-in email; check active profile and generate link server-side
   const { data: profile } = await admin
     .from('profiles')
-    .select('id, email, account_status')
+    .select('id, email, role, account_status, authorized_management, expires_at')
     .eq('email', email)
     .maybeSingle();
 
@@ -82,7 +83,15 @@ export async function POST(request: NextRequest) {
   }
 
   const siteUrl = getRequestSiteUrl(request);
-  if (profile && profile.account_status === 'active') {
+  const canRecover =
+    profile &&
+    isProfileActive({
+      role: profile.role as AppRole,
+      accountStatus: profile.account_status as AccountStatus,
+      authorizedManagement: Boolean(profile.authorized_management),
+      expiresAt: (profile.expires_at as string | null) ?? null,
+    });
+  if (canRecover) {
     const { data: linkData } = await admin.auth.admin.generateLink({
       type: 'recovery',
       email,

@@ -4,6 +4,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { canDownloadHandbook } from '@/lib/portal/academy';
 import { buildAcknowledgementReceiptPdf } from '@/lib/portal/pdf';
 import { recordAuditEvent } from '@/lib/audit';
+import { buildWatermarkText, watermarkFile } from '@/lib/security/watermark';
 
 export async function GET(
   request: NextRequest,
@@ -58,17 +59,16 @@ export async function GET(
     );
   }
 
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-  await recordAuditEvent({
-    actorId: session.userId,
-    actorEmail: session.email,
-    actorRole: session.role,
-    action: 'handbook_downloaded',
-    entityType: 'handbook_versions',
-    entityId: handbook.id,
-    metadata: { version: handbook.version_label, hasStoredPdf: Boolean(handbook.pdf_storage_path) },
-    ip,
+  const watermarkText = buildWatermarkText({
+    fullName: session.fullName || session.preferredName || ack.signature_name,
+    email: session.email,
+    userId: session.userId,
   });
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const safeVer = handbook.version_label.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  let sourceBytes: Uint8Array | null = null;
+  let usedStoredPdf = false;
 
   if (handbook.pdf_storage_path) {
     const { data: fileBlob, error: storageErr } = await admin.storage
@@ -76,36 +76,57 @@ export async function GET(
       .download(handbook.pdf_storage_path);
 
     if (!storageErr && fileBlob) {
-      const arrayBuf = await fileBlob.arrayBuffer();
-      const safeVer = handbook.version_label.replace(/[^a-zA-Z0-9._-]/g, '_');
-      return new NextResponse(Buffer.from(arrayBuf), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/pdf',
-          'Content-Disposition': `attachment; filename="52-logistics-driver-handbook-${safeVer}.pdf"`,
-          'Cache-Control': 'no-store',
-        },
-      });
+      sourceBytes = new Uint8Array(await fileBlob.arrayBuffer());
+      usedStoredPdf = true;
     }
   }
 
-  // Fallback when admin published approved handbook text without uploading a separate binary PDF
-  const pdfBytes = await buildAcknowledgementReceiptPdf({
-    receiptId: ack.id,
-    driverName: session.fullName || ack.signature_name,
-    driverEmail: session.email,
-    objectType: 'handbook_version',
-    objectTitle: handbook.title,
-    objectVersion: handbook.version_label,
-    exactStatement: ack.exact_statement,
-    signatureName: ack.signature_name,
-    signatureData: ack.signature_data,
-    signedAt: ack.signed_at,
-    bodyMarkdown: handbook.content_markdown,
+  if (!sourceBytes) {
+    // Fallback when admin published approved handbook text without uploading a separate binary PDF
+    sourceBytes = await buildAcknowledgementReceiptPdf({
+      receiptId: ack.id,
+      driverName: session.fullName || ack.signature_name,
+      driverEmail: session.email,
+      objectType: 'handbook_version',
+      objectTitle: handbook.title,
+      objectVersion: handbook.version_label,
+      exactStatement: ack.exact_statement,
+      signatureName: ack.signature_name,
+      signatureData: ack.signature_data,
+      signedAt: ack.signed_at,
+      bodyMarkdown: handbook.content_markdown,
+    });
+  }
+
+  const watermarked = await watermarkFile({
+    bytes: sourceBytes,
+    extension: 'pdf',
+    text: watermarkText,
   });
 
-  const safeVer = handbook.version_label.replace(/[^a-zA-Z0-9._-]/g, '_');
-  return new NextResponse(Buffer.from(pdfBytes), {
+  if (!watermarked.ok || !watermarked.watermarked) {
+    return NextResponse.json(
+      { error: watermarked.ok ? 'Unable to watermark handbook PDF.' : watermarked.reason },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  await recordAuditEvent({
+    actorId: session.userId,
+    actorEmail: session.email,
+    actorRole: session.role,
+    action: 'handbook_downloaded',
+    entityType: 'handbook_versions',
+    entityId: handbook.id,
+    metadata: {
+      version: handbook.version_label,
+      hasStoredPdf: usedStoredPdf,
+      watermarked: true,
+    },
+    ip,
+  });
+
+  return new NextResponse(Buffer.from(watermarked.bytes), {
     status: 200,
     headers: {
       'Content-Type': 'application/pdf',

@@ -1,6 +1,7 @@
 import { requireRole } from '@/lib/auth/guards';
 import { getSafetyMeetingsData } from '@/lib/portal/data';
 import { MeetingActionClient } from '@/components/portal/MeetingActionClient';
+import { ProtectedContent } from '@/components/security/ProtectedContent';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,13 +30,15 @@ export default async function PortalMeetingsPage() {
         </p>
       </div>
 
-      <MeetingActionClient
-        meetings={meetings}
-        isDriverAccount={session.role === 'driver'}
-        isRosterManager={isRosterManager}
-        rosterDrivers={rosterDrivers}
-        defaultSignerName={session.fullName || ''}
-      />
+      <ProtectedContent>
+        <MeetingActionClient
+          meetings={meetings}
+          isDriverAccount={session.role === 'driver'}
+          isRosterManager={isRosterManager}
+          rosterDrivers={rosterDrivers}
+          defaultSignerName={session.fullName || ''}
+        />
+      </ProtectedContent>
     </div>
   );
 }

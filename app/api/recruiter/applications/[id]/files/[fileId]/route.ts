@@ -3,6 +3,21 @@ import { z } from 'zod';
 import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { recordAuditEvent } from '@/lib/audit';
+import { buildWatermarkText, watermarkFile } from '@/lib/security/watermark';
+import {
+  getExtensionFromPath,
+  MAX_WATERMARK_FILE_BYTES,
+  sanitizeDownloadFilename,
+} from '@/lib/security/watermark-text';
+
+function extensionFromMime(mime: string | null | undefined): string {
+  const m = (mime || '').toLowerCase();
+  if (m.includes('pdf')) return 'pdf';
+  if (m.includes('png')) return 'png';
+  if (m.includes('jpeg') || m.includes('jpg')) return 'jpeg';
+  if (m.includes('webp')) return 'webp';
+  return '';
+}
 
 export async function GET(
   request: NextRequest,
@@ -24,7 +39,7 @@ export async function GET(
 
   const { data: fileRow } = await admin
     .from('application_files')
-    .select('id, application_id, file_kind, original_filename, storage_path, scan_status')
+    .select('id, application_id, file_kind, original_filename, mime_type, byte_size, storage_path, scan_status')
     .eq('id', fileId)
     .eq('application_id', id)
     .maybeSingle();
@@ -33,16 +48,53 @@ export async function GET(
     return NextResponse.json({ error: 'Application file not found.' }, { status: 404 });
   }
 
-  const { data: signed, error: signErr } = await admin.storage
-    .from('applicant-files')
-    .createSignedUrl(fileRow.storage_path, 60, {
-      download: fileRow.original_filename,
-    });
-
-  if (signErr || !signed?.signedUrl) {
+  if (typeof fileRow.byte_size === 'number' && fileRow.byte_size > MAX_WATERMARK_FILE_BYTES) {
     return NextResponse.json(
-      { error: signErr?.message || 'Unable to generate short-lived download link.' },
-      { status: 500 }
+      { error: 'File exceeds the 15 MB download limit.' },
+      { status: 413, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const { data: blob, error: downloadErr } = await admin.storage
+    .from('applicant-files')
+    .download(fileRow.storage_path);
+
+  if (downloadErr || !blob) {
+    return NextResponse.json(
+      { error: downloadErr?.message || 'Unable to retrieve application file.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const rawBytes = new Uint8Array(await blob.arrayBuffer());
+  if (rawBytes.byteLength > MAX_WATERMARK_FILE_BYTES) {
+    return NextResponse.json(
+      { error: 'File exceeds the 15 MB download limit.' },
+      { status: 413, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const extension =
+    getExtensionFromPath(fileRow.original_filename) ||
+    getExtensionFromPath(fileRow.storage_path) ||
+    extensionFromMime(fileRow.mime_type || blob.type);
+
+  const watermarkText = buildWatermarkText({
+    fullName: session.fullName || session.preferredName,
+    email: session.email,
+    userId: session.userId,
+  });
+
+  const result = await watermarkFile({
+    bytes: rawBytes,
+    extension,
+    text: watermarkText,
+  });
+
+  if (!result.ok) {
+    return NextResponse.json(
+      { error: result.reason },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 
@@ -57,17 +109,27 @@ export async function GET(
     metadata: {
       applicationId: id,
       fileKind: fileRow.file_kind,
-      originalFilename: fileRow.original_filename,
       scanStatus: fileRow.scan_status,
-      expiresInSeconds: 60,
+      watermarked: result.watermarked,
     },
     ip,
   });
 
-  return NextResponse.json({
-    ok: true,
-    signedUrl: signed.signedUrl,
-    filename: fileRow.original_filename,
-    expiresInSeconds: 60,
+  const outBytes = result.watermarked ? result.bytes : rawBytes;
+  const contentType = result.watermarked
+    ? result.contentType
+    : fileRow.mime_type || blob.type || 'application/octet-stream';
+  const safeFilename = sanitizeDownloadFilename(
+    fileRow.original_filename,
+    `application-file.${extension || 'bin'}`
+  );
+
+  return new NextResponse(Buffer.from(outBytes), {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'Content-Disposition': `attachment; filename="${safeFilename}"`,
+      'Cache-Control': 'no-store',
+    },
   });
 }

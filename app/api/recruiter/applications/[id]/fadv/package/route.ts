@@ -164,6 +164,7 @@ export async function POST(
     );
   }
 
+  // Watermarking the First Advantage vendor package is a client decision; left unwatermarked here.
   // Download available files from private 'applicant-files' bucket (preserving original bytes)
   const orderedKinds: FadvPackageSourceFileKind[] = [
     'resume',

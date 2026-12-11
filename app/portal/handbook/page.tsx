@@ -1,5 +1,7 @@
+import { headers } from 'next/headers';
 import { requireRole } from '@/lib/auth/guards';
 import { getHandbookData } from '@/lib/portal/data';
+import { recordAuditEvent } from '@/lib/audit';
 import { HandbookViewerClient } from '@/components/portal/HandbookViewerClient';
 
 export const dynamic = 'force-dynamic';
@@ -10,6 +12,24 @@ export default async function PortalHandbookPage() {
   });
 
   const { currentVersion, allVersions, signedAcknowledgement } = await getHandbookData(session);
+
+  if (currentVersion) {
+    const hdrs = await headers();
+    const ip = hdrs.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'handbook_viewed',
+      entityType: 'handbook_versions',
+      entityId: currentVersion.id,
+      metadata: {
+        version: currentVersion.version_label,
+        approvalState: currentVersion.approval_state,
+      },
+      ip,
+    });
+  }
 
   return (
     <div className="space-y-6">

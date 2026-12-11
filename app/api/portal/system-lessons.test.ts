@@ -841,6 +841,18 @@ test('access-restricted release statuses cut off restricted system lesson routes
       (req) => getLesson(req, { params: Promise.resolve({ slug: 'gate-restricted' }) })
     );
     assert.equal(normalRes.status, 200);
+    const driverRestrictedAudit = state.auditLogs.find(
+      (a) => a.action === 'restricted_lesson_viewed' && a.actor_id === DRIVER_170_ID
+    );
+    assert.ok(driverRestrictedAudit, 'driver restricted lesson view must be audited');
+    assert.equal(
+      (driverRestrictedAudit?.metadata as Record<string, unknown>)?.slug,
+      'gate-restricted'
+    );
+    assert.equal(
+      (driverRestrictedAudit?.metadata as Record<string, unknown>)?.written_steps_markdown,
+      undefined
+    );
 
     // Suspended driver loses restricted lesson access, keeps non-restricted lesson access
     state.releaseGates.set(DRIVER_170_ID, {

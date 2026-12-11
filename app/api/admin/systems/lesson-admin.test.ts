@@ -973,7 +973,7 @@ test('admin tracking CSV export formats RFC 4180 with escaped cells and never le
     // Never leaks personal notes or quiz answers in CSV
     assert.equal(csv.includes('Private observation note'), false);
     assert.equal(csv.includes('correctIndex'), false);
-    assert.ok(state.auditLogs.some((a) => a.action.includes('systems_progress_exported')));
+    assert.ok(state.auditLogs.some((a) => String(a.action).includes('systems_progress_exported')));
   } finally {
     restore();
   }

@@ -101,3 +101,57 @@ export async function disableUserAccess(
     user: (updatedProfile as DisabledProfileRow | null) ?? null,
   };
 }
+
+export type OwnerSafeguardResult =
+  | { ok: true }
+  | { ok: false; error: string; status: number };
+
+/**
+ * Prevents an administrator from disabling/demoting themselves and ensures at least
+ * one active administrator with authorized_management = true remains enabled.
+ */
+export async function assertOwnerSafeguards(
+  admin: AdminClient,
+  params: { targetUserIds: string[]; actorId: string }
+): Promise<OwnerSafeguardResult> {
+  const uniqueTargetIds = Array.from(new Set(params.targetUserIds));
+  if (uniqueTargetIds.includes(params.actorId)) {
+    return {
+      ok: false,
+      error: 'You cannot disable or remove admin access from your own active account.',
+      status: 400,
+    };
+  }
+
+  const { data: activeAuthorizedAdmins, error } = await admin
+    .from('profiles')
+    .select('id')
+    .eq('role', 'admin')
+    .eq('account_status', 'active')
+    .eq('authorized_management', true);
+
+  if (error) {
+    return {
+      ok: false,
+      error: `Unable to verify administrator safeguards: ${error.message}`,
+      status: 500,
+    };
+  }
+
+  const targetSet = new Set(uniqueTargetIds);
+  const remainingAuthorizedAdmins = (activeAuthorizedAdmins ?? []).filter(
+    (row) => !targetSet.has(String(row.id))
+  );
+
+  if (remainingAuthorizedAdmins.length < 1) {
+    return {
+      ok: false,
+      error:
+        'At least one active administrator with Authorized Management sign-off must remain active. Keep or promote another authorized administrator before applying this change.',
+      status: 409,
+    };
+  }
+
+  return { ok: true };
+}
+
