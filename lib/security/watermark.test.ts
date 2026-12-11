@@ -5,6 +5,7 @@ import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import sharp from 'sharp';
 import {
   buildWatermarkText,
+  watermarkAdapters,
   watermarkFile,
   watermarkImage,
   watermarkPdf,
@@ -13,7 +14,7 @@ import {
 function decodePdfStrings(bytes: Uint8Array): string {
   // Inspect inflated stream bytes and convert WinAnsi hex literals <...> back to text
   const rawLatin1 = Buffer.from(bytes).toString('latin1');
-  let combined = rawLatin1;
+  const combined = rawLatin1;
   return combined;
 }
 
@@ -171,7 +172,75 @@ test('watermarkFile handles supported extensions, unwatermarkable extensions, an
   });
   assert.equal(corruptPdfRes.ok, false);
   if (!corruptPdfRes.ok) {
+    assert.equal(corruptPdfRes.code, 'pdf_unreadable');
     assert.ok(corruptPdfRes.reason.length > 0);
     assert.equal(corruptPdfRes.reason.includes('SECRET_RAW_CONTENT'), false);
   }
+});
+
+test('watermarkFile converts decodable HEIC/HEIF photos to watermarked JPEG with .jpg outputExtension', async (t) => {
+  const fakeHeicBytes = new TextEncoder().encode('FAKE_HEIC_BINARY');
+  const seedJpegBuffer = await sharp({
+    create: { width: 280, height: 180, channels: 3, background: { r: 235, g: 240, b: 245 } },
+  })
+    .jpeg()
+    .toBuffer();
+
+  const realSharp = watermarkAdapters.sharp;
+  t.mock.method(watermarkAdapters, 'sharp', ((input?: Parameters<typeof sharp>[0], options?: Parameters<typeof sharp>[1]) => {
+    if (input === fakeHeicBytes) {
+      return {
+        rotate: () => ({
+          jpeg: () => ({
+            toBuffer: async () => seedJpegBuffer,
+          }),
+        }),
+      } as unknown as ReturnType<typeof sharp>;
+    }
+    return realSharp(input, options);
+  }) as typeof sharp);
+
+  const res = await watermarkFile({
+    bytes: fakeHeicBytes,
+    extension: 'heic',
+    text: 'Confidential - 52 Logistics | Recruiter | rec@52logisticsinc.com | 11223344 | 2026-12-11 12:00 UTC',
+  });
+
+  assert.equal(res.ok, true);
+  if (res.ok && res.watermarked) {
+    assert.equal(res.contentType, 'image/jpeg');
+    assert.equal(res.outputExtension, 'jpg');
+    const outMeta = await sharp(res.bytes).metadata();
+    assert.equal(outMeta.format, 'jpeg');
+    assert.equal(outMeta.width, 280);
+    assert.equal(outMeta.height, 180);
+  } else {
+    assert.fail('Expected HEIC file to convert and watermark as JPEG');
+  }
+});
+
+test('watermarkFile falls back gracefully with skippedReason heic_unsupported when sharp cannot decode HEIC/HEIF', async (t) => {
+  const fakeHeifBytes = new TextEncoder().encode('UNSUPPORTED_HEIF_BINARY');
+
+  t.mock.method(watermarkAdapters, 'sharp', (() => ({
+    rotate: () => ({
+      jpeg: () => ({
+        toBuffer: async () => {
+          throw new Error('heif: Error while loading plugin');
+        },
+      }),
+    }),
+  })) as unknown as typeof sharp);
+
+  const res = await watermarkFile({
+    bytes: fakeHeifBytes,
+    extension: 'heif',
+    text: 'Confidential - 52 Logistics | Recruiter | rec@52logisticsinc.com | 11223344 | 2026-12-11 12:00 UTC',
+  });
+
+  assert.deepEqual(res, {
+    ok: true,
+    watermarked: false,
+    skippedReason: 'heic_unsupported',
+  });
 });

@@ -16,6 +16,8 @@ function extensionFromMime(mime: string | null | undefined): string {
   if (m.includes('png')) return 'png';
   if (m.includes('jpeg') || m.includes('jpg')) return 'jpeg';
   if (m.includes('webp')) return 'webp';
+  if (m.includes('heic')) return 'heic';
+  if (m.includes('heif')) return 'heif';
   return '';
 }
 
@@ -91,14 +93,41 @@ export async function GET(
     text: watermarkText,
   });
 
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+
   if (!result.ok) {
+    const reasonCode = result.code || 'watermark_failed';
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'recruiter_file_access_failed',
+      entityType: 'application_files',
+      entityId: fileRow.id,
+      metadata: {
+        applicationId: id,
+        fileKind: fileRow.file_kind,
+        reason: reasonCode,
+      },
+      ip,
+    });
+
+    if (result.code === 'pdf_unreadable') {
+      return NextResponse.json(
+        {
+          error:
+            'This PDF is password-protected or damaged and cannot be opened safely. Ask the applicant to upload a new copy.',
+        },
+        { status: 422, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
     return NextResponse.json(
       { error: result.reason },
       { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   await recordAuditEvent({
     actorId: session.userId,
     actorEmail: session.email,
@@ -111,6 +140,9 @@ export async function GET(
       fileKind: fileRow.file_kind,
       scanStatus: fileRow.scan_status,
       watermarked: result.watermarked,
+      ...(!result.watermarked && result.skippedReason
+        ? { watermarkSkippedReason: result.skippedReason }
+        : {}),
     },
     ip,
   });
@@ -119,10 +151,15 @@ export async function GET(
   const contentType = result.watermarked
     ? result.contentType
     : fileRow.mime_type || blob.type || 'application/octet-stream';
-  const safeFilename = sanitizeDownloadFilename(
+  let safeFilename = sanitizeDownloadFilename(
     fileRow.original_filename,
     `application-file.${extension || 'bin'}`
   );
+  if (result.watermarked && result.outputExtension) {
+    safeFilename = /\.[^.]+$/.test(safeFilename)
+      ? safeFilename.replace(/\.[^.]+$/, `.${result.outputExtension}`)
+      : `${safeFilename}.${result.outputExtension}`;
+  }
 
   return new NextResponse(Buffer.from(outBytes), {
     status: 200,

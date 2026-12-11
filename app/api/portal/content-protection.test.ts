@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import { MAX_WATERMARK_FILE_BYTES } from '@/lib/security/watermark-text';
+import { watermarkAdapters } from '@/lib/security/watermark';
 
 if (!('AsyncLocalStorage' in globalThis)) {
   (globalThis as unknown as { AsyncLocalStorage: typeof AsyncLocalStorage }).AsyncLocalStorage =
@@ -39,6 +40,7 @@ const FILE_PDF_ID = 'ffff0001-1111-4111-8111-111111111111';
 const FILE_DOCX_ID = 'ffff0002-1111-4111-8111-111111111111';
 const FILE_BAD_PDF_ID = 'ffff0003-1111-4111-8111-111111111111';
 const FILE_HUGE_ID = 'ffff0004-1111-4111-8111-111111111111';
+const FILE_HEIC_ID = 'ffff0005-1111-4111-8111-111111111111';
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void>) {
   const prev: Record<string, string | undefined> = {};
@@ -88,10 +90,19 @@ async function createFixtures() {
       .toBuffer()
   );
 
+  const validJpegBytes = new Uint8Array(
+    await sharp({
+      create: { width: 220, height: 140, channels: 3, background: { r: 235, g: 240, b: 250 } },
+    })
+      .jpeg()
+      .toBuffer()
+  );
+
+  const fakeHeicBytes = new TextEncoder().encode('FAKE_HEIC_PHOTO_PAYLOAD');
   const docxBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
   const corruptPdfBytes = new TextEncoder().encode('UNWATERMARKABLE_CORRUPT_PDF_MARKER');
 
-  return { validPdfBytes, validPngBytes, docxBytes, corruptPdfBytes };
+  return { validPdfBytes, validPngBytes, validJpegBytes, fakeHeicBytes, docxBytes, corruptPdfBytes };
 }
 
 function installFetchMock(
@@ -200,6 +211,16 @@ function installFetchMock(
       mime_type: 'application/pdf',
       byte_size: MAX_WATERMARK_FILE_BYTES + 1024,
       storage_path: `${APP_ID}/huge.pdf`,
+      scan_status: 'clean',
+    },
+    [FILE_HEIC_ID]: {
+      id: FILE_HEIC_ID,
+      application_id: APP_ID,
+      file_kind: 'cdl_front',
+      original_filename: 'Driver License.heic',
+      mime_type: 'image/heic',
+      byte_size: fixtures.fakeHeicBytes.byteLength,
+      storage_path: `${APP_ID}/cdl.heic`,
       scan_status: 'clean',
     },
   };
@@ -385,6 +406,13 @@ function installFetchMock(
       return new Response(Buffer.from(fixtures.corruptPdfBytes), {
         status: 200,
         headers: { 'Content-Type': 'application/pdf' },
+      });
+    }
+
+    if (url.pathname === `/storage/v1/object/applicant-files/${APP_ID}/cdl.heic`) {
+      return new Response(Buffer.from(fixtures.fakeHeicBytes), {
+        status: 200,
+        headers: { 'Content-Type': 'image/heic' },
       });
     }
 
@@ -642,7 +670,7 @@ test('handbook, announcement, and recruiter file routes watermark PDFs/images, s
     assert.equal((annAudits[0]?.metadata as Record<string, unknown>)?.watermarked, true);
     assert.equal((annAudits[1]?.metadata as Record<string, unknown>)?.watermarked, false);
 
-    // Announcement corrupt PDF -> 500, never returns unwatermarked bytes
+    // Announcement corrupt PDF -> 500, never returns unwatermarked bytes, logs pdf_unreadable
     const annBadRes = await runApi(
       '/api/portal/announcements/[id]/attachment',
       `https://staging.52logistics.test/api/portal/announcements/${ANN_BAD_PDF_ID}/attachment`,
@@ -652,6 +680,8 @@ test('handbook, announcement, and recruiter file routes watermark PDFs/images, s
     assert.equal(annBadRes.status, 500);
     const annBadText = await annBadRes.text();
     assert.equal(annBadText.includes('UNWATERMARKABLE_CORRUPT_PDF_MARKER'), false);
+    const annFailAudit = auditLogs.find((a) => a.action === 'announcement_attachment_download_failed');
+    assert.equal((annFailAudit?.metadata as Record<string, unknown>)?.reason, 'pdf_unreadable');
 
     // Recruiter PDF -> binary attachment (no signedUrl JSON), no-store, no filename in audit
     const recPdfRes = await runApi(
@@ -688,7 +718,7 @@ test('handbook, announcement, and recruiter file routes watermark PDFs/images, s
     const recAudits = auditLogs.filter((a) => a.action === 'recruiter_accessed_application_file');
     assert.equal((recAudits[1]?.metadata as Record<string, unknown>)?.watermarked, false);
 
-    // Recruiter corrupt PDF -> 500
+    // Recruiter corrupt/encrypted PDF -> 422 with safe guidance, no file bytes, audited as recruiter_file_access_failed
     const recBadRes = await runApi(
       '/api/recruiter/applications/[id]/files/[fileId]',
       `https://staging.52logistics.test/api/recruiter/applications/${APP_ID}/files/${FILE_BAD_PDF_ID}`,
@@ -698,7 +728,18 @@ test('handbook, announcement, and recruiter file routes watermark PDFs/images, s
           params: Promise.resolve({ id: APP_ID, fileId: FILE_BAD_PDF_ID }),
         })
     );
-    assert.equal(recBadRes.status, 500);
+    assert.equal(recBadRes.status, 422);
+    assert.equal(recBadRes.headers.get('cache-control'), 'no-store');
+    const recBadBody = (await recBadRes.json()) as { error?: string };
+    assert.equal(
+      recBadBody.error,
+      'This PDF is password-protected or damaged and cannot be opened safely. Ask the applicant to upload a new copy.'
+    );
+    const recFailAudit = auditLogs.find((a) => a.action === 'recruiter_file_access_failed');
+    assert.ok(recFailAudit);
+    assert.equal((recFailAudit.metadata as Record<string, unknown>)?.reason, 'pdf_unreadable');
+    assert.equal((recFailAudit.metadata as Record<string, unknown>)?.filename, undefined);
+    assert.equal((recFailAudit.metadata as Record<string, unknown>)?.originalFilename, undefined);
 
     // Recruiter >15 MB file -> 413 rejected
     const recHugeRes = await runApi(
@@ -716,7 +757,106 @@ test('handbook, announcement, and recruiter file routes watermark PDFs/images, s
   }
 });
 
-test('handbook download returns 500 and never serves unwatermarked bytes if PDF watermarking fails', async () => {
+test('recruiter file route converts HEIC to watermarked JPEG (.jpg) when sharp supports HEIC, and falls back gracefully when unsupported', async (t) => {
+  const fixtures = await createFixtures();
+  const { auditLogs, restore } = installFetchMock(fixtures);
+  const recruiterUser = { id: RECRUITER_ID, email: 'recruiter@52logisticsinc.com' };
+
+  try {
+    // 1. Supported HEIC -> converted JPEG, watermarked, filename .jpg
+    const realSharp = watermarkAdapters.sharp;
+    const supportedMock = t.mock.method(
+      watermarkAdapters,
+      'sharp',
+      ((input?: Parameters<typeof sharp>[0], options?: Parameters<typeof sharp>[1]) => {
+        if (
+          input instanceof Uint8Array &&
+          Buffer.from(input).equals(Buffer.from(fixtures.fakeHeicBytes))
+        ) {
+          return {
+            rotate: () => ({
+              jpeg: () => ({
+                toBuffer: async () => Buffer.from(fixtures.validJpegBytes),
+              }),
+            }),
+          } as unknown as ReturnType<typeof sharp>;
+        }
+        return realSharp(input, options);
+      }) as typeof sharp
+    );
+
+    const heicConvertedRes = await runApi(
+      '/api/recruiter/applications/[id]/files/[fileId]',
+      `https://staging.52logistics.test/api/recruiter/applications/${APP_ID}/files/${FILE_HEIC_ID}`,
+      recruiterUser,
+      (req) =>
+        getRecruiterAppFile(req, {
+          params: Promise.resolve({ id: APP_ID, fileId: FILE_HEIC_ID }),
+        })
+    );
+    assert.equal(heicConvertedRes.status, 200);
+    assert.equal(heicConvertedRes.headers.get('content-type'), 'image/jpeg');
+    assert.equal(heicConvertedRes.headers.get('cache-control'), 'no-store');
+    assert.equal(
+      heicConvertedRes.headers.get('content-disposition'),
+      'attachment; filename="Driver License.jpg"'
+    );
+    const convertedMeta = await sharp(Buffer.from(await heicConvertedRes.arrayBuffer())).metadata();
+    assert.equal(convertedMeta.format, 'jpeg');
+    assert.equal(convertedMeta.width, 220);
+
+    const convertedAudit = auditLogs[auditLogs.length - 1];
+    assert.equal(convertedAudit?.action, 'recruiter_accessed_application_file');
+    assert.equal((convertedAudit?.metadata as Record<string, unknown>)?.watermarked, true);
+
+    supportedMock.mock.restore();
+
+    // 2. Unsupported HEIC -> unwatermarked original bytes, .heic preserved, watermarkSkippedReason: heic_unsupported
+    t.mock.method(
+      watermarkAdapters,
+      'sharp',
+      (() => ({
+        rotate: () => ({
+          jpeg: () => ({
+            toBuffer: async () => {
+              throw new Error('libheif not available in this build');
+            },
+          }),
+        }),
+      })) as unknown as typeof sharp
+    );
+
+    const heicFallbackRes = await runApi(
+      '/api/recruiter/applications/[id]/files/[fileId]',
+      `https://staging.52logistics.test/api/recruiter/applications/${APP_ID}/files/${FILE_HEIC_ID}`,
+      recruiterUser,
+      (req) =>
+        getRecruiterAppFile(req, {
+          params: Promise.resolve({ id: APP_ID, fileId: FILE_HEIC_ID }),
+        })
+    );
+    assert.equal(heicFallbackRes.status, 200);
+    assert.equal(heicFallbackRes.headers.get('content-type'), 'image/heic');
+    assert.equal(heicFallbackRes.headers.get('cache-control'), 'no-store');
+    assert.equal(
+      heicFallbackRes.headers.get('content-disposition'),
+      'attachment; filename="Driver License.heic"'
+    );
+    assert.deepEqual(new Uint8Array(await heicFallbackRes.arrayBuffer()), fixtures.fakeHeicBytes);
+
+    const fallbackAudit = auditLogs[auditLogs.length - 1];
+    assert.equal(fallbackAudit?.action, 'recruiter_accessed_application_file');
+    assert.equal((fallbackAudit?.metadata as Record<string, unknown>)?.watermarked, false);
+    assert.equal(
+      (fallbackAudit?.metadata as Record<string, unknown>)?.watermarkSkippedReason,
+      'heic_unsupported'
+    );
+  } finally {
+    restore();
+  }
+});
+
+test('handbook download returns 500, logs pdf_unreadable, and never serves unwatermarked bytes if PDF watermarking fails', async () => {
   const fixtures = await createFixtures();
   const { auditLogs, restore } = installFetchMock(fixtures, { handbookCorrupt: true });
   const driverUser = { id: DRIVER_ID, email: 'driver@52logisticsinc.com' };
@@ -732,6 +872,8 @@ test('handbook download returns 500 and never serves unwatermarked bytes if PDF 
     const bodyText = await res.text();
     assert.equal(bodyText.includes('UNWATERMARKABLE_CORRUPT_PDF_MARKER'), false);
     assert.equal(auditLogs.filter((a) => a.action === 'handbook_downloaded').length, 0);
+    const failAudit = auditLogs.find((a) => a.action === 'handbook_download_failed');
+    assert.equal((failAudit?.metadata as Record<string, unknown>)?.reason, 'pdf_unreadable');
   } finally {
     restore();
   }

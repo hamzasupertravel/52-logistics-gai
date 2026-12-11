@@ -105,6 +105,22 @@ export async function GET(
   });
 
   if (!watermarked.ok || !watermarked.watermarked) {
+    const reasonCode = !watermarked.ok
+      ? watermarked.code || 'watermark_failed'
+      : 'watermark_skipped';
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'handbook_download_failed',
+      entityType: 'handbook_versions',
+      entityId: handbook.id,
+      metadata: {
+        version: handbook.version_label,
+        reason: reasonCode,
+      },
+      ip,
+    });
     return NextResponse.json(
       { error: watermarked.ok ? 'Unable to watermark handbook PDF.' : watermarked.reason },
       { status: 500, headers: { 'Cache-Control': 'no-store' } }

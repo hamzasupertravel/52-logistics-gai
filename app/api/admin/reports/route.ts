@@ -7,6 +7,8 @@ import {
   buildReportPdf,
 } from '@/lib/admin/reports';
 import { recordAuditEvent } from '@/lib/audit';
+import { buildWatermarkText, watermarkPdf } from '@/lib/security/watermark';
+import { formatExportUtcFilenameTimestamp } from '@/lib/security/watermark-text';
 
 const VALID_TYPES = new Set<AdminReportType>([
   'applications',
@@ -37,8 +39,81 @@ export async function GET(request: NextRequest) {
   }
 
   const report = await generateAdminReport(typeParam, terminalId, statusParam);
-
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const stamp = formatExportUtcFilenameTimestamp();
+
+  if (format === 'csv') {
+    const csv = buildReportCsv(report);
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'admin_report_exported',
+      entityType: 'reports',
+      entityId: typeParam,
+      metadata: {
+        format,
+        terminalId: terminalId || 'all',
+        status: statusParam || 'all',
+        rowCount: report.rows.length,
+      },
+      ip,
+    });
+    return new NextResponse(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="52logistics-${typeParam}-report-${stamp}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (format === 'pdf') {
+    const rawPdfBytes = await buildReportPdf(report);
+    const watermarkText = buildWatermarkText({
+      fullName: session.fullName || session.preferredName,
+      email: session.email,
+      userId: session.userId,
+    });
+
+    let pdfBytes: Uint8Array;
+    try {
+      pdfBytes = await watermarkPdf(rawPdfBytes, watermarkText);
+    } catch {
+      return NextResponse.json(
+        { error: 'Unable to watermark PDF report.' },
+        { status: 500, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'admin_report_exported',
+      entityType: 'reports',
+      entityId: typeParam,
+      metadata: {
+        format,
+        terminalId: terminalId || 'all',
+        status: statusParam || 'all',
+        rowCount: report.rows.length,
+        watermarked: true,
+      },
+      ip,
+    });
+
+    return new NextResponse(Buffer.from(pdfBytes), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="52logistics-${typeParam}-report-${stamp}.pdf"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
   await recordAuditEvent({
     actorId: session.userId,
     actorEmail: session.email,
@@ -54,30 +129,6 @@ export async function GET(request: NextRequest) {
     },
     ip,
   });
-
-  if (format === 'csv') {
-    const csv = buildReportCsv(report);
-    return new NextResponse(csv, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="52logistics-${typeParam}-report.csv"`,
-        'Cache-Control': 'no-store',
-      },
-    });
-  }
-
-  if (format === 'pdf') {
-    const pdfBytes = await buildReportPdf(report);
-    return new NextResponse(Buffer.from(pdfBytes), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="52logistics-${typeParam}-report.pdf"`,
-        'Cache-Control': 'no-store',
-      },
-    });
-  }
 
   return NextResponse.json({ ok: true, report });
 }

@@ -80,7 +80,7 @@ export function ProtectedWatermark({
             {TILE_COLS.map((col) => (
               <span
                 key={`${row}-${col}`}
-                className="inline-block -rotate-[30deg] font-mono text-[11px] font-medium tracking-wide text-[#0E0B1F] opacity-[0.075]"
+                className="inline-block -rotate-[30deg] font-mono text-[11px] font-medium tracking-wide text-[#0E0B1F] opacity-[0.12]"
               >
                 {watermarkLine}
               </span>

@@ -15,20 +15,27 @@ export {
   type BuildWatermarkTextInput,
 };
 
+export const watermarkAdapters = {
+  sharp,
+};
+
 export type WatermarkFileResult =
   | {
       ok: true;
       bytes: Uint8Array;
       contentType: string;
       watermarked: true;
+      outputExtension?: string;
     }
   | {
       ok: true;
       watermarked: false;
+      skippedReason?: string;
     }
   | {
       ok: false;
       reason: string;
+      code?: 'pdf_unreadable' | 'watermark_failed';
     };
 
 function assertServerRuntime() {
@@ -123,7 +130,8 @@ export async function watermarkImage(
   const escaped = escapeXml(safeText);
 
   // Respect EXIF orientation first before measuring final pixel dimensions
-  const { data: rotatedBuf, info } = await sharp(bytes)
+  const { data: rotatedBuf, info } = await watermarkAdapters
+    .sharp(bytes)
     .rotate()
     .toBuffer({ resolveWithObject: true });
 
@@ -158,7 +166,7 @@ export async function watermarkImage(
 </svg>`;
 
   const normalizedMime = mime.toLowerCase();
-  const pipeline = sharp(rotatedBuf).composite([
+  const pipeline = watermarkAdapters.sharp(rotatedBuf).composite([
     { input: Buffer.from(svgOverlay), top: 0, left: 0 },
   ]);
 
@@ -199,6 +207,31 @@ export async function watermarkFile({
       return {
         ok: false,
         reason: 'PDF document could not be watermarked.',
+        code: 'pdf_unreadable',
+      };
+    }
+  }
+
+  if (ext === 'heic' || ext === 'heif') {
+    try {
+      const convertedJpeg = await watermarkAdapters
+        .sharp(bytes)
+        .rotate()
+        .jpeg({ quality: 90 })
+        .toBuffer();
+      const watermarkedJpeg = await watermarkImage(convertedJpeg, 'image/jpeg', text);
+      return {
+        ok: true,
+        bytes: watermarkedJpeg,
+        contentType: 'image/jpeg',
+        watermarked: true,
+        outputExtension: 'jpg',
+      };
+    } catch {
+      return {
+        ok: true,
+        watermarked: false,
+        skippedReason: 'heic_unsupported',
       };
     }
   }
@@ -218,6 +251,7 @@ export async function watermarkFile({
       return {
         ok: false,
         reason: 'Image file could not be watermarked.',
+        code: 'watermark_failed',
       };
     }
   }

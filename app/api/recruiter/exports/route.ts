@@ -10,6 +10,8 @@ import {
   type HowHeardOption,
 } from '@/lib/recruiting/validation';
 import { recordAuditEvent } from '@/lib/audit';
+import { buildWatermarkText, watermarkPdf } from '@/lib/security/watermark';
+import { formatExportUtcFilenameTimestamp } from '@/lib/security/watermark-text';
 
 export async function GET(request: NextRequest) {
   const guard = await requireApiRole(['recruiter', 'admin'], { requireMfa: true });
@@ -134,22 +136,15 @@ export async function GET(request: NextRequest) {
   });
 
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-  await recordAuditEvent({
-    actorId: session.userId,
-    actorEmail: session.email,
-    actorRole: session.role,
-    action: 'recruiter_exported_applications',
-    entityType: 'applications',
-    metadata: {
-      format,
-      rowCount: normalizedRows.length,
-      filters: { status: statusFilter || 'all', jobId: jobId || 'all', terminalId: terminalId || 'all', q, from, to },
-      excludedVoluntaryDemographics: true,
-    },
-    ip,
-  });
-
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = formatExportUtcFilenameTimestamp();
+  const auditFilters = {
+    status: statusFilter || 'all',
+    jobId: jobId || 'all',
+    terminalId: terminalId || 'all',
+    hasSearchQuery: Boolean(q),
+    from: from || null,
+    to: to || null,
+  };
 
   if (format === 'csv') {
     const headers = [
@@ -206,6 +201,21 @@ export async function GET(request: NextRequest) {
           .join(',')
       ),
     ];
+
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'recruiter_exported_applications',
+      entityType: 'applications',
+      metadata: {
+        format,
+        rowCount: normalizedRows.length,
+        filters: auditFilters,
+        excludedVoluntaryDemographics: true,
+      },
+      ip,
+    });
 
     return new NextResponse(lines.join('\r\n'), {
       status: 200,
@@ -285,7 +295,38 @@ export async function GET(request: NextRequest) {
     y -= 14;
   }
 
-  const pdfBytes = await pdfDoc.save();
+  const rawPdfBytes = await pdfDoc.save();
+  const watermarkText = buildWatermarkText({
+    fullName: session.fullName || session.preferredName,
+    email: session.email,
+    userId: session.userId,
+  });
+
+  let pdfBytes: Uint8Array;
+  try {
+    pdfBytes = await watermarkPdf(rawPdfBytes, watermarkText);
+  } catch {
+    return NextResponse.json(
+      { error: 'Unable to watermark PDF export.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  await recordAuditEvent({
+    actorId: session.userId,
+    actorEmail: session.email,
+    actorRole: session.role,
+    action: 'recruiter_exported_applications',
+    entityType: 'applications',
+    metadata: {
+      format,
+      rowCount: normalizedRows.length,
+      filters: auditFilters,
+      excludedVoluntaryDemographics: true,
+      watermarked: true,
+    },
+    ip,
+  });
 
   return new NextResponse(Buffer.from(pdfBytes), {
     status: 200,

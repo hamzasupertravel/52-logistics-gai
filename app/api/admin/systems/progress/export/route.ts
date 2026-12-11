@@ -7,6 +7,7 @@ import {
   filterSystemsProgressRows,
   loadSystemsProgressBoardData,
 } from '@/lib/admin/systems-progress';
+import { formatExportUtcFilenameTimestamp } from '@/lib/security/watermark-text';
 
 export async function GET(request: NextRequest) {
   const guard = await requireApiRole(['admin'], { requireMfa: true });
@@ -47,6 +48,7 @@ export async function GET(request: NextRequest) {
     entityType: 'system_lesson_progress',
     entityId: 'csv_export',
     metadata: {
+      format: 'csv',
       terminalId,
       systemSlug,
       state,
@@ -56,11 +58,12 @@ export async function GET(request: NextRequest) {
     ip,
   });
 
+  const stamp = formatExportUtcFilenameTimestamp();
   return new NextResponse(csv, {
     status: 200,
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': 'attachment; filename="52logistics-systems-progress.csv"',
+      'Content-Disposition': `attachment; filename="52logistics-systems-progress-${stamp}.csv"`,
       'Cache-Control': 'no-store',
     },
   });

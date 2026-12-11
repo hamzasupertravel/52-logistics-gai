@@ -76,3 +76,15 @@ export function sanitizeDownloadFilename(
     .trim();
   return cleaned || fallback;
 }
+
+export function formatExportUtcFilenameTimestamp(now: Date = new Date()): string {
+  const date = Number.isNaN(now.getTime()) ? new Date() : now;
+  const yyyy = date.getUTCFullYear();
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(date.getUTCDate()).padStart(2, '0');
+  const hh = String(date.getUTCHours()).padStart(2, '0');
+  const min = String(date.getUTCMinutes()).padStart(2, '0');
+  const sec = String(date.getUTCSeconds()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}T${hh}-${min}-${sec}Z`;
+}
+

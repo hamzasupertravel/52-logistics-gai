@@ -83,14 +83,28 @@ export async function GET(
     text: watermarkText,
   });
 
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+
   if (!result.ok) {
+    const reasonCode = result.code || 'watermark_failed';
+    await recordAuditEvent({
+      actorId: session.userId,
+      actorEmail: session.email,
+      actorRole: session.role,
+      action: 'announcement_attachment_download_failed',
+      entityType: 'announcements',
+      entityId: announcement.id,
+      metadata: {
+        reason: reasonCode,
+      },
+      ip,
+    });
     return NextResponse.json(
       { error: result.reason },
       { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   await recordAuditEvent({
     actorId: session.userId,
     actorEmail: session.email,
@@ -100,6 +114,9 @@ export async function GET(
     entityId: announcement.id,
     metadata: {
       watermarked: result.watermarked,
+      ...(!result.watermarked && result.skippedReason
+        ? { watermarkSkippedReason: result.skippedReason }
+        : {}),
     },
     ip,
   });
@@ -108,12 +125,13 @@ export async function GET(
   const contentType = result.watermarked
     ? result.contentType
     : blob.type || FALLBACK_CONTENT_TYPES[safeExt] || 'application/octet-stream';
+  const outExt = result.watermarked && result.outputExtension ? result.outputExtension : safeExt;
 
   return new NextResponse(Buffer.from(outBytes), {
     status: 200,
     headers: {
       'Content-Type': contentType,
-      'Content-Disposition': `attachment; filename="52logistics-announcement-${id.slice(0, 8)}.${safeExt}"`,
+      'Content-Disposition': `attachment; filename="52logistics-announcement-${id.slice(0, 8)}.${outExt}"`,
       'Cache-Control': 'no-store',
     },
   });

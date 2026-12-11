@@ -470,7 +470,10 @@ export function RecruiterDetailWorkspace({
     try {
       const res = await fetch(`/api/recruiter/applications/${application.id}/files/${fileId}`);
       if (!res.ok) {
-        let errMessage = 'Unable to download application file.';
+        let errMessage =
+          res.status === 422
+            ? 'This PDF is password-protected or damaged and cannot be opened safely. Ask the applicant to upload a new copy.'
+            : 'Unable to download application file.';
         try {
           const data = await res.json();
           if (data?.error) errMessage = data.error;
@@ -1000,7 +1003,14 @@ export function RecruiterDetailWorkspace({
                 );
               })}
             </div>
-            {fileErr && <p className="text-xs text-[#B91C1C]">{fileErr}</p>}
+            {fileErr && (
+              <p
+                role="alert"
+                className="border border-[#B91C1C]/40 bg-[#FEE2E2] px-3 py-2 text-xs font-medium text-[#7F1D1D]"
+              >
+                {fileErr}
+              </p>
+            )}
             {files.length === 0 ? (
               <p className="text-xs text-[#5C586E]">No files uploaded with this application.</p>
             ) : (
