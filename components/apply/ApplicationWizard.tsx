@@ -46,6 +46,7 @@ import {
   resolveUploadMimeType,
   START_AVAILABILITY,
   SUBMIT_APPLICATION_SCHEMA,
+  toTypedUploadFile,
   type ApplicantUploadableFileKind,
   type ApplicationFileKind,
   type ApplicationFormPayload,
@@ -494,11 +495,12 @@ export function ApplicationWizard({
       }
 
       // 2. Upload file bytes directly to private Supabase bucket
+      const uploadBody = toTypedUploadFile(file, mimeType);
       const supabase = createSupabaseBrowserPublicClient();
       if (supabase && urlData.uploadToken) {
         const { error: uploadErr } = await supabase.storage
           .from('applicant-files')
-          .uploadToSignedUrl(urlData.storagePath, urlData.uploadToken, file);
+          .uploadToSignedUrl(urlData.storagePath, urlData.uploadToken, uploadBody);
         if (uploadErr) {
           setBannerError(uploadErr.message || 'Direct file upload failed.');
           return;
@@ -507,7 +509,7 @@ export function ApplicationWizard({
         const putRes = await fetch(urlData.signedUrl, {
           method: 'PUT',
           headers: { 'Content-Type': mimeType },
-          body: file,
+          body: uploadBody,
         });
         if (!putRes.ok) {
           setBannerError('File storage upload failed. Try again.');

@@ -591,6 +591,10 @@ export function resolveUploadMimeType(file: { name: string; type: string }): str
   return declared;
 }
 
+export function toTypedUploadFile(file: File, mimeType: string): File {
+  return new File([file], file.name, { type: mimeType });
+}
+
 export const MAX_APPLICATION_FILE_BYTES = 15 * 1024 * 1024;
 export const MAX_RESUME_FILE_BYTES = 10 * 1024 * 1024;
 

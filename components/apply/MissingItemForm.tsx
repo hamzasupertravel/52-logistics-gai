@@ -23,6 +23,7 @@ import {
   MAX_APPLICATION_FILE_BYTES,
   MAX_RESUME_FILE_BYTES,
   resolveUploadMimeType,
+  toTypedUploadFile,
   type ApplicantUploadableFileKind,
 } from '@/lib/recruiting/validation';
 
@@ -138,11 +139,12 @@ export function MissingItemForm({
         return;
       }
 
+      const uploadBody = toTypedUploadFile(file, mimeType);
       const supabase = createSupabaseBrowserPublicClient();
       if (supabase && urlData.uploadToken) {
         const { error: uploadErr } = await supabase.storage
           .from('applicant-files')
-          .uploadToSignedUrl(urlData.storagePath, urlData.uploadToken, file);
+          .uploadToSignedUrl(urlData.storagePath, urlData.uploadToken, uploadBody);
         if (uploadErr) {
           setError(uploadErr.message || 'File upload failed.');
           return;
@@ -151,7 +153,7 @@ export function MissingItemForm({
         const putRes = await fetch(urlData.signedUrl, {
           method: 'PUT',
           headers: { 'Content-Type': mimeType },
-          body: file,
+          body: uploadBody,
         });
         if (!putRes.ok) {
           setError('File storage upload failed.');

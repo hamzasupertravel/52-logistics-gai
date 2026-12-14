@@ -13,7 +13,9 @@ import {
   sanitizeCsvCell,
   SAVE_APPLICATION_SCHEMA,
   SUBMIT_APPLICATION_SCHEMA,
+  toTypedUploadFile,
 } from './validation';
+import { verifyUploadedFileSignature } from './files';
 import {
   APPLICATION_STATUSES,
   MANAGEMENT_ONLY_STATUSES,
@@ -363,5 +365,80 @@ test('recruiter cannot set management-only statuses without authorized_managemen
       ).allowed,
       true
     );
+  }
+});
+
+test('toTypedUploadFile wraps application/octet-stream HEIC file as image/heic and server rejects disguised .exe', async () => {
+  // Minimal MZ/PE header resembling a Windows .exe renamed to IMG_1.HEIC
+  const exeBytes = new Uint8Array(128);
+  exeBytes.set([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff]);
+  // PE signature offset at 0x3c -> 0x40
+  exeBytes[0x3c] = 0x40;
+  exeBytes.set([0x50, 0x45, 0x00, 0x00], 0x40);
+
+  const browserFile = new File([exeBytes], 'IMG_1.HEIC', { type: 'application/octet-stream' });
+  const mimeType = resolveUploadMimeType(browserFile);
+  assert.equal(mimeType, 'image/heic');
+
+  const uploadBody = toTypedUploadFile(browserFile, mimeType);
+  assert.ok(uploadBody instanceof File);
+  assert.equal(uploadBody.name, 'IMG_1.HEIC');
+  assert.equal(uploadBody.type, 'image/heic');
+  assert.deepEqual(new Uint8Array(await uploadBody.arrayBuffer()), exeBytes);
+
+  const storagePath = 'applications/app-1/fake-exe.heic';
+  const deletedPaths: string[] = [];
+  const origFetch = globalThis.fetch;
+  const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const prevPub = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  const prevSecret = process.env.SUPABASE_SECRET_KEY;
+
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://projref.supabase.co';
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_1234567890abcdef';
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_test_key_1234567890';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(urlStr);
+    const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+
+    if (url.pathname === `/storage/v1/object/applicant-files/${storagePath}` && method === 'GET') {
+      return new Response(Buffer.from(exeBytes), {
+        status: 200,
+        headers: { 'Content-Type': 'image/heic' },
+      });
+    }
+    if (url.pathname === '/storage/v1/object/applicant-files' && method === 'DELETE') {
+      const body = init?.body ? (JSON.parse(String(init.body)) as { prefixes?: string[] }) : {};
+      if (Array.isArray(body.prefixes)) {
+        deletedPaths.push(...body.prefixes);
+      }
+      return new Response(JSON.stringify([{ name: storagePath }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${url.toString()}`);
+  }) as typeof fetch;
+
+  try {
+    const verification = await verifyUploadedFileSignature({
+      storagePath,
+      declaredMimeType: mimeType,
+      fileKind: 'cdl_front',
+    });
+    assert.equal(verification.ok, false);
+    if (!verification.ok) {
+      assert.match(verification.error, /signature verification failed/i);
+    }
+    assert.deepEqual(deletedPaths, [storagePath]);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl;
+    if (prevPub === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    else process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = prevPub;
+    if (prevSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevSecret;
   }
 });
