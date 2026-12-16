@@ -50,9 +50,12 @@ async function runRequestResumeLink(params: {
   matchedApp?: MockAppRecord | null;
   denyIpLimit?: boolean;
   denyEmailLimit?: boolean;
+  failTokenInsert?: boolean;
 }) {
   const tokenUpdates: Record<string, unknown>[] = [];
+  const tokenUpdateUrls: string[] = [];
   const tokenInserts: Record<string, unknown>[] = [];
+  const tokenOpOrder: Array<'insert' | 'revoke'> = [];
   const auditInserts: Record<string, unknown>[] = [];
   const notificationInserts: Record<string, unknown>[] = [];
   const rateLimitKeys: string[] = [];
@@ -87,6 +90,8 @@ async function runRequestResumeLink(params: {
 
     if (url.pathname === '/rest/v1/resume_tokens' && method === 'PATCH') {
       const reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      tokenOpOrder.push('revoke');
+      tokenUpdateUrls.push(url.search);
       tokenUpdates.push(reqBody);
       return new Response(JSON.stringify([]), {
         status: 200,
@@ -106,7 +111,17 @@ async function runRequestResumeLink(params: {
 
     if (url.pathname === '/rest/v1/resume_tokens' && method === 'POST') {
       const reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      tokenOpOrder.push('insert');
       tokenInserts.push(reqBody);
+      if (params.failTokenInsert) {
+        return new Response(
+          JSON.stringify({ code: '23505', message: 'insert failed' }),
+          {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
       return new Response(JSON.stringify({ id: '99999999-9999-4999-8999-999999999999' }), {
         status: 201,
         headers: { 'Content-Type': 'application/json' },
@@ -172,7 +187,9 @@ async function runRequestResumeLink(params: {
     return {
       response,
       tokenUpdates,
+      tokenUpdateUrls,
       tokenInserts,
+      tokenOpOrder,
       auditInserts,
       notificationInserts,
       rateLimitKeys,
@@ -240,12 +257,16 @@ test('POST /request-resume-link returns identical generic 200 answer for match, 
   assert.equal('resumeUrl' in matchedJson, false);
   assert.equal('resumeToken' in matchedJson, false);
 
-  // Matched flow revokes previous unused tokens, inserts new hashed token, logs safe deferred notification, and audits by entityId
+  // Matched flow inserts new hashed token first, then revokes older unused tokens (excluding new token), logs safe deferred notification, and audits by entityId
+  assert.deepEqual(matched.tokenOpOrder, ['insert', 'revoke']);
   assert.equal(matched.tokenUpdates.length, 1);
   assert.ok(typeof matched.tokenUpdates[0].revoked_at === 'string');
   assert.equal(matched.tokenInserts.length, 1);
   assert.equal(matched.tokenInserts[0].application_id, matchedAppId);
   assert.equal(matched.tokenInserts[0].purpose, 'resume');
+  assert.ok(
+    matched.tokenUpdateUrls[0].includes(`token_hash=neq.${String(matched.tokenInserts[0].token_hash)}`)
+  );
   assert.equal(matched.notificationInserts.length, 1);
   assert.equal(matched.notificationInserts[0].event_key, 'incomplete_application');
   assert.equal(matched.auditInserts.length, 1);
@@ -289,4 +310,47 @@ test('POST /request-resume-link enforces 429 for both IP (5/hr) and email (3/hr)
   assert.equal(emailLimited.response.status, 429);
   assert.ok(emailLimited.rateLimitKeys.some((k) => k.startsWith('resume_req_ip:')));
   assert.ok(emailLimited.rateLimitKeys.some((k) => k.startsWith('resume_req_email:')));
+});
+
+test('POST /request-resume-link returns generic 200 without revoking older tokens or logging PII when token insert fails', async () => {
+  const expectedMsg =
+    'If we found a saved application matching those details, we sent a private resume link to that email address.';
+  const matchedAppId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const loggedErrors: unknown[][] = [];
+  const origConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    loggedErrors.push(args);
+  };
+
+  try {
+    const failed = await runRequestResumeLink({
+      body: { email: 'driver@example.com', referenceNumber: '52L-2026-FAIL' },
+      matchedApp: {
+        id: matchedAppId,
+        reference_number: '52L-2026-FAIL',
+        email: 'driver@example.com',
+        status: 'incomplete',
+        answers: { legalName: 'Alex Driver' },
+      },
+      failTokenInsert: true,
+    });
+
+    assert.equal(failed.response.status, 200);
+    const json = await failed.response.json();
+    assert.deepEqual(json, { ok: true, message: expectedMsg });
+    assert.deepEqual(failed.tokenOpOrder, ['insert']);
+    assert.equal(failed.tokenUpdates.length, 0);
+    assert.equal(failed.notificationInserts.length, 0);
+    assert.equal(failed.auditInserts.length, 0);
+
+    assert.equal(loggedErrors.length, 1);
+    const serializedLog = JSON.stringify(loggedErrors[0]).toLowerCase();
+    assert.ok(serializedLog.includes(matchedAppId));
+    assert.equal(serializedLog.includes('driver@example.com'), false);
+    assert.equal(serializedLog.includes('52l-2026-fail'), false);
+    assert.equal(serializedLog.includes(String(failed.tokenInserts[0].token_hash).toLowerCase()), false);
+    assert.equal(serializedLog.includes('/apply/resume/'), false);
+  } finally {
+    console.error = origConsoleError;
+  }
 });

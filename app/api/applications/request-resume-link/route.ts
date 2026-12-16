@@ -113,14 +113,6 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const nowIso = new Date().toISOString();
-    await admin
-      .from('resume_tokens')
-      .update({ revoked_at: nowIso })
-      .eq('application_id', matchedApp.id)
-      .eq('purpose', 'resume')
-      .is('revoked_at', null);
-
     const { data: retentionRow } = await admin
       .from('settings')
       .select('value')
@@ -143,11 +135,24 @@ export async function POST(request: NextRequest) {
     });
 
     if (tokenErr) {
-      return NextResponse.json(
-        { error: 'Unable to process resume link request right now.' },
-        { status: 500 }
-      );
+      console.error('[request-resume-link] failed to create resume token', {
+        applicationId: matchedApp.id,
+        code: tokenErr.code ?? null,
+      });
+      return NextResponse.json({
+        ok: true,
+        message: GENERIC_SUCCESS_MESSAGE,
+      });
     }
+
+    const nowIso = new Date().toISOString();
+    await admin
+      .from('resume_tokens')
+      .update({ revoked_at: nowIso })
+      .eq('application_id', matchedApp.id)
+      .eq('purpose', 'resume')
+      .is('revoked_at', null)
+      .neq('token_hash', tokenHash);
 
     const siteUrl = getRequestSiteUrl(request);
     const resumeUrl = `${siteUrl}/apply/resume/${rawToken}`;
