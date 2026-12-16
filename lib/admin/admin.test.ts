@@ -284,4 +284,32 @@ test('admin schemas enforce valid inputs including Terminals and Social Link ver
     value: { enabled: true, reason: 'Owner approved CDL front/back uploads.' },
   });
   assert.equal(validCdlSetting.success, true);
+
+  const validMinDoubles = adminSettingsUpdateSchema.safeParse({
+    key: 'min_doubles_triples_years',
+    verified: true,
+    value: { years: 2, reason: 'Minimum 2 years doubles/triples experience.' },
+  });
+  assert.equal(validMinDoubles.success, true);
+
+  const validMinDoublesZero = adminSettingsUpdateSchema.safeParse({
+    key: 'min_doubles_triples_years',
+    verified: true,
+    value: { years: 0 },
+  });
+  assert.equal(validMinDoublesZero.success, true);
+
+  const invalidMinDoublesNegative = adminSettingsUpdateSchema.safeParse({
+    key: 'min_doubles_triples_years',
+    verified: true,
+    value: { years: -1 },
+  });
+  assert.equal(invalidMinDoublesNegative.success, false);
+
+  const invalidMinDoublesTooHigh = adminSettingsUpdateSchema.safeParse({
+    key: 'min_doubles_triples_years',
+    verified: true,
+    value: { years: 21 },
+  });
+  assert.equal(invalidMinDoublesTooHigh.success, false);
 });

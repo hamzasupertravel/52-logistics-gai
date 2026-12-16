@@ -257,7 +257,7 @@ export function TerminalsManagerClient({
               required
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="e.g. Terminal 170"
+              placeholder="e.g. Terminal 170 — Harrisburg"
               className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-sm"
             />
           </div>

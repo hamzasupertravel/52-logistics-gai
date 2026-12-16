@@ -74,7 +74,7 @@ export function buildOrganizationJsonLd(
       : [
           {
             '@type': 'Place',
-            name: 'Terminal 170',
+            name: 'Terminal 170 — Harrisburg',
             address: {
               '@type': 'PostalAddress',
               addressLocality: 'Lewisberry',
@@ -84,7 +84,7 @@ export function buildOrganizationJsonLd(
           },
           {
             '@type': 'Place',
-            name: 'Terminal 176',
+            name: 'Terminal 176 — East Harrisburg',
             address: {
               '@type': 'PostalAddress',
               addressLocality: 'Middletown',
@@ -100,7 +100,7 @@ export function buildOrganizationJsonLd(
     name: '52 Logistics, Inc.',
     url: siteUrl,
     description:
-      '52 Logistics, Inc. is an independent contracted service provider operating Linehaul URR, Hybrid and P&D URR, and Flex driving operations from Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA).',
+      '52 Logistics, Inc. is an independent contracted service provider operating Linehaul URR, Hybrid and P&D URR, and Flex driving operations from Terminal 170 — Harrisburg (Lewisberry, PA) and Terminal 176 — East Harrisburg (Middletown, PA).',
     email: settings.contacts.office,
     contactPoint: [
       {

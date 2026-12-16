@@ -10,11 +10,15 @@ import {
   assertNoProhibitedPayloadKeys,
   BASE_APPLICATION_ANSWERS_SCHEMA,
   DEFAULT_APPLICATION_CERTIFICATION_TEXT,
+  deriveLegacyExperienceFields,
   evaluateQualificationFlags,
   FLEX_JOB_SLUG,
   SUBMIT_APPLICATION_SCHEMA,
 } from '@/lib/recruiting/validation';
-import { checkApplicationRequiredDocuments } from '@/lib/recruiting/config';
+import {
+  checkApplicationRequiredDocuments,
+  getMinDoublesTriplesYears,
+} from '@/lib/recruiting/config';
 import { generateApplicationReference } from '@/lib/recruiting/files';
 
 export async function POST(request: NextRequest) {
@@ -133,7 +137,8 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
-    const qualificationFlags = evaluateQualificationFlags(data);
+    const minDoublesTriplesYears = await getMinDoublesTriplesYears(admin);
+    const derivedLegacy = deriveLegacyExperienceFields(data);
 
     let resolvedTerminalId: string | null = jobRow.terminal_id ?? null;
     if (isFlexApplication && data.flexPreferredTerminal) {
@@ -187,9 +192,13 @@ export async function POST(request: NextRequest) {
 
     const normalizedAnswers = {
       ...data,
+      ...derivedLegacy,
       isFlex: isFlexApplication,
       fedexIdNumber: cleanFedexIdNumber ?? '',
     };
+    const qualificationFlags = evaluateQualificationFlags(normalizedAnswers, new Date(), {
+      minDoublesTriplesYears,
+    });
     const jobTitleSnapshot = `${jobRow.title} (${jobRow.days_schedule} · ${jobRow.hours_schedule})`;
     const nowIso = new Date().toISOString();
     const ipHash = crypto.createHash('sha256').update(ip).digest('hex').slice(0, 16);

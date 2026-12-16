@@ -209,6 +209,7 @@ test('missing-item completion restores the earlier status from status_history wh
     await runMissingCompletion({
       currentStatus: 'additional_info_required',
       latestAdditionalInfoTransition: { from_status: 'incomplete' },
+      uploadedFileKinds: ['resume', 'cdl_front', 'cdl_back', 'dot_medical_card'],
     });
 
   assert.equal(response.status, 200);
@@ -232,6 +233,7 @@ test('missing-item completion falls back to ready_for_review when no prior trans
     await runMissingCompletion({
       currentStatus: 'additional_info_required',
       latestAdditionalInfoTransition: null,
+      uploadedFileKinds: ['resume', 'cdl_front', 'cdl_back', 'dot_medical_card'],
     });
 
   assert.equal(response.status, 200);
@@ -246,6 +248,7 @@ test('missing-item completion leaves status unchanged and writes no status_histo
   const { response, statusHistoryQueried, applicationUpdates, statusHistoryInserts, tokenRevocations } =
     await runMissingCompletion({
       currentStatus: 'candidate_completing_fadv',
+      uploadedFileKinds: ['resume', 'cdl_front', 'cdl_back', 'dot_medical_card'],
     });
 
   assert.equal(response.status, 200);
@@ -268,7 +271,7 @@ test('missing-item completion refuses with 400 and leaves status, answers, and t
       latestAdditionalInfoTransition: { from_status: 'ready_for_review' },
       cdlUploadEnabled: true,
       dotMedicalUploadEnabled: true,
-      uploadedFileKinds: ['cdl_front', 'dot_medical_card'],
+      uploadedFileKinds: ['resume', 'cdl_front', 'dot_medical_card'],
     });
 
   assert.equal(response.status, 400);
@@ -283,14 +286,14 @@ test('missing-item completion refuses with 400 and leaves status, answers, and t
   assert.equal(tokenRevocations.length, 0);
 });
 
-test('missing-item completion succeeds when all enabled required documents are present', async () => {
+test('missing-item completion succeeds when all 4 required documents are present', async () => {
   const { response, applicationUpdates, statusHistoryInserts, tokenRevocations } =
     await runMissingCompletion({
       currentStatus: 'additional_info_required',
       latestAdditionalInfoTransition: { from_status: 'ready_for_review' },
       cdlUploadEnabled: true,
       dotMedicalUploadEnabled: true,
-      uploadedFileKinds: ['cdl_front', 'cdl_back', 'dot_medical_card'],
+      uploadedFileKinds: ['resume', 'cdl_front', 'cdl_back', 'dot_medical_card'],
     });
 
   assert.equal(response.status, 200);
@@ -302,19 +305,20 @@ test('missing-item completion succeeds when all enabled required documents are p
   assert.equal(tokenRevocations.length, 1);
 });
 
-test('missing-item completion succeeds when an uploaded document is absent because its matching setting is off', async () => {
+test('missing-item completion still blocks when resume or CDL/DOT are missing even if legacy upload flags are false', async () => {
   const { response, applicationUpdates, tokenRevocations } = await runMissingCompletion({
     currentStatus: 'additional_info_required',
     latestAdditionalInfoTransition: { from_status: 'incomplete' },
     cdlUploadEnabled: false,
-    dotMedicalUploadEnabled: true,
-    uploadedFileKinds: ['dot_medical_card'],
+    dotMedicalUploadEnabled: false,
+    uploadedFileKinds: ['cdl_front', 'cdl_back', 'dot_medical_card'],
   });
 
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 400);
   const body = await response.json();
-  assert.equal(body.ok, true);
-  assert.equal(applicationUpdates[0].status, 'incomplete');
-  assert.equal(tokenRevocations.length, 1);
+  assert.equal(body.field, 'resume');
+  assert.deepEqual(body.missingDocuments, ['Resume']);
+  assert.equal(applicationUpdates.length, 0);
+  assert.equal(tokenRevocations.length, 0);
 });
 

@@ -239,10 +239,7 @@ export function CareersDispatchBoard({
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           {filteredJobs.map((job, idx) => {
             const terminal = getJobTerminal(job);
-            const activeNamesLabel =
-              activeTerminals.length > 0
-                ? activeTerminals.map((t) => t.name).join(' & ')
-                : 'Flex Coverage Pool';
+            const activeNamesLabel = 'No Assigned Terminal · Driver Portal Shifts';
             const terminalHeader = terminal
               ? `${terminal.name} · ${terminal.city}, ${terminal.state}`
               : activeNamesLabel;
@@ -381,11 +378,7 @@ export function CareersDispatchBoard({
                 <div className="flex flex-col items-start gap-3 border-t border-[#DDD9CF] bg-[#F7F6F2]/50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                   <span className="text-xs text-[#5C586E]">
                     {job.slug === 'flex-driver-program'
-                      ? `Availability 1–7 days · ${
-                          activeTerminals.length > 0
-                            ? activeTerminals.map((t) => t.name).join(' or ')
-                            : 'Active Terminals'
-                        }`
+                      ? 'No assigned terminal or fixed commitment · Shifts posted in Driver Portal once approved'
                       : 'Choice carries into application and can be changed'}
                   </span>
                   <MagneticButton>
@@ -422,16 +415,12 @@ export function CareersDispatchBoard({
                 </span>
               )}
               <span className="font-mono text-xs text-[#A9A5BA]">
-                {activeTerminals.length > 0
-                  ? `${activeTerminals.map((t) => t.name).join(' · ')}${
-                      activeTerminals.length >= 2 ? ' · Either' : ''
-                    }`
-                  : 'No active terminals'}
+                No Assigned Terminal · Shifts Posted in Driver Portal Once Approved
               </span>
             </div>
 
             <h2 className="font-display-italic text-2xl uppercase tracking-tight text-[#F7F6F2] sm:text-3xl">
-              Need 1–7 Day Coverage Flexibility?
+              Your Schedule. Your Choice. Your Commitment.
             </h2>
 
             {flexVisibility.show ? (

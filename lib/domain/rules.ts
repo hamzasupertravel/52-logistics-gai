@@ -13,6 +13,7 @@ export const APPLICATION_STATUSES = [
   'new',
   'ready_for_review',
   'ready_to_invite_fadv',
+  'fadv_package_prepared',
   'fadv_invitation_sent',
   'candidate_completing_fadv',
   'screening_complete_management_review',
@@ -32,6 +33,7 @@ export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
   new: 'Application Submitted',
   ready_for_review: 'Recruiter Review',
   ready_to_invite_fadv: 'Qualified for First Advantage',
+  fadv_package_prepared: 'First Advantage Document Package Prepared',
   fadv_invitation_sent: 'First Advantage Initiated',
   candidate_completing_fadv: 'First Advantage In Progress',
   screening_complete_management_review: 'First Advantage Completed / FedEx Approval Confirmed',
@@ -60,6 +62,7 @@ export function isManagementOnlyStatus(status: ApplicationStatus): boolean {
 
 export const FADV_PACKAGE_ALLOWED_STATUSES = [
   'ready_to_invite_fadv',
+  'fadv_package_prepared',
   'fadv_invitation_sent',
   'candidate_completing_fadv',
   'screening_complete_management_review',
@@ -76,6 +79,7 @@ export const APPLICATION_STATUS_BADGE_CLASSES: Record<ApplicationStatus, string>
   new: 'border-[#200C78]/30 bg-[#EEF2FF] text-[#200C78]',
   ready_for_review: 'border-[#200C78]/40 bg-[#E0E7FF] text-[#200C78]',
   ready_to_invite_fadv: 'border-[#0369A1]/40 bg-[#E0F2FE] text-[#075985]',
+  fadv_package_prepared: 'border-[#0284C7]/45 bg-[#E8F4FD] text-[#0369A1]',
   fadv_invitation_sent: 'border-[#0284C7]/40 bg-[#F0F9FF] text-[#0369A1]',
   candidate_completing_fadv: 'border-[#B45309]/40 bg-[#FEF3C7] text-[#92400E]',
   screening_complete_management_review: 'border-[#7C3AED]/40 bg-[#F3E8FF] text-[#5B21B6]',
@@ -193,6 +197,17 @@ export function canTransitionApplicationStatus(
   }
   if (fromStatus === toStatus) {
     return { allowed: true };
+  }
+  if (
+    fromStatus === 'ready_to_invite_fadv' &&
+    toStatus === 'fadv_invitation_sent' &&
+    !canMakeHiringDecision(profile, now)
+  ) {
+    return {
+      allowed: false,
+      reason:
+        'Prepare the First Advantage document package before advancing to First Advantage Initiated, or have authorized management record the transition with a reason.',
+    };
   }
   if (isManagementOnlyStatus(toStatus) && !canMakeHiringDecision(profile, now)) {
     return {

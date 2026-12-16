@@ -61,7 +61,7 @@ export interface PublicSiteSettings {
 }
 
 export const VERBATIM_FLEX_COPY =
-  'Already have a job, family responsibilities or simply need extra income? Email your weekly availability for one to seven days. We operate seven days per week. If we need coverage or have extra work, we may offer an assignment at $300 per day worked. There is no obligation to accept. Once you accept, report on time and complete the assignment safely and professionally. An active FedEx ID and applicable company/terminal authorization are required before working; otherwise complete First Advantage and FedEx approval. Work is not guaranteed.';
+  'Flex Driver Program — Your Schedule. Your Choice. Your Commitment. Flex drivers are not assigned to a terminal, recurring schedule, or fixed weekly commitment. Once approved, shifts will be posted in the Driver Portal so you can choose individual assignments at $300 per day worked when accepted and completed. There is no obligation to accept. Once you accept, report on time and complete the assignment safely and professionally. An active FedEx ID and applicable company/terminal authorization are required before working; otherwise complete First Advantage and FedEx approval. Work is not guaranteed.';
 
 export function shouldShowJobCompensation(
   job: Pick<PublicJob, 'details_owner_approved' | 'pay_summary'>,

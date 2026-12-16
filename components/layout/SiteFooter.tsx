@@ -37,7 +37,7 @@ const DEFAULT_FOOTER_TERMINALS: Array<{
 }> = [
   {
     code: '170',
-    name: 'Terminal 170',
+    name: 'Terminal 170 — Harrisburg',
     street: '510 Industrial Dr.',
     city: 'Lewisberry',
     state: 'PA',
@@ -49,12 +49,12 @@ const DEFAULT_FOOTER_TERMINALS: Array<{
   },
   {
     code: '176',
-    name: 'Terminal 176',
+    name: 'Terminal 176 — East Harrisburg',
     street: '111 Fulling Mill Rd.',
     city: 'Middletown',
     state: 'PA',
     zip: '17057',
-    operation_types: 'Hybrid and P&D URR',
+    operation_types: 'Hybrid URR and P&D URR',
     is_active: true,
     address_verified: false,
     map_pin_enabled: false,

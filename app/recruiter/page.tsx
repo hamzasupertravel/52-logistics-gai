@@ -149,10 +149,10 @@ export default async function RecruiterDashboardPage() {
         <DatabaseQueryErrorAlert title="Unable to load recruiter dashboard" message={queryError} />
       ) : (
         <>
-          {/* 14 Pipeline Status Counts */}
+          {/* 15 Pipeline Status Counts */}
           <section aria-label="Pipeline stage summary">
             <h2 className="mb-3 text-xs font-bold uppercase tracking-widest text-[#5C586E]">
-              14-Stage Recruiting Pipeline Counts
+              15-Stage Recruiting Pipeline Counts
             </h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
               {APPLICATION_STATUSES.map((st) => (

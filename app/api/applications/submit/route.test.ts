@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NextRequest } from 'next/server';
-import { EMPTY_APPLICATION_FORM, type ApplicationFormPayload } from '@/lib/recruiting/validation';
+import {
+  EMPTY_APPLICATION_FORM,
+  EXPERIENCE_NOT_MET_FLAG_LABEL,
+  type ApplicationFormPayload,
+} from '@/lib/recruiting/validation';
 import { POST } from './route';
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void> | void) {
@@ -54,10 +58,11 @@ function buildValidSubmitAnswers(): ApplicationFormPayload {
     cdlState: 'PA',
     cdlExpiration: '08/2028',
     endorsements: ['Doubles/Triples (T)'],
-    commercialDrivingYears: '4',
-    tractorTrailer2of3: 'yes' as const,
-    tractorTrailer5of10: 'yes' as const,
-    tractorTrailerMonths: '48',
+    totalTractorTrailerYears: '4',
+    tractorTrailerYearsLast3: '2.5',
+    tractorTrailerYearsLast10: '4',
+    doublesTriplesYears: '2',
+    doublesTriplesEndorsement: 'yes' as const,
     scheduleAvailability: 'Available Sun-Thu 9:30 AM until finished',
     startAvailability: 'two_weeks' as const,
     meetJobFunctions: 'yes' as const,
@@ -78,8 +83,17 @@ function buildValidSubmitAnswers(): ApplicationFormPayload {
 async function runSubmit(params: {
   cdlUploadEnabled: boolean;
   dotMedicalUploadEnabled: boolean;
+  minDoublesTriplesYears?: number;
   uploadedFileKinds: string[];
   answersOverride?: Partial<ApplicationFormPayload>;
+  jobOverride?: {
+    slug: string;
+    title: string;
+    days_schedule: string;
+    hours_schedule: string;
+    terminal_id: string | null;
+    terminals: { id: string; is_active: boolean } | null;
+  };
 }) {
   const applicationId = '22222222-2222-4222-8222-222222222222';
   const jobId = '55555555-5555-4555-8555-555555555555';
@@ -100,13 +114,19 @@ async function runSubmit(params: {
       return new Response(
         JSON.stringify({
           id: jobId,
-          slug: 't170-linehaul-sun-thu',
-          title: 'Terminal 170 Linehaul URR',
-          days_schedule: 'Sunday-Thursday',
-          hours_schedule: '9:30 AM until finished',
+          slug: params.jobOverride?.slug ?? 't170-linehaul-sun-thu',
+          title: params.jobOverride?.title ?? 'Terminal 170 — Harrisburg Linehaul URR',
+          days_schedule: params.jobOverride?.days_schedule ?? 'Sunday-Thursday',
+          hours_schedule: params.jobOverride?.hours_schedule ?? '9:30 AM until finished',
           status: 'published',
-          terminal_id: '66666666-6666-4666-8666-666666666666',
-          terminals: { id: '66666666-6666-4666-8666-666666666666', is_active: true },
+          terminal_id:
+            params.jobOverride !== undefined
+              ? params.jobOverride.terminal_id
+              : '66666666-6666-4666-8666-666666666666',
+          terminals:
+            params.jobOverride !== undefined
+              ? params.jobOverride.terminals
+              : { id: '66666666-6666-4666-8666-666666666666', is_active: true },
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
@@ -137,6 +157,14 @@ async function runSubmit(params: {
 
     if (url.pathname === '/rest/v1/settings' && method === 'GET') {
       const keyFilter = url.searchParams.get('key') || '';
+      if (keyFilter.includes('min_doubles_triples_years')) {
+        return new Response(
+          params.minDoublesTriplesYears !== undefined
+            ? JSON.stringify({ value: { years: params.minDoublesTriplesYears } })
+            : 'null',
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
       if (keyFilter.includes('cdl_upload_enabled')) {
         return new Response(
           JSON.stringify([
@@ -249,15 +277,20 @@ test('POST /api/applications/submit blocks missing required Step 5 documents wit
   assert.match(body.error, /CDL front, CDL back, DOT medical card/);
 });
 
-test('POST /api/applications/submit succeeds when all required Step 5 documents exist and stores flags without blocking', async () => {
+test('POST /api/applications/submit succeeds when all 4 required documents exist, derives legacy fields, and stores qualification flags without blocking', async () => {
   const { response, applicationPatchBody } = await runSubmit({
     cdlUploadEnabled: true,
     dotMedicalUploadEnabled: true,
-    uploadedFileKinds: ['cdl_front', 'cdl_back', 'dot_medical_card'],
+    minDoublesTriplesYears: 3,
+    uploadedFileKinds: ['resume', 'cdl_front', 'cdl_back', 'dot_medical_card'],
     answersOverride: {
       cdlExpiration: '01/2020',
-      tractorTrailer2of3: 'no',
-      tractorTrailer5of10: 'no',
+      totalTractorTrailerYears: '3',
+      tractorTrailerYearsLast3: '1',
+      tractorTrailerYearsLast10: '3',
+      doublesTriplesYears: '1',
+      doublesTriplesEndorsement: 'no',
+      endorsements: ['Doubles/Triples (T)'],
     },
   });
 
@@ -266,25 +299,81 @@ test('POST /api/applications/submit succeeds when all required Step 5 documents 
   assert.equal(body.ok, true);
   assert.ok(applicationPatchBody);
 
+  const savedAnswers = (applicationPatchBody?.answers ?? {}) as Record<string, unknown>;
+  assert.equal(savedAnswers.tractorTrailer2of3, 'no');
+  assert.equal(savedAnswers.tractorTrailer5of10, 'no');
+  assert.equal(savedAnswers.commercialDrivingYears, '3');
+
   const flags = (applicationPatchBody?.qualification_flags ?? []) as Array<{ code: string; label: string }>;
   assert.ok(flags.some((f) => f.code === 'cdl_expiration_past'));
   assert.ok(
     flags.some(
       (f) =>
-        f.code === 'experience_requirement_not_met' &&
-        f.label === 'Does not meet the 2-in-3 or 5-in-10 tractor-trailer experience rule - human review'
+        f.code === 'experience_requirement_not_met' && f.label === EXPERIENCE_NOT_MET_FLAG_LABEL
     )
   );
+  assert.ok(flags.some((f) => f.code === 'doubles_triples_experience_below_minimum'));
+  assert.ok(flags.some((f) => f.code === 'no_doubles_triples_listed'));
+  assert.ok(flags.some((f) => f.code === 'doubles_triples_endorsement_conflict'));
 });
 
-test('POST /api/applications/submit allows submission without docs when admin upload settings are disabled', async () => {
-  const { response } = await runSubmit({
+test('POST /api/applications/submit ignores legacy upload toggles and blocks submission without all 4 documents', async () => {
+  const { response: missingAll } = await runSubmit({
     cdlUploadEnabled: false,
     dotMedicalUploadEnabled: false,
     uploadedFileKinds: [],
   });
 
+  assert.equal(missingAll.status, 400);
+  const missingAllBody = await missingAll.json();
+  assert.deepEqual(missingAllBody.missingDocuments, [
+    'Resume',
+    'CDL front',
+    'CDL back',
+    'DOT medical card',
+  ]);
+
+  const { response: missingResumeOnly } = await runSubmit({
+    cdlUploadEnabled: false,
+    dotMedicalUploadEnabled: false,
+    uploadedFileKinds: ['cdl_front', 'cdl_back', 'dot_medical_card'],
+  });
+  assert.equal(missingResumeOnly.status, 400);
+  const missingResumeBody = await missingResumeOnly.json();
+  assert.deepEqual(missingResumeBody.missingDocuments, ['Resume']);
+});
+
+test('POST /api/applications/submit accepts simplified Flex application with terminal_id = null and no schedule/terminal preferences', async () => {
+  const { response, applicationPatchBody } = await runSubmit({
+    cdlUploadEnabled: false,
+    dotMedicalUploadEnabled: false,
+    uploadedFileKinds: ['resume', 'cdl_front', 'cdl_back', 'dot_medical_card'],
+    jobOverride: {
+      slug: 'flex-driver-program',
+      title: 'Flex Driver Program',
+      days_schedule: 'Shift-Based (No Fixed Schedule)',
+      hours_schedule: 'Shifts posted in Driver Portal once approved',
+      terminal_id: null,
+      terminals: null,
+    },
+    answersOverride: {
+      jobSlug: 'flex-driver-program',
+      isFlex: true,
+      fedexIdStatus: 'active',
+      fedexIdNumber: 'FX-12345',
+      scheduleAvailability: '',
+      howHeard: 'employee_referral',
+      howHeardDetail: 'Alex Driver',
+    },
+  });
+
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.ok, true);
+  assert.equal(applicationPatchBody?.terminal_id, null);
+  assert.equal(applicationPatchBody?.is_flex, true);
+  assert.equal(applicationPatchBody?.flex_preferred_terminal, null);
+  assert.deepEqual(applicationPatchBody?.flex_days_available, []);
+  assert.equal(applicationPatchBody?.fedex_id_status, 'active');
+  assert.equal(applicationPatchBody?.fedex_id_number, 'FX-12345');
 });

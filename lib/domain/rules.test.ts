@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   APPLICATION_STATUSES,
+  APPLICATION_STATUS_BADGE_CLASSES,
   APPLICATION_STATUS_LABELS,
   MANAGEMENT_ONLY_STATUSES,
   canAccessArea,
@@ -11,6 +12,7 @@ import {
   containsProhibitedApplicationKeys,
   getHomeLabelForPath,
   getHomeRouteForRole,
+  isManagementOnlyStatus,
   isMfaRequiredForRole,
   isProfileActive,
   isSafeExternalUrl,
@@ -70,12 +72,13 @@ test('MFA is mandatory for admins and recruiters', () => {
   assert.equal(isMfaRequiredForRole('driver'), false);
 });
 
-test('SRS v4.5 defines all 14 application statuses and exact labels', () => {
-  assert.equal(APPLICATION_STATUSES.length, 14);
+test('SRS v4.6 defines all 15 application statuses and exact labels', () => {
+  assert.equal(APPLICATION_STATUSES.length, 15);
   assert.deepEqual([...APPLICATION_STATUSES], [
     'new',
     'ready_for_review',
     'ready_to_invite_fadv',
+    'fadv_package_prepared',
     'fadv_invitation_sent',
     'candidate_completing_fadv',
     'screening_complete_management_review',
@@ -92,6 +95,7 @@ test('SRS v4.5 defines all 14 application statuses and exact labels', () => {
     new: 'Application Submitted',
     ready_for_review: 'Recruiter Review',
     ready_to_invite_fadv: 'Qualified for First Advantage',
+    fadv_package_prepared: 'First Advantage Document Package Prepared',
     fadv_invitation_sent: 'First Advantage Initiated',
     candidate_completing_fadv: 'First Advantage In Progress',
     screening_complete_management_review: 'First Advantage Completed / FedEx Approval Confirmed',
@@ -104,6 +108,8 @@ test('SRS v4.5 defines all 14 application statuses and exact labels', () => {
     withdrawn: 'Application Withdrawn',
     archived: 'Archived',
   });
+  assert.ok(APPLICATION_STATUS_BADGE_CLASSES.fadv_package_prepared.includes('bg-[#E8F4FD]'));
+  assert.equal(isManagementOnlyStatus('fadv_package_prepared'), false);
   assert.deepEqual([...MANAGEMENT_ONLY_STATUSES], [
     'ready_for_hiring',
     'hired',
@@ -112,7 +118,7 @@ test('SRS v4.5 defines all 14 application statuses and exact labels', () => {
   ]);
 });
 
-test('management-only hiring decisions require authorized_management or admin across all 4 decision statuses', () => {
+test('management-only hiring decisions and FADV package skip override follow role authorization', () => {
   const recruiterWithoutDecision = {
     role: 'recruiter' as const,
     accountStatus: 'active' as const,
@@ -131,6 +137,33 @@ test('management-only hiring decisions require authorized_management or admin ac
     assert.equal(res.reason, 'Only authorized management may record this hiring decision.');
   }
 
+  // Standard recruiters cannot jump directly from ready_to_invite_fadv -> fadv_invitation_sent
+  const skipBlocked = canTransitionApplicationStatus(
+    recruiterWithoutDecision,
+    'ready_to_invite_fadv',
+    'fadv_invitation_sent'
+  );
+  assert.equal(skipBlocked.allowed, false);
+  assert.match(skipBlocked.reason || '', /Prepare the First Advantage document package/);
+
+  // Standard recruiters CAN move ready_to_invite_fadv -> fadv_package_prepared -> fadv_invitation_sent
+  assert.equal(
+    canTransitionApplicationStatus(
+      recruiterWithoutDecision,
+      'ready_to_invite_fadv',
+      'fadv_package_prepared'
+    ).allowed,
+    true
+  );
+  assert.equal(
+    canTransitionApplicationStatus(
+      recruiterWithoutDecision,
+      'fadv_package_prepared',
+      'fadv_invitation_sent'
+    ).allowed,
+    true
+  );
+
   for (const status of ['ready_for_review', 'additional_info_required', 'withdrawn', 'archived'] as const) {
     assert.equal(
       canTransitionApplicationStatus(recruiterWithoutDecision, 'new', status).allowed,
@@ -142,7 +175,7 @@ test('management-only hiring decisions require authorized_management or admin ac
   const authorizedRecruiter = { ...recruiterWithoutDecision, authorizedManagement: true };
   for (const status of APPLICATION_STATUSES) {
     assert.equal(
-      canTransitionApplicationStatus(authorizedRecruiter, 'new', status).allowed,
+      canTransitionApplicationStatus(authorizedRecruiter, 'ready_to_invite_fadv', status).allowed,
       true,
       `Expected ${status} to be allowed for authorized management`
     );
@@ -156,7 +189,7 @@ test('management-only hiring decisions require authorized_management or admin ac
   };
   for (const status of APPLICATION_STATUSES) {
     assert.equal(
-      canTransitionApplicationStatus(adminUser, 'new', status).allowed,
+      canTransitionApplicationStatus(adminUser, 'ready_to_invite_fadv', status).allowed,
       true,
       `Expected ${status} to be allowed for admin`
     );

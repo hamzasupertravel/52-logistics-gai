@@ -73,6 +73,8 @@ async function runPackagePost(params: {
   appStatus?: ApplicationStatus;
   cdlUploadEnabled?: boolean;
   dotMedicalUploadEnabled?: boolean;
+  failUpload?: boolean;
+  failSignUrl?: boolean;
   fileRows?: Array<{
     id: string;
     file_kind: string;
@@ -87,6 +89,8 @@ async function runPackagePost(params: {
   const recruiterId = '11111111-1111-4111-8111-111111111111';
 
   const auditInserts: Record<string, unknown>[] = [];
+  const applicationUpdates: Record<string, unknown>[] = [];
+  const statusHistoryInserts: Record<string, unknown>[] = [];
   const removedPackagePaths: string[] = [];
   let uploadedPackagePath: string | null = null;
   let uploadedPackageBytes: Uint8Array | null = null;
@@ -291,8 +295,32 @@ async function runPackagePost(params: {
       });
     }
 
+    if (url.pathname === '/rest/v1/applications' && method === 'PATCH') {
+      const reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      applicationUpdates.push(reqBody);
+      return new Response(JSON.stringify([{ id: applicationId, ...reqBody }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.pathname === '/rest/v1/status_history' && method === 'POST') {
+      const reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+      statusHistoryInserts.push(reqBody);
+      return new Response(JSON.stringify({ id: '66666666-6666-4666-8666-666666666666' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     // Storage: upload ZIP to fadv-packages/<applicationId>/<timestamp>.zip
     if (url.pathname.startsWith('/storage/v1/object/fadv-packages/') && method === 'POST') {
+      if (params.failUpload) {
+        return new Response(JSON.stringify({ message: 'Simulated storage upload failure' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       uploadedPackagePath = decodeURIComponent(
         url.pathname.replace('/storage/v1/object/fadv-packages/', '')
       );
@@ -316,6 +344,12 @@ async function runPackagePost(params: {
 
     // Storage: createSignedUrl
     if (url.pathname.startsWith('/storage/v1/object/sign/fadv-packages/') && method === 'POST') {
+      if (params.failSignUrl) {
+        return new Response(JSON.stringify({ message: 'Simulated signed URL failure' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       const reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
       signedUrlRequestedTtl = reqBody.expiresIn ?? null;
       return new Response(
@@ -394,6 +428,8 @@ async function runPackagePost(params: {
     return {
       response,
       auditInserts,
+      applicationUpdates,
+      statusHistoryInserts,
       removedPackagePaths,
       uploadedPackagePath,
       uploadedPackageBytes,
@@ -425,11 +461,11 @@ test('POST /fadv/package returns 409 when application status is not allowed', as
   }
 });
 
-test('POST /fadv/package returns 409 listing missing required file when setting is enabled', async () => {
+test('POST /fadv/package returns 409 listing missing CDL/DOT files even when legacy upload toggles are disabled', async () => {
   const res = await runPackagePost({
     appStatus: 'ready_to_invite_fadv',
-    cdlUploadEnabled: true,
-    dotMedicalUploadEnabled: true,
+    cdlUploadEnabled: false,
+    dotMedicalUploadEnabled: false,
     fileRows: [
       {
         id: 'f1',
@@ -447,7 +483,67 @@ test('POST /fadv/package returns 409 listing missing required file when setting 
   assert.deepEqual(body.missingFiles, ['CDL back', 'DOT medical card']);
 });
 
-test('POST /fadv/package builds ZIP with reference-named PDF and original bytes, pre-cleans expired objects, returns 300s signed URL, and audits without URL/bytes', async () => {
+test('POST /fadv/package still builds a ZIP package for legacy applications without a resume when CDL and DOT card are present', async () => {
+  const appId = '22222222-2222-4222-8222-222222222222';
+  const cdlFrontBytes = Buffer.from('RAW_CDL_FRONT_JPG_BYTES');
+  const cdlBackBytes = Buffer.from('RAW_CDL_BACK_PNG_BYTES');
+  const medBytes = Buffer.from('%PDF-1.4\nRAW_MED_CARD_BYTES');
+
+  const res = await runPackagePost({
+    appStatus: 'ready_to_invite_fadv',
+    cdlUploadEnabled: false,
+    dotMedicalUploadEnabled: false,
+    fileRows: [
+      {
+        id: 'f-front',
+        file_kind: 'cdl_front',
+        original_filename: 'front.jpg',
+        mime_type: 'image/jpeg',
+        storage_path: `${appId}/front.jpg`,
+        uploaded_at: '2026-11-30T15:02:00Z',
+      },
+      {
+        id: 'f-back',
+        file_kind: 'cdl_back',
+        original_filename: 'back.png',
+        mime_type: 'image/png',
+        storage_path: `${appId}/back.png`,
+        uploaded_at: '2026-11-30T15:03:00Z',
+      },
+      {
+        id: 'f-med',
+        file_kind: 'dot_medical_card',
+        original_filename: 'medical.pdf',
+        mime_type: 'application/pdf',
+        storage_path: `${appId}/med.pdf`,
+        uploaded_at: '2026-11-30T15:04:00Z',
+      },
+    ],
+    fileBytesByPath: {
+      [`${appId}/front.jpg`]: cdlFrontBytes,
+      [`${appId}/back.png`]: cdlBackBytes,
+      [`${appId}/med.pdf`]: medBytes,
+    },
+  });
+
+  assert.equal(res.response.status, 200);
+  const body = await res.response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.status, 'fadv_package_prepared');
+  assert.equal(body.statusLabel, 'First Advantage Document Package Prepared');
+  assert.deepEqual(res.applicationUpdates, [{ status: 'fadv_package_prepared' }]);
+  assert.equal(res.statusHistoryInserts.length, 1);
+  assert.equal(res.statusHistoryInserts[0].from_status, 'ready_to_invite_fadv');
+  assert.equal(res.statusHistoryInserts[0].to_status, 'fadv_package_prepared');
+  assert.deepEqual(body.files, [
+    '01_Application_52L-2026-PKG1.pdf',
+    '03_CDL_Front_52L-2026-PKG1.jpg',
+    '04_CDL_Back_52L-2026-PKG1.png',
+    '05_DOT_Medical_Card_52L-2026-PKG1.pdf',
+  ]);
+});
+
+test('POST /fadv/package builds ZIP with reference-named PDF and original bytes, pre-cleans expired objects, returns 300s signed URL, keeps later stages unchanged, and audits without URL/bytes', async () => {
   const appId = '22222222-2222-4222-8222-222222222222';
   const resumeBytes = Buffer.from('RAW_DOCX_RESUME_BYTES');
   const cdlFrontBytes = Buffer.from('RAW_CDL_FRONT_JPG_BYTES');
@@ -503,6 +599,9 @@ test('POST /fadv/package builds ZIP with reference-named PDF and original bytes,
   assert.equal(res.response.status, 200);
   const body = await res.response.json();
   assert.equal(body.ok, true);
+  assert.equal(body.status, 'candidate_completing_fadv');
+  assert.equal(res.applicationUpdates.length, 0);
+  assert.equal(res.statusHistoryInserts.length, 0);
   assert.equal(body.expiresInSeconds, 300);
   assert.ok(typeof body.url === 'string' && body.url.includes('signed-300s-token'));
   assert.deepEqual(body.files, [
@@ -542,4 +641,60 @@ test('POST /fadv/package builds ZIP with reference-named PDF and original bytes,
   assert.equal(metadataStr.includes('signed-300s-token'), false);
   assert.equal(metadataStr.includes('RAW_CDL_FRONT'), false);
   assert.equal((audit.metadata as Record<string, unknown>).referenceNumber, '52L-2026-PKG1');
+});
+
+test('POST /fadv/package regenerates in fadv_package_prepared without changing status, and leaves status untouched on failure', async () => {
+  const appId = '22222222-2222-4222-8222-222222222222';
+  const fileRows = [
+    {
+      id: 'f-front',
+      file_kind: 'cdl_front',
+      original_filename: 'front.jpg',
+      mime_type: 'image/jpeg',
+      storage_path: `${appId}/front.jpg`,
+      uploaded_at: '2026-11-30T15:02:00Z',
+    },
+    {
+      id: 'f-back',
+      file_kind: 'cdl_back',
+      original_filename: 'back.png',
+      mime_type: 'image/png',
+      storage_path: `${appId}/back.png`,
+      uploaded_at: '2026-11-30T15:03:00Z',
+    },
+    {
+      id: 'f-med',
+      file_kind: 'dot_medical_card',
+      original_filename: 'med.pdf',
+      mime_type: 'application/pdf',
+      storage_path: `${appId}/med.pdf`,
+      uploaded_at: '2026-11-30T15:04:00Z',
+    },
+  ];
+  const fileBytesByPath = {
+    [`${appId}/front.jpg`]: Buffer.from('RAW_CDL_FRONT'),
+    [`${appId}/back.png`]: Buffer.from('RAW_CDL_BACK'),
+    [`${appId}/med.pdf`]: Buffer.from('%PDF-1.4\nMED'),
+  };
+
+  const regen = await runPackagePost({
+    appStatus: 'fadv_package_prepared',
+    fileRows,
+    fileBytesByPath,
+  });
+  assert.equal(regen.response.status, 200);
+  const regenBody = await regen.response.json();
+  assert.equal(regenBody.status, 'fadv_package_prepared');
+  assert.equal(regen.applicationUpdates.length, 0);
+  assert.equal(regen.statusHistoryInserts.length, 0);
+
+  const failedSign = await runPackagePost({
+    appStatus: 'ready_to_invite_fadv',
+    failSignUrl: true,
+    fileRows,
+    fileBytesByPath,
+  });
+  assert.equal(failedSign.response.status, 500);
+  assert.equal(failedSign.applicationUpdates.length, 0);
+  assert.equal(failedSign.statusHistoryInserts.length, 0);
 });

@@ -313,7 +313,9 @@ export async function generateAdminReport(
   if (type === 'applications') {
     let query = admin
       .from('applications')
-      .select('reference_number, applicant_name, status, source, submitted_at, created_at, terminal_id, jobs(title), terminals(name, code)')
+      .select(
+        'reference_number, applicant_name, status, source, submitted_at, created_at, terminal_id, answers, qualification_flags, jobs(title), terminals(name, code)'
+      )
       .order('created_at', { ascending: false })
       .limit(500);
     if (normalizedTerminalId) {
@@ -348,18 +350,49 @@ export async function generateAdminReport(
       title: 'Completed Applications Report',
       description: `Applications submitted across website and mobile recruiting workflows (${statusScopeLabel}).`,
       generatedAt,
-      columns: ['Reference #', 'Applicant', 'Position', 'Terminal', 'Source', 'Status', 'Submitted At'],
+      columns: [
+        'Reference #',
+        'Applicant',
+        'Position',
+        'Terminal',
+        'Source',
+        'Exp (T/3/10/D/T)',
+        'Review Flags',
+        'Status',
+        'Submitted At',
+      ],
       rows: list.map((a) => {
         const jobRaw = a.jobs as unknown as { title?: string } | { title?: string }[] | null;
         const job = Array.isArray(jobRaw) ? jobRaw[0] : jobRaw;
         const termRaw = a.terminals as unknown as { name?: string; code?: string } | { name?: string; code?: string }[] | null;
         const term = Array.isArray(termRaw) ? termRaw[0] : termRaw;
+        const ans = ((a as { answers?: Record<string, unknown> | null }).answers ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const expCell =
+          ans.totalTractorTrailerYears !== undefined &&
+          String(ans.totalTractorTrailerYears).trim() !== ''
+            ? `${String(ans.totalTractorTrailerYears)}/${String(ans.tractorTrailerYearsLast3 ?? '-')}/${String(ans.tractorTrailerYearsLast10 ?? '-')}/${String(ans.doublesTriplesYears ?? '-')}/${ans.doublesTriplesEndorsement === 'yes' ? 'Yes' : ans.doublesTriplesEndorsement === 'no' ? 'No' : '-'}`
+            : ans.tractorTrailer2of3 || ans.tractorTrailer5of10
+              ? `2/3:${String(ans.tractorTrailer2of3 || '-')},5/10:${String(ans.tractorTrailer5of10 || '-')}`
+              : 'Not provided';
+        const rawFlags = (a as { qualification_flags?: unknown }).qualification_flags;
+        const flagCodes = Array.isArray(rawFlags)
+          ? rawFlags
+              .map((f) => String((f as Record<string, unknown>)?.code || '').trim())
+              .filter(Boolean)
+          : [];
+        const flagsCell = flagCodes.length > 0 ? flagCodes.join('; ') : 'None';
+
         return [
           a.reference_number,
           a.applicant_name || 'Draft / Anonymous',
           job?.title || 'General Opening',
           term?.name || 'Multi / Unassigned',
           a.source || 'website',
+          expCell,
+          flagsCell,
           APPLICATION_STATUS_LABELS[a.status as ApplicationStatus] || a.status,
           a.submitted_at ? new Date(a.submitted_at).toISOString().slice(0, 10) : 'Not Submitted',
         ];

@@ -16,7 +16,7 @@ export const EMAIL_TEMPLATE_CATALOG: EmailTemplateDefinition[] = [
     variables: ['position_title', 'reference_number'],
     defaultSubject: 'We received your 52 Logistics application',
     defaultBody:
-      'Thank you for applying for {{position_title}} with 52 Logistics, Inc. (Terminals 170 & 176). Your reference number is {{reference_number}}. Recruiting will review your submission. If you advance, 52 Logistics may initiate a separate screening process through First Advantage. Submission does not guarantee employment.',
+      'Thank you for applying for {{position_title}} with 52 Logistics, Inc. (Terminal 170 — Harrisburg & Terminal 176 — East Harrisburg). Your reference number is {{reference_number}}. Recruiting will review your submission. If you advance, pre-employment screening is completed through First Advantage as required for FedEx operations. Submission does not guarantee employment.',
     containsSingleUseOrExpiringLink: false,
   },
   {
@@ -26,7 +26,7 @@ export const EMAIL_TEMPLATE_CATALOG: EmailTemplateDefinition[] = [
     variables: ['resume_url', 'missing_categories'],
     defaultSubject: 'Complete your 52 Logistics application',
     defaultBody:
-      'Use your private expiring link to return and finish your 52 Logistics application: {{resume_url}}. Missing categories: {{missing_categories}}. Please do not forward this private link.',
+      'Your progress has been saved. To continue later, open the link in your email: {{resume_url}}, or choose Resume Saved Application on the application page and enter your email and reference number. Remaining sections: {{missing_categories}}. Please do not forward this private link.',
     containsSingleUseOrExpiringLink: true,
   },
   {

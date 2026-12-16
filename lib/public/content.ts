@@ -79,7 +79,7 @@ export const FALLBACK_TERMINALS: PublicTerminal[] = [
   {
     id: 'fallback-terminal-170',
     code: '170',
-    name: 'Terminal 170',
+    name: 'Terminal 170 — Harrisburg',
     street: '510 Industrial Dr.',
     city: 'Lewisberry',
     state: 'PA',
@@ -93,12 +93,12 @@ export const FALLBACK_TERMINALS: PublicTerminal[] = [
   {
     id: 'fallback-terminal-176',
     code: '176',
-    name: 'Terminal 176',
+    name: 'Terminal 176 — East Harrisburg',
     street: '111 Fulling Mill Rd.',
     city: 'Middletown',
     state: 'PA',
     zip: '17057',
-    operation_types: 'Hybrid and P&D URR',
+    operation_types: 'Hybrid URR and P&D URR',
     is_active: true,
     address_verified: false,
     map_pin_enabled: false,
@@ -110,15 +110,16 @@ export const FALLBACK_JOBS: PublicJob[] = [
   {
     id: 'fallback-t170-linehaul-sun-thu',
     slug: 't170-linehaul-sun-thu',
-    title: 'Terminal 170 Linehaul URR',
+    title: 'Terminal 170 — Harrisburg Linehaul URR',
     position_type: 'Linehaul URR',
     days_schedule: 'Sunday–Thursday',
     hours_schedule: '9:30 AM until finished',
     terminal_id: 'fallback-terminal-170',
-    terminal_location: 'Terminal 170 — 510 Industrial Dr., Lewisberry, PA 17339',
+    terminal_location: 'Terminal 170 — Harrisburg — 510 Industrial Dr., Lewisberry, PA 17339',
     standard_copy:
       'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
-    summary: 'Linehaul URR position based at Terminal 170 (510 Industrial Dr., Lewisberry, PA 17339). Home daily.',
+    summary:
+      'Linehaul URR position based at Terminal 170 — Harrisburg (510 Industrial Dr., Lewisberry, PA 17339). Home daily.',
     pay_summary: 'Historical 1,600–2,000 miles/week, $0.65–$0.80 CPM, $150/day standby when no work is available. Home daily.',
     benefits_summary: 'Home daily.',
     qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
@@ -129,15 +130,16 @@ export const FALLBACK_JOBS: PublicJob[] = [
   {
     id: 'fallback-t170-linehaul-tue-sat',
     slug: 't170-linehaul-tue-sat',
-    title: 'Terminal 170 Linehaul URR',
+    title: 'Terminal 170 — Harrisburg Linehaul URR',
     position_type: 'Linehaul URR',
     days_schedule: 'Tuesday–Saturday',
     hours_schedule: '9:30 AM until finished',
     terminal_id: 'fallback-terminal-170',
-    terminal_location: 'Terminal 170 — 510 Industrial Dr., Lewisberry, PA 17339',
+    terminal_location: 'Terminal 170 — Harrisburg — 510 Industrial Dr., Lewisberry, PA 17339',
     standard_copy:
       'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. “Until finished” does not promise a fixed end time.',
-    summary: 'Linehaul URR position based at Terminal 170 (510 Industrial Dr., Lewisberry, PA 17339). Home daily.',
+    summary:
+      'Linehaul URR position based at Terminal 170 — Harrisburg (510 Industrial Dr., Lewisberry, PA 17339). Home daily.',
     pay_summary: 'Historical 1,600–2,000 miles/week, $0.65–$0.80 CPM, $150/day standby when no work is available. Home daily.',
     benefits_summary: 'Home daily.',
     qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
@@ -148,15 +150,16 @@ export const FALLBACK_JOBS: PublicJob[] = [
   {
     id: 'fallback-t176-urr-sun-fri',
     slug: 't176-urr-sun-fri',
-    title: 'Terminal 176 URR',
+    title: 'Terminal 176 — East Harrisburg URR',
     position_type: 'Hybrid and P&D URR',
     days_schedule: 'Sunday–Friday',
     hours_schedule: '3:00 PM–2:00 AM',
     terminal_id: 'fallback-terminal-176',
-    terminal_location: 'Terminal 176 — 111 Fulling Mill Rd., Middletown, PA 17057',
+    terminal_location: 'Terminal 176 — East Harrisburg — 111 Fulling Mill Rd., Middletown, PA 17057',
     standard_copy:
       'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction.',
-    summary: 'Hybrid and P&D URR position based at Terminal 176 (111 Fulling Mill Rd., Middletown, PA 17057). Home daily.',
+    summary:
+      'Hybrid and P&D URR position based at Terminal 176 — East Harrisburg (111 Fulling Mill Rd., Middletown, PA 17057). Home daily.',
     pay_summary: '$300/day, $1,500 gross for five days; no mileage pay or standby promise. Home daily.',
     benefits_summary: 'Home daily.',
     qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
@@ -167,15 +170,16 @@ export const FALLBACK_JOBS: PublicJob[] = [
   {
     id: 'fallback-t176-urr-mon-fri-1500',
     slug: 't176-urr-mon-fri-1500',
-    title: 'Terminal 176 URR',
+    title: 'Terminal 176 — East Harrisburg URR',
     position_type: 'Hybrid and P&D URR',
     days_schedule: 'Monday–Friday',
     hours_schedule: '3:00 PM–2:00 AM',
     terminal_id: 'fallback-terminal-176',
-    terminal_location: 'Terminal 176 — 111 Fulling Mill Rd., Middletown, PA 17057',
+    terminal_location: 'Terminal 176 — East Harrisburg — 111 Fulling Mill Rd., Middletown, PA 17057',
     standard_copy:
       'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction.',
-    summary: 'Hybrid and P&D URR position based at Terminal 176 (111 Fulling Mill Rd., Middletown, PA 17057). Home daily.',
+    summary:
+      'Hybrid and P&D URR position based at Terminal 176 — East Harrisburg (111 Fulling Mill Rd., Middletown, PA 17057). Home daily.',
     pay_summary: '$300/day, $1,500 gross for five days; no mileage pay or standby promise. Home daily.',
     benefits_summary: 'Home daily.',
     qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
@@ -186,15 +190,16 @@ export const FALLBACK_JOBS: PublicJob[] = [
   {
     id: 'fallback-t176-urr-mon-fri-1400',
     slug: 't176-urr-mon-fri-1400',
-    title: 'Terminal 176 URR',
+    title: 'Terminal 176 — East Harrisburg URR',
     position_type: 'Hybrid and P&D URR',
     days_schedule: 'Monday–Friday',
     hours_schedule: '2:00 PM–1:00 AM',
     terminal_id: 'fallback-terminal-176',
-    terminal_location: 'Terminal 176 — 111 Fulling Mill Rd., Middletown, PA 17057',
+    terminal_location: 'Terminal 176 — East Harrisburg — 111 Fulling Mill Rd., Middletown, PA 17057',
     standard_copy:
       'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction.',
-    summary: 'Hybrid and P&D URR position based at Terminal 176 (111 Fulling Mill Rd., Middletown, PA 17057). Home daily.',
+    summary:
+      'Hybrid and P&D URR position based at Terminal 176 — East Harrisburg (111 Fulling Mill Rd., Middletown, PA 17057). Home daily.',
     pay_summary: '$300/day, $1,500 gross for five days; no mileage pay or standby promise. Home daily.',
     benefits_summary: 'Home daily.',
     qualifications_summary: APPROVED_SCHEDULED_QUALIFICATIONS,
@@ -207,14 +212,14 @@ export const FALLBACK_JOBS: PublicJob[] = [
     slug: 'flex-driver-program',
     title: 'Flex Driver Program',
     position_type: 'Flex Driver',
-    days_schedule: 'Availability 1–7 days',
-    hours_schedule: 'As needed; no recurring commitment',
+    days_schedule: 'Shift-Based (No Fixed Schedule)',
+    hours_schedule: 'Shifts posted in Driver Portal once approved',
     terminal_id: null,
-    terminal_location: 'Terminal 170 (Lewisberry, PA) & Terminal 176 (Middletown, PA)',
+    terminal_location: 'No assigned terminal (Terminal 170 — Harrisburg & Terminal 176 — East Harrisburg)',
     standard_copy:
-      'We operate seven days per week. Work is not guaranteed and there is no obligation to accept an offered assignment.',
+      'Your Schedule. Your Choice. Your Commitment. Flex drivers are not assigned to a terminal, recurring schedule, or fixed weekly commitment. Shifts will be posted in the Driver Portal once approved. Work is not guaranteed and there is no obligation to accept.',
     summary:
-      'Flexible coverage pool across Terminals 170 (Lewisberry, PA) and 176 (Middletown, PA). Availability 1–7 days; as needed with no recurring commitment.',
+      'Flex Driver Program — Your Schedule. Your Choice. Your Commitment. No assigned terminal, recurring schedule, or fixed weekly commitment; shifts will be posted in the Driver Portal once approved.',
     pay_summary: '$300 per day worked when an offered assignment is accepted and completed. Work is not guaranteed.',
     benefits_summary: 'No recurring commitment; no obligation to accept.',
     qualifications_summary: APPROVED_FLEX_QUALIFICATIONS,
@@ -619,11 +624,11 @@ export async function getApprovedPublicMedia(): Promise<PublicApprovedMedia[]> {
 export async function getPublicSiteSettings(): Promise<PublicSiteSettings> {
   const defaults: PublicSiteSettings = {
     address: {
-      street: '510 Industrial Dr. (Terminal 170) & 111 Fulling Mill Rd. (Terminal 176)',
+      street: '510 Industrial Dr. (Terminal 170 — Harrisburg) & 111 Fulling Mill Rd. (Terminal 176 — East Harrisburg)',
       city: 'Lewisberry & Middletown',
       state: 'PA',
       zip: '17339 / 17057',
-      terminal: 'Terminal 170 (Lewisberry, PA) & Terminal 176 (Middletown, PA)',
+      terminal: 'Terminal 170 — Harrisburg (Lewisberry, PA) & Terminal 176 — East Harrisburg (Middletown, PA)',
       map_pin_enabled: false,
       verified: false,
     },

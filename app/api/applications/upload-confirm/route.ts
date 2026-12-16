@@ -5,6 +5,8 @@ import { hashToken } from '@/lib/security/tokens';
 import {
   ALLOWED_UPLOAD_MIME_TYPES,
   MAX_APPLICATION_FILE_BYTES,
+  MAX_RESUME_FILE_BYTES,
+  RESUME_UPLOAD_MIME_TYPES,
 } from '@/lib/recruiting/validation';
 import {
   sanitizeStorageFilename,
@@ -51,48 +53,35 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid file metadata.' }, { status: 400 });
     }
 
-    const { token, purpose, fileKind, storagePath, originalFilename, mimeType } = parsed.data;
+    const { token, purpose, fileKind, storagePath, originalFilename, mimeType, byteSize } = parsed.data;
 
-    if (
-      fileKind !== 'resume' &&
-      mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    if (fileKind === 'resume') {
+      if (originalFilename.toLowerCase().endsWith('.doc')) {
+        return NextResponse.json(
+          { error: 'Older Word (.doc) files are not accepted for résumés. Save it as PDF or .docx first.' },
+          { status: 400 }
+        );
+      }
+      if (!(RESUME_UPLOAD_MIME_TYPES as readonly string[]).includes(mimeType)) {
+        return NextResponse.json(
+          { error: 'Unsupported format for Resume. Upload only a PDF or Word (.docx) file.' },
+          { status: 400 }
+        );
+      }
+      if (byteSize > MAX_RESUME_FILE_BYTES) {
+        return NextResponse.json(
+          { error: 'Resume files must be 10 MB or smaller.' },
+          { status: 400 }
+        );
+      }
+    } else if (
+      mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+      originalFilename.toLowerCase().endsWith('.doc')
     ) {
       return NextResponse.json(
         { error: 'Upload CDL and DOT medical card documents as PDF, JPG, PNG, or HEIC images.' },
         { status: 400 }
       );
-    }
-
-    if (fileKind === 'cdl_front' || fileKind === 'cdl_back') {
-      const { data: setting } = await admin
-        .from('settings')
-        .select('value, verified')
-        .eq('key', 'cdl_upload_enabled')
-        .maybeSingle();
-      const enabled = Boolean(
-        setting?.value && (setting.value as Record<string, unknown>).enabled === true && setting.verified
-      );
-      if (!enabled) {
-        return NextResponse.json(
-          { error: 'CDL document uploads are disabled pending owner and HR approval.' },
-          { status: 403 }
-        );
-      }
-    } else if (fileKind === 'dot_medical_card') {
-      const { data: setting } = await admin
-        .from('settings')
-        .select('value, verified')
-        .eq('key', 'dot_medical_upload_enabled')
-        .maybeSingle();
-      const enabled = Boolean(
-        setting?.value && (setting.value as Record<string, unknown>).enabled === true && setting.verified
-      );
-      if (!enabled) {
-        return NextResponse.json(
-          { error: 'DOT medical card uploads are disabled pending owner and HR approval.' },
-          { status: 403 }
-        );
-      }
     }
 
     const tokenHash = hashToken(token);

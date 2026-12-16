@@ -647,4 +647,12 @@ export const adminSettingsUpdateSchema = z.discriminatedUnion('key', [
       show_flex_copy_in_staging: z.boolean(),
     }),
   }),
+  z.object({
+    key: z.literal('min_doubles_triples_years'),
+    verified: z.boolean(),
+    value: z.object({
+      years: z.coerce.number().min(0, 'Enter 0 or more years.').max(20, 'Maximum threshold is 20 years.'),
+    }),
+  }),
 ]);
+

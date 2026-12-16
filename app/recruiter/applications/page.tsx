@@ -240,7 +240,7 @@ export default async function RecruiterApplicationsPipelinePage({
                 defaultValue={statusFilter}
                 className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#FFFFFF] px-2.5 text-xs"
               >
-                <option value="">All 14 Statuses</option>
+                <option value="">All 15 Statuses</option>
                 {APPLICATION_STATUSES.map((st) => (
                   <option key={st} value={st}>
                     {APPLICATION_STATUS_LABELS[st]}

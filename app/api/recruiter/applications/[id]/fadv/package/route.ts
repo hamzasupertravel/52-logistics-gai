@@ -5,6 +5,10 @@ import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { recordAuditEvent } from '@/lib/audit';
 import {
+  APPLICATION_STATUS_LABELS,
+  type ApplicationStatus,
+} from '@/lib/domain/rules';
+import {
   buildFadvPackagePdfData,
   buildFadvPackageZipEntryName,
   cleanupExpiredFadvPackages,
@@ -79,7 +83,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          'First Advantage package can only be prepared when application status is Qualified for First Advantage, First Advantage Initiated, First Advantage In Progress, First Advantage Completed / FedEx Approval Confirmed, or Ready for Hiring.',
+          'First Advantage package can only be prepared when application status is Qualified for First Advantage, First Advantage Document Package Prepared, First Advantage Initiated, First Advantage In Progress, First Advantage Completed / FedEx Approval Confirmed, or Ready for Hiring.',
       },
       { status: 409 }
     );
@@ -91,7 +95,6 @@ export async function POST(
   const [
     { data: submissionRow, error: subErr },
     { data: fileRows, error: fileErr },
-    { data: uploadSettings, error: settingsErr },
   ] = await Promise.all([
     admin
       .from('application_submissions')
@@ -103,29 +106,13 @@ export async function POST(
       .select('id, file_kind, original_filename, mime_type, storage_path, uploaded_at')
       .eq('application_id', id)
       .order('uploaded_at', { ascending: false }),
-    admin
-      .from('settings')
-      .select('key, value, verified')
-      .in('key', ['cdl_upload_enabled', 'dot_medical_upload_enabled']),
   ]);
 
-  if (subErr || fileErr || settingsErr) {
+  if (subErr || fileErr) {
     return NextResponse.json(
-      { error: 'Unable to load application submission, documents, or upload settings.' },
+      { error: 'Unable to load application submission or documents.' },
       { status: 500 }
     );
-  }
-
-  let cdlUploadEnabled = false;
-  let dotMedicalUploadEnabled = false;
-  for (const row of uploadSettings ?? []) {
-    const val = (row.value ?? {}) as Record<string, unknown>;
-    if (row.key === 'cdl_upload_enabled') {
-      cdlUploadEnabled = Boolean(val.enabled === true && row.verified);
-    }
-    if (row.key === 'dot_medical_upload_enabled') {
-      dotMedicalUploadEnabled = Boolean(val.enabled === true && row.verified);
-    }
   }
 
   const latestByKind: Partial<Record<FadvPackageSourceFileKind, ApplicationFileRecord>> = {};
@@ -139,13 +126,12 @@ export async function POST(
     }
   }
 
-  const requiredKinds: FadvPackageSourceFileKind[] = [];
-  if (cdlUploadEnabled) {
-    requiredKinds.push('cdl_front', 'cdl_back');
-  }
-  if (dotMedicalUploadEnabled) {
-    requiredKinds.push('dot_medical_card');
-  }
+  // SRS 4.6: CDL front/back and DOT medical card are always required; older applications without a resume still produce a package.
+  const requiredKinds: FadvPackageSourceFileKind[] = [
+    'cdl_front',
+    'cdl_back',
+    'dot_medical_card',
+  ];
 
   const missingRequiredLabels: string[] = [];
   for (const reqKind of requiredKinds) {
@@ -277,6 +263,48 @@ export async function POST(
 
   const preparedAt = new Date().toISOString();
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  let resultingStatus = appRow.status as ApplicationStatus;
+
+  if (appRow.status === 'ready_to_invite_fadv') {
+    const nextStatus: ApplicationStatus = 'fadv_package_prepared';
+    const { error: statusUpdateErr } = await admin
+      .from('applications')
+      .update({ status: nextStatus })
+      .eq('id', id)
+      .eq('status', 'ready_to_invite_fadv');
+
+    if (!statusUpdateErr) {
+      resultingStatus = nextStatus;
+      const reasonText = 'First Advantage document package prepared.';
+      await Promise.all([
+        admin.from('status_history').insert({
+          application_id: id,
+          from_status: 'ready_to_invite_fadv',
+          to_status: nextStatus,
+          changed_by: session.userId,
+          reason: reasonText,
+        }),
+        recordAuditEvent({
+          actorId: session.userId,
+          actorEmail: session.email,
+          actorRole: session.role,
+          action: 'recruiter_changed_application_status',
+          entityType: 'applications',
+          entityId: id,
+          reason: reasonText,
+          metadata: {
+            referenceNumber: appRow.reference_number,
+            fromStatus: 'ready_to_invite_fadv',
+            toStatus: nextStatus,
+            toLabel: APPLICATION_STATUS_LABELS[nextStatus],
+            automatedByFadvPackage: true,
+          },
+          ip,
+        }),
+      ]);
+    }
+  }
+
   await recordAuditEvent({
     actorId: session.userId,
     actorEmail: session.email,
@@ -299,5 +327,7 @@ export async function POST(
     url: signed.signedUrl,
     expiresInSeconds: FADV_PACKAGE_SIGNED_URL_TTL_SECONDS,
     files: includedFiles.map((f) => f.name),
+    status: resultingStatus,
+    statusLabel: APPLICATION_STATUS_LABELS[resultingStatus] ?? resultingStatus,
   });
 }

@@ -47,7 +47,7 @@ const JOURNEY_STAGES: JourneyStage[] = [
     step: '01',
     title: 'Select Opening',
     summary:
-      'Review active schedules across Terminal 170 (Lewisberry) and Terminal 176 (Middletown), or choose the Flex Driver Program on the Careers board.',
+      'Review active schedules across Terminal 170 — Harrisburg (Lewisberry) and Terminal 176 — East Harrisburg (Middletown), or choose the Flex Driver Program on the Careers board.',
     detail: 'Linehaul URR · Hybrid & P&D URR · Flex Driver Program',
   },
   {
@@ -66,10 +66,10 @@ const JOURNEY_STAGES: JourneyStage[] = [
   },
   {
     step: '04',
-    title: 'Separate Screening',
+    title: 'First Advantage Screening',
     summary:
-      'If selected to advance, 52 Logistics may initiate a separate background and qualification screening directly through First Advantage.',
-    detail: 'First Advantage Candidate Experience',
+      'Pre-employment screening is administered through First Advantage as required for FedEx operations. 52 Logistics does not run its own screening.',
+    detail: 'First Advantage Pre-Employment Screening',
   },
   {
     step: '05',
@@ -82,7 +82,7 @@ const JOURNEY_STAGES: JourneyStage[] = [
     step: '06',
     title: 'Active Dispatch',
     summary:
-      'Operate out of Terminal 170 (Lewisberry, PA) or Terminal 176 (Middletown, PA) with centralized contacts, safety meeting records, and organized support.',
+      'Operate out of Terminal 170 — Harrisburg (Lewisberry, PA) or Terminal 176 — East Harrisburg (Middletown, PA) with centralized contacts, safety meeting records, and organized support.',
     detail: 'Terminals 170 & 176 · PA Operations',
   },
 ];
@@ -148,7 +148,7 @@ export default async function HomePage() {
           <div className="max-w-4xl">
             <div className="mb-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium uppercase tracking-widest text-[#A9A5BA]">
               <MapPin className="h-4 w-4 shrink-0 text-[#F4640C]" aria-hidden="true" />
-              <span>Terminal 170 (Lewisberry, PA) &amp; Terminal 176 (Middletown, PA)</span>
+              <span>Terminal 170 — Harrisburg (Lewisberry, PA) &amp; Terminal 176 — East Harrisburg (Middletown, PA)</span>
               <span aria-hidden="true" className="hidden sm:inline">·</span>
               <span>Independent Contracted Service Provider</span>
             </div>
@@ -204,7 +204,7 @@ export default async function HomePage() {
                   darkSurface
                   aspectClass="aspect-[16/9] sm:aspect-[21/9]"
                   slotTitle="52 Logistics Operations Fleet"
-                  slotDescription="Wide corridor view of 52 Logistics commercial equipment serving Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA)."
+                  slotDescription="Wide corridor view of 52 Logistics commercial equipment serving Terminal 170 — Harrisburg (Lewisberry, PA) and Terminal 176 — East Harrisburg (Middletown, PA)."
                 />
               </ClipRevealFrame>
             </VelocitySkewFrame>

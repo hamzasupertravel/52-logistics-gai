@@ -28,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: page?.title || 'Careers & Open Positions | 52 Logistics, Inc.',
     description:
       page?.meta_description ||
-      'Review active driving openings at Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA) plus the Flex Driver Program.',
+      'Review active driving openings at Terminal 170 — Harrisburg (Lewisberry, PA) and Terminal 176 — East Harrisburg (Middletown, PA) plus the Flex Driver Program.',
     path: '/careers',
   });
 }
@@ -82,8 +82,8 @@ export default async function CareersPage() {
               </SplitHeadline>
 
               <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#A9A5BA]">
-                Review active schedules across {terminalBannerText}, and the 1–7 day Flex Driver
-                Program. Select any position or apply as a Flex Driver below.
+                Review active schedules across {terminalBannerText}, or apply for the Flex Driver
+                Program below.
               </p>
 
               <div className="mt-6 flex flex-wrap gap-3">
@@ -113,7 +113,7 @@ export default async function CareersPage() {
                 preferredOrientation="landscape"
                 darkSurface
                 aspectClass="aspect-[4/3] lg:h-full"
-                slotTitle="Driver-Side Three-Quarter Tractor"
+                slotTitle="Tractor — driver side"
                 slotDescription="52 Logistics commercial equipment presentation for Careers wayfinding."
               />
             </ClipRevealFrame>

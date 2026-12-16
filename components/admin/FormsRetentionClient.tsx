@@ -6,6 +6,7 @@ import { Save, ShieldAlert, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface FormsRetentionClientProps {
+  minDoublesTriplesYears: number;
   cdlUpload: { enabled: boolean; reason: string; verified: boolean };
   dotMedical: { enabled: boolean; reason: string; verified: boolean };
   voluntaryDemographics: { enabled: boolean; reason: string; verified: boolean };
@@ -21,12 +22,15 @@ interface FormsRetentionClientProps {
 }
 
 export function FormsRetentionClient({
+  minDoublesTriplesYears,
   cdlUpload,
   dotMedical,
   voluntaryDemographics,
   retention,
 }: FormsRetentionClientProps) {
   const router = useRouter();
+  const [minDoublesYears, setMinDoublesYears] = useState(String(minDoublesTriplesYears));
+
   const [cdlEnabled, setCdlEnabled] = useState(cdlUpload.enabled);
   const [cdlReason, setCdlReason] = useState(cdlUpload.reason);
   const [cdlVerified, setCdlVerified] = useState(cdlUpload.verified);
@@ -48,6 +52,7 @@ export function FormsRetentionClient({
 
   async function saveSetting(
     key:
+      | 'min_doubles_triples_years'
       | 'cdl_upload_enabled'
       | 'dot_medical_upload_enabled'
       | 'voluntary_demographics_enabled'
@@ -103,14 +108,61 @@ export function FormsRetentionClient({
 
   return (
     <div className="space-y-6">
+      <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
+        <div className="border-b border-[#DDD9CF] pb-3">
+          <h2 className="text-base font-bold text-[#0E0B1F]">
+            Minimum Doubles/Triples Driving Experience (Years)
+          </h2>
+          <p className="mt-1 text-xs text-[#5C586E]">
+            Company qualification flag threshold (0 to 20 years, default 0). When set above 0,
+            applications reporting fewer doubles/triples years receive a recruiter review flag. It
+            never auto-rejects applicants.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="w-48">
+            <label
+              htmlFor="minDoublesYears"
+              className="block text-xs font-semibold text-[#5C586E]"
+            >
+              Minimum Years (0–20)
+            </label>
+            <input
+              id="minDoublesYears"
+              type="number"
+              min={0}
+              max={20}
+              step={0.5}
+              value={minDoublesYears}
+              onChange={(e) => setMinDoublesYears(e.target.value)}
+              className="mt-1 min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 font-mono text-sm"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              saveSetting('min_doubles_triples_years', true, {
+                years: Number(minDoublesYears || 0),
+              })
+            }
+            className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2]"
+          >
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Save Minimum Experience</span>
+          </button>
+        </div>
+      </section>
+
       <div className="grid gap-6 lg:grid-cols-3">
         <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
           <h2 className="text-base font-bold text-[#0E0B1F]">
-            CDL Front &amp; Back Upload Control (Step 5)
+            CDL Front &amp; Back Documents — Always Required
           </h2>
           <p className="text-xs text-[#5C586E]">
-            Controls whether CDL front and CDL back images/PDFs are required during Step 5 intake.
-            Files remain isolated in the private bucket and are never emailed or publicly linked.
+            CDL front and CDL back documents are now always required on every application and
+            missing-item submission. These legacy toggle controls are retained for launch-checklist
+            records and no longer change application behavior.
           </p>
           <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
             <input
@@ -119,7 +171,7 @@ export function FormsRetentionClient({
               onChange={(e) => setCdlEnabled(e.target.checked)}
               className="h-4 w-4 accent-[#200C78]"
             />
-            <span>Require CDL Front &amp; Back Uploads</span>
+            <span>Legacy Flag (No longer changes requirement — always required)</span>
           </label>
           <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
             <input
@@ -149,17 +201,18 @@ export function FormsRetentionClient({
             className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2]"
           >
             <Save className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Save CDL Upload Control</span>
+            <span>Save CDL Record</span>
           </button>
         </section>
 
         <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
           <h2 className="text-base font-bold text-[#0E0B1F]">
-            DOT Medical Card Upload Control (Step 5)
+            DOT Medical Card — Always Required
           </h2>
           <p className="text-xs text-[#5C586E]">
-            Controls whether a current DOT medical card upload is required in Step 5. If disabled,
-            the medical card upload becomes optional in the application wizard.
+            DOT medical card documents are now always required on every application and missing-item
+            submission. These legacy toggle controls are retained for launch-checklist records and
+            no longer change application behavior.
           </p>
           <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
             <input
@@ -168,7 +221,7 @@ export function FormsRetentionClient({
               onChange={(e) => setDotEnabled(e.target.checked)}
               className="h-4 w-4 accent-[#200C78]"
             />
-            <span>Require DOT Medical Card Upload</span>
+            <span>Legacy Flag (No longer changes requirement — always required)</span>
           </label>
           <label className="flex items-center gap-2 text-xs font-medium text-[#0E0B1F]">
             <input
@@ -198,7 +251,7 @@ export function FormsRetentionClient({
             className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2]"
           >
             <Save className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Save DOT Upload Control</span>
+            <span>Save DOT Record</span>
           </button>
         </section>
 

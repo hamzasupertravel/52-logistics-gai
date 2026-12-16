@@ -42,23 +42,64 @@ export const ALLOWED_ENDORSEMENTS = [
 
 export const HOW_HEARD_OPTIONS = [
   'indeed',
-  'referral',
-  'social_media',
-  'job_fair',
+  'facebook',
+  'instagram',
+  'google',
   'website',
+  'employee_referral',
+  'former_employee_referral',
   'other',
 ] as const;
 
-export type HowHeardOption = (typeof HOW_HEARD_OPTIONS)[number];
+export const LEGACY_HOW_HEARD_OPTIONS = [
+  'social_media',
+  'referral',
+  'job_fair',
+] as const;
 
-export const HOW_HEARD_LABELS: Record<HowHeardOption, string> = {
+export const ALL_HOW_HEARD_OPTIONS = [
+  ...HOW_HEARD_OPTIONS,
+  ...LEGACY_HOW_HEARD_OPTIONS,
+] as const;
+
+export type HowHeardOption = (typeof HOW_HEARD_OPTIONS)[number];
+export type AllHowHeardOption = (typeof ALL_HOW_HEARD_OPTIONS)[number];
+
+export const HOW_HEARD_LABELS: Record<AllHowHeardOption, string> = {
   indeed: 'Indeed',
-  referral: 'Employee / Driver Referral',
-  social_media: 'Social Media',
-  job_fair: 'Job Fair / Recruiting Event',
-  website: '52 Logistics Website',
+  facebook: 'Facebook',
+  instagram: 'Instagram',
+  google: 'Google',
+  website: 'Company Website',
+  employee_referral: 'Current Employee Referral',
+  former_employee_referral: 'Former Employee Referral',
   other: 'Other',
+  social_media: 'Social Media',
+  referral: 'Employee / Driver Referral',
+  job_fair: 'Job Fair / Recruiting Event',
 };
+
+export function isReferralHowHeard(value: string): boolean {
+  return value === 'employee_referral' || value === 'former_employee_referral';
+}
+
+export function shouldShowHowHeardDetail(value: string): boolean {
+  return isReferralHowHeard(value) || value === 'other';
+}
+
+export function formatHowHeardDisplay(howHeard: unknown, howHeardDetail?: unknown): string {
+  const raw = typeof howHeard === 'string' ? howHeard.trim() : '';
+  const detail = typeof howHeardDetail === 'string' ? howHeardDetail.trim() : '';
+  if (!raw) {
+    return detail || 'Not specified';
+  }
+  const label = (HOW_HEARD_LABELS as Record<string, string>)[raw] ?? raw;
+  if (!detail) return label;
+  if (isReferralHowHeard(raw)) {
+    return `${label} — Referring employee: ${detail}`;
+  }
+  return `${label} (${detail})`;
+}
 
 export const APPLICATION_FILE_KINDS = [
   'cdl_front',
@@ -118,7 +159,7 @@ export const BASE_APPLICATION_ANSWERS_SCHEMA = z
     preferredContact: z.enum(PREFERRED_CONTACTS).default('email'),
     age21Confirmed: z.boolean().default(false),
     age18Confirmed: z.boolean().optional(),
-    howHeard: z.enum([...HOW_HEARD_OPTIONS, '']).default(''),
+    howHeard: z.enum([...ALL_HOW_HEARD_OPTIONS, '']).default(''),
     howHeardDetail: z.string().trim().max(120).default(''),
 
     // Step 2: Eligibility and CDL
@@ -128,6 +169,11 @@ export const BASE_APPLICATION_ANSWERS_SCHEMA = z
     cdlState: z.string().trim().max(2).default(''),
     cdlExpiration: z.string().trim().max(20).default(''),
     endorsements: z.array(z.string().trim().max(40)).max(8).default([]),
+    totalTractorTrailerYears: z.string().trim().max(30).default(''),
+    tractorTrailerYearsLast3: z.string().trim().max(30).default(''),
+    tractorTrailerYearsLast10: z.string().trim().max(30).default(''),
+    doublesTriplesYears: z.string().trim().max(30).default(''),
+    doublesTriplesEndorsement: z.enum(['yes', 'no', '']).default(''),
     commercialDrivingYears: z.string().trim().max(30).default(''),
     tractorTrailer2of3: z.enum(['yes', 'no', '']).default(''),
     tractorTrailer5of10: z.enum(['yes', 'no', '']).default(''),
@@ -266,43 +312,109 @@ export const SUBMIT_APPLICATION_SCHEMA = BASE_APPLICATION_ANSWERS_SCHEMA.superRe
       message: 'Enter CDL expiration as MM/YYYY.',
     });
   }
-  reqStr(
-    data.commercialDrivingYears,
-    'commercialDrivingYears',
-    'Indicate your years of commercial driving experience (enter 0 if none).'
+
+  const validateNumericYears = (
+    raw: string,
+    field:
+      | 'totalTractorTrailerYears'
+      | 'tractorTrailerYearsLast3'
+      | 'tractorTrailerYearsLast10'
+      | 'doublesTriplesYears',
+    requiredMsg: string
+  ): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: requiredMsg });
+      return null;
+    }
+    if (!/^\d+(?:\.\d)?$/.test(trimmed)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [field],
+        message: 'Enter a number between 0 and 60 with at most 1 decimal place.',
+      });
+      return null;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 60) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [field],
+        message: 'Enter a number between 0 and 60.',
+      });
+      return null;
+    }
+    return parsed;
+  };
+
+  const totalYears = validateNumericYears(
+    data.totalTractorTrailerYears,
+    'totalTractorTrailerYears',
+    'Enter total years of verifiable tractor-trailer experience (enter 0 if none).'
   );
-  if (data.tractorTrailer2of3 !== 'yes' && data.tractorTrailer2of3 !== 'no') {
+  const last3Years = validateNumericYears(
+    data.tractorTrailerYearsLast3,
+    'tractorTrailerYearsLast3',
+    'Enter years of tractor-trailer experience in the last 3 years (enter 0 if none).'
+  );
+  const last10Years = validateNumericYears(
+    data.tractorTrailerYearsLast10,
+    'tractorTrailerYearsLast10',
+    'Enter years of tractor-trailer experience in the last 10 years (enter 0 if none).'
+  );
+  const doublesYears = validateNumericYears(
+    data.doublesTriplesYears,
+    'doublesTriplesYears',
+    'Enter years of doubles/triples driving experience (enter 0 if none).'
+  );
+
+  if (last3Years !== null && last3Years > 3) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      path: ['tractorTrailer2of3'],
-      message: 'Select Yes or No for 2 years of tractor-trailer experience in the last 3 years.',
+      path: ['tractorTrailerYearsLast3'],
+      message: 'Experience within the last 3 years cannot exceed 3.',
     });
   }
-  if (data.tractorTrailer5of10 !== 'yes' && data.tractorTrailer5of10 !== 'no') {
+  if (last10Years !== null && last10Years > 10) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      path: ['tractorTrailer5of10'],
-      message: 'Select Yes or No for 5 years of tractor-trailer experience in the last 10 years.',
+      path: ['tractorTrailerYearsLast10'],
+      message: 'Experience within the last 10 years cannot exceed 10.',
+    });
+  }
+  if (last3Years !== null && last10Years !== null && last3Years > last10Years) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['tractorTrailerYearsLast3'],
+      message: 'Experience in the last 3 years cannot exceed experience in the last 10 years.',
+    });
+  }
+  if (last10Years !== null && totalYears !== null && last10Years > totalYears) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['tractorTrailerYearsLast10'],
+      message: 'Experience in the last 10 years cannot exceed total tractor-trailer experience.',
+    });
+  }
+  if (doublesYears !== null && totalYears !== null && doublesYears > totalYears) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['doublesTriplesYears'],
+      message: 'Doubles/triples experience cannot exceed total tractor-trailer experience.',
+    });
+  }
+
+  if (data.doublesTriplesEndorsement !== 'yes' && data.doublesTriplesEndorsement !== 'no') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['doublesTriplesEndorsement'],
+      message: 'Select Yes or No for whether you hold a Doubles/Triples (T) endorsement.',
     });
   }
 
   // Step 3 & Flex fields (derived strictly from selected job)
   const applyingAsFlex = data.jobSlug === FLEX_JOB_SLUG;
   if (applyingAsFlex) {
-    if (!data.flexPreferredTerminal) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['flexPreferredTerminal'],
-        message: 'Select a preferred active terminal for Flex assignments.',
-      });
-    }
-    if (data.flexDaysAvailable.length === 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['flexDaysAvailable'],
-        message: 'Select at least one day (Sunday–Saturday) for Flex availability.',
-      });
-    }
     if (!data.fedexIdStatus) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -400,7 +512,7 @@ export const SUBMIT_APPLICATION_SCHEMA = BASE_APPLICATION_ANSWERS_SCHEMA.superRe
 });
 
 export const DEFAULT_APPLICATION_CERTIFICATION_TEXT =
-  'I certify that the information I have provided is true and complete to the best of my knowledge. I understand that submitting this application does not guarantee employment and that false, misleading, or omitted information may affect consideration or employment, subject to applicable law. I consent to electronic records and communications regarding this application. If I advance, I understand that additional qualifications and screening may be handled separately through approved providers, including First Advantage, and that provider terms and notices will apply.';
+  'I certify that the information I have provided is true and complete to the best of my knowledge. I understand that submitting this application does not guarantee employment and that false, misleading, or omitted information may affect consideration or employment, subject to applicable law. I consent to electronic records and communications regarding this application. If I advance, I understand that required pre-employment qualifications and screening are administered through approved providers, including First Advantage, and that provider terms and notices will apply.';
 
 export interface QualificationFlag {
   code: string;
@@ -418,12 +530,47 @@ export function isMonthYearInPast(mmYyyy: string, now: Date = new Date()): boole
   return year < currentYear || (year === currentYear && month < currentMonth);
 }
 
+export function parseExperienceYearsNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 && value <= 60 ? value : null;
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || !/^\d+(?:\.\d)?$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 60 ? parsed : null;
+}
+
+export function deriveLegacyExperienceFields(
+  payload: ApplicationFormPayload
+): Pick<
+  ApplicationFormPayload,
+  'tractorTrailer2of3' | 'tractorTrailer5of10' | 'commercialDrivingYears'
+> {
+  const total = parseExperienceYearsNumber(payload.totalTractorTrailerYears);
+  const last3 = parseExperienceYearsNumber(payload.tractorTrailerYearsLast3);
+  const last10 = parseExperienceYearsNumber(payload.tractorTrailerYearsLast10);
+
+  return {
+    tractorTrailer2of3:
+      last3 !== null ? (last3 >= 2 ? 'yes' : 'no') : payload.tractorTrailer2of3,
+    tractorTrailer5of10:
+      last10 !== null ? (last10 >= 5 ? 'yes' : 'no') : payload.tractorTrailer5of10,
+    commercialDrivingYears:
+      total !== null ? payload.totalTractorTrailerYears.trim() : payload.commercialDrivingYears,
+  };
+}
+
+export const EXPERIENCE_NOT_MET_FLAG_LABEL =
+  'Does not meet the minimum tractor-trailer experience (2 years in the last 3, or 5 years in the last 10) — recruiter review';
+
 /**
  * Generates human-review qualification flags only — NEVER auto-hires or auto-rejects (SRS Section 8.1 & 9).
  */
 export function evaluateQualificationFlags(
   payload: ApplicationFormPayload,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: { minDoublesTriplesYears?: number } = {}
 ): QualificationFlag[] {
   const flags: QualificationFlag[] = [];
 
@@ -448,13 +595,67 @@ export function evaluateQualificationFlags(
       severity: 'review',
     });
   }
-  if (payload.tractorTrailer2of3 === 'no' && payload.tractorTrailer5of10 === 'no') {
+
+  const last3Num = parseExperienceYearsNumber(payload.tractorTrailerYearsLast3);
+  const last10Num = parseExperienceYearsNumber(payload.tractorTrailerYearsLast10);
+  if (last3Num !== null && last10Num !== null) {
+    if (last3Num < 2 && last10Num < 5) {
+      flags.push({
+        code: 'experience_requirement_not_met',
+        label: EXPERIENCE_NOT_MET_FLAG_LABEL,
+        severity: 'review',
+      });
+    }
+  } else if (payload.tractorTrailer2of3 === 'no' && payload.tractorTrailer5of10 === 'no') {
     flags.push({
       code: 'experience_requirement_not_met',
-      label: 'Does not meet the 2-in-3 or 5-in-10 tractor-trailer experience rule - human review',
+      label: EXPERIENCE_NOT_MET_FLAG_LABEL,
       severity: 'review',
     });
   }
+
+  const minDoublesTriplesYears =
+    typeof options.minDoublesTriplesYears === 'number' &&
+    Number.isFinite(options.minDoublesTriplesYears)
+      ? Math.max(0, options.minDoublesTriplesYears)
+      : 0;
+  const doublesYearsNum = parseExperienceYearsNumber(payload.doublesTriplesYears);
+  if (
+    minDoublesTriplesYears > 0 &&
+    doublesYearsNum !== null &&
+    doublesYearsNum < minDoublesTriplesYears
+  ) {
+    flags.push({
+      code: 'doubles_triples_experience_below_minimum',
+      label: `Doubles/triples driving experience (${doublesYearsNum} yrs) is below the company minimum (${minDoublesTriplesYears} yrs) — recruiter review`,
+      severity: 'review',
+    });
+  }
+
+  const hasDoublesChecklist = payload.endorsements.some((e) => e.includes('Doubles/Triples'));
+  if (payload.doublesTriplesEndorsement === 'no') {
+    flags.push({
+      code: 'no_doubles_triples_listed',
+      label: 'Does not currently hold a Doubles/Triples (T) endorsement — recruiter review',
+      severity: 'review',
+    });
+  }
+  if (payload.doublesTriplesEndorsement === 'yes' && !hasDoublesChecklist) {
+    flags.push({
+      code: 'doubles_triples_endorsement_conflict',
+      label:
+        'Conflict: Doubles/Triples (T) endorsement question answered Yes, but not checked in endorsements list — recruiter review',
+      severity: 'review',
+    });
+  } else if (payload.doublesTriplesEndorsement === 'no' && hasDoublesChecklist) {
+    flags.push({
+      code: 'doubles_triples_endorsement_conflict',
+      label:
+        'Conflict: Doubles/Triples (T) endorsement question answered No, but checked in endorsements list — recruiter review',
+      severity: 'review',
+    });
+  }
+
   if (payload.dotMedicalCardStatus === 'expired' || payload.dotMedicalCardStatus === 'none') {
     flags.push({
       code: 'dot_medical_review',
@@ -489,7 +690,7 @@ export function evaluateQualificationFlags(
         severity: 'review',
       });
     }
-  } else if (!payload.endorsements.some((e) => e.includes('Doubles/Triples'))) {
+  } else if (!payload.doublesTriplesEndorsement && !hasDoublesChecklist) {
     flags.push({
       code: 'no_doubles_triples_listed',
       label: 'Doubles/Triples (T) endorsement not listed — verify for linehaul assignments',
@@ -500,24 +701,25 @@ export function evaluateQualificationFlags(
   return flags;
 }
 
-export function getRequiredDocumentKinds(params: {
-  cdlUploadEnabled: boolean;
-  dotMedicalUploadEnabled: boolean;
+export const REQUIRED_DOCUMENT_KINDS: readonly ApplicantUploadableFileKind[] = [
+  'resume',
+  'cdl_front',
+  'cdl_back',
+  'dot_medical_card',
+] as const;
+
+export function getRequiredDocumentKinds(_params?: {
+  cdlUploadEnabled?: boolean;
+  dotMedicalUploadEnabled?: boolean;
 }): ApplicantUploadableFileKind[] {
-  const required: ApplicantUploadableFileKind[] = [];
-  if (params.cdlUploadEnabled) {
-    required.push('cdl_front', 'cdl_back');
-  }
-  if (params.dotMedicalUploadEnabled) {
-    required.push('dot_medical_card');
-  }
-  return required;
+  // SRS 4.6: Resume, CDL front/back, and DOT medical card are always required regardless of legacy upload flags.
+  return [...REQUIRED_DOCUMENT_KINDS];
 }
 
 export function evaluateMissingRequiredDocuments(params: {
   uploadedFileKinds: readonly string[];
-  cdlUploadEnabled: boolean;
-  dotMedicalUploadEnabled: boolean;
+  cdlUploadEnabled?: boolean;
+  dotMedicalUploadEnabled?: boolean;
 }): {
   ok: boolean;
   missingKinds: ApplicantUploadableFileKind[];
@@ -525,7 +727,7 @@ export function evaluateMissingRequiredDocuments(params: {
   message: string | null;
 } {
   const present = new Set(params.uploadedFileKinds);
-  const required = getRequiredDocumentKinds(params);
+  const required = getRequiredDocumentKinds();
   const missingKinds = required.filter((kind) => !present.has(kind));
   const missingLabels = missingKinds.map((kind) => APPLICATION_FILE_KIND_LABELS[kind]);
   return {
@@ -559,6 +761,11 @@ export function isValidApplicationStatus(value: string): value is ApplicationSta
   return (APPLICATION_STATUSES as readonly string[]).includes(value);
 }
 
+export const RESUME_UPLOAD_MIME_TYPES = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+] as const;
+
 export const DOCUMENT_IMAGE_UPLOAD_MIME_TYPES = [
   'application/pdf',
   'image/jpeg',
@@ -584,11 +791,24 @@ export function resolveUploadMimeType(file: { name: string; type: string }): str
   const ext = file.name.toLowerCase().split('.').pop() || '';
   if (ext === 'pdf') return 'application/pdf';
   if (ext === 'docx') return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (ext === 'doc') return 'application/msword';
   if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
   if (ext === 'png') return 'image/png';
   if (ext === 'heic') return 'image/heic';
   if (ext === 'heif') return 'image/heif';
   return declared;
+}
+
+export function getResumeUploadValidationError(file: { name: string; type: string }): string | null {
+  const mimeType = resolveUploadMimeType(file);
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.doc') || mimeType === 'application/msword') {
+    return 'Older Word (.doc) files are not accepted for résumés. Save it as PDF or .docx first.';
+  }
+  if (!(RESUME_UPLOAD_MIME_TYPES as readonly string[]).includes(mimeType)) {
+    return 'Unsupported format for Resume. Upload only a PDF or Word (.docx) file.';
+  }
+  return null;
 }
 
 export function toTypedUploadFile(file: File, mimeType: string): File {
@@ -626,6 +846,11 @@ export const EMPTY_APPLICATION_FORM: ApplicationFormPayload = {
   cdlState: 'PA',
   cdlExpiration: '',
   endorsements: [],
+  totalTractorTrailerYears: '',
+  tractorTrailerYearsLast3: '',
+  tractorTrailerYearsLast10: '',
+  doublesTriplesYears: '',
+  doublesTriplesEndorsement: '',
   commercialDrivingYears: '',
   tractorTrailer2of3: '',
   tractorTrailer5of10: '',

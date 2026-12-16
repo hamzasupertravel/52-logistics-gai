@@ -4,6 +4,7 @@ import { ArrowLeft, Home } from 'lucide-react';
 import { SiteHeader } from '@/components/layout/SiteHeader';
 import { SiteFooter } from '@/components/layout/SiteFooter';
 import { ApplicationWizard } from '@/components/apply/ApplicationWizard';
+import { ResumeSavedApplicationCard } from '@/components/apply/ResumeSavedApplicationCard';
 import {
   getPublicJobs,
   getPublicSiteSettings,
@@ -19,7 +20,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = buildPublicMetadata({
   title: 'Apply Online | 52 Logistics, Inc.',
   description:
-    'Complete your mobile-ready 6-step employment application for Terminal 170 (Lewisberry, PA), Terminal 176 (Middletown, PA), or the Flex Driver Program with 52 Logistics, Inc.',
+    'Complete your mobile-ready 6-step employment application for Terminal 170 — Harrisburg (Lewisberry, PA), Terminal 176 — East Harrisburg (Middletown, PA), or the Flex Driver Program with 52 Logistics, Inc.',
   path: '/apply',
 });
 
@@ -72,6 +73,8 @@ export default async function ApplyPage({
             </span>
           </div>
 
+          <ResumeSavedApplicationCard />
+
           <ApplicationWizard
             jobs={jobs}
             activeTerminals={terminals}
@@ -79,6 +82,7 @@ export default async function ApplyPage({
             cdlUploadEnabled={applyConfig.cdlUploadEnabled}
             dotMedicalUploadEnabled={applyConfig.dotMedicalUploadEnabled}
             voluntaryDemographicsEnabled={applyConfig.voluntaryDemographicsEnabled}
+            resumeAutofillEnabled={applyConfig.resumeAutofillEnabled}
             certificationText={applyConfig.certificationText}
             isStaging={isStaging()}
           />

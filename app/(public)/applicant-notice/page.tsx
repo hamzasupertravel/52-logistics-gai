@@ -18,15 +18,15 @@ const APPLICANT_NOTICE_SECTIONS: LegalSection[] = [
   {
     heading: 'Purpose of Application Collection',
     paragraphs: [
-      '52 Logistics, Inc. collects application responses solely to evaluate interest and qualifications for driving opportunities across Terminal 170 (Lewisberry, PA), Terminal 176 (Middletown, PA), and the Flex Driver Program.',
+      '52 Logistics, Inc. collects application responses solely to evaluate interest and qualifications for driving opportunities across Terminal 170 — Harrisburg (Lewisberry, PA), Terminal 176 — East Harrisburg (Middletown, PA), and the Flex Driver Program.',
       'Submission of an application initiates human recruiting review and does not create an employment contract, guarantee of hours, or promise of a position.',
     ],
   },
   {
-    heading: 'Separate Third-Party Screening (First Advantage)',
+    heading: 'Pre-Employment Screening (First Advantage)',
     paragraphs: [
-      '52 Logistics does not perform automated hiring or automated rejection. Where recruiting advances a candidacy, qualification checks, background screening, and driver qualification workflows may be initiated separately through First Advantage.',
-      'If invited to First Advantage, you will receive separate communications and authorizations directly through First Advantage’s secure candidate experience.',
+      '52 Logistics does not perform automated hiring or automated rejection. Where recruiting advances a candidacy, pre-employment screening and qualification workflows are administered through First Advantage as required for FedEx operations.',
+      'If invited to First Advantage, you will receive communications and authorizations directly through First Advantage’s secure candidate experience.',
     ],
   },
   {
@@ -49,7 +49,7 @@ export default async function ApplicantNoticePage() {
   return (
     <LegalDraftPage
       title="Applicant Privacy & Screening Notice"
-      subtitle="Notice for prospective drivers applying to 52 Logistics, Inc. regarding data handling, First Advantage screening separation, and electronic records."
+      subtitle="Notice for prospective drivers applying to 52 Logistics, Inc. regarding data handling, First Advantage screening, and electronic records."
       approvalState={page?.approval_state}
       effectiveNote="Version 0.1 Draft · Covers electronic consent & screening handoff disclosures · Pending legal approval."
       sections={APPLICANT_NOTICE_SECTIONS}

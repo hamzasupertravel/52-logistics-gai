@@ -4,10 +4,11 @@ import { requireApiRole } from '@/lib/auth/api-guard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { APPLICATION_STATUS_LABELS, type ApplicationStatus } from '@/lib/domain/rules';
 import {
+  formatHowHeardDisplay,
   HOW_HEARD_LABELS,
   isValidApplicationStatus,
   sanitizeCsvCell,
-  type HowHeardOption,
+  type AllHowHeardOption,
 } from '@/lib/recruiting/validation';
 import { recordAuditEvent } from '@/lib/audit';
 import { buildWatermarkText, watermarkPdf } from '@/lib/security/watermark';
@@ -103,9 +104,10 @@ export async function GET(request: NextRequest) {
     const ans = (r.answers ?? {}) as Record<string, unknown>;
     const howHeardRaw = String(ans.howHeard || '');
     const howHeardLabel =
-      howHeardRaw && (howHeardRaw as HowHeardOption) in HOW_HEARD_LABELS
-        ? HOW_HEARD_LABELS[howHeardRaw as HowHeardOption]
+      howHeardRaw && (howHeardRaw as AllHowHeardOption) in HOW_HEARD_LABELS
+        ? HOW_HEARD_LABELS[howHeardRaw as AllHowHeardOption]
         : howHeardRaw;
+    const howHeardPdf = formatHowHeardDisplay(ans.howHeard, ans.howHeardDetail);
     const flags = Array.isArray(r.qualification_flags)
       ? r.qualification_flags.map((f) => String((f as Record<string, unknown>)?.code || '')).filter(Boolean)
       : [];
@@ -113,7 +115,7 @@ export async function GET(request: NextRequest) {
     return {
       referenceNumber: r.reference_number,
       opening: jobObj?.title ? `${jobObj.title} (${jobObj.days_schedule || ''})` : 'Unassigned',
-      terminal: termObj?.name ? `${termObj.name} (${termObj.code || ''})` : r.is_flex ? 'Flex (Multi/Any)' : 'Unassigned',
+      terminal: termObj?.name ? `${termObj.name} (${termObj.code || ''})` : r.is_flex ? 'Flex (No Assigned Terminal)' : 'Unassigned',
       applicantName: r.applicant_name || 'Draft',
       preferredName: r.preferred_name || '',
       email: r.email || '',
@@ -121,10 +123,25 @@ export async function GET(request: NextRequest) {
       streetAddress: String(ans.streetAddress || ''),
       location: [r.city, r.state, r.zip].filter(Boolean).join(', '),
       cdlExpiration: String(ans.cdlExpiration || ''),
+      totalTractorTrailerYears:
+        ans.totalTractorTrailerYears != null ? String(ans.totalTractorTrailerYears) : '',
+      tractorTrailerYearsLast3:
+        ans.tractorTrailerYearsLast3 != null ? String(ans.tractorTrailerYearsLast3) : '',
+      tractorTrailerYearsLast10:
+        ans.tractorTrailerYearsLast10 != null ? String(ans.tractorTrailerYearsLast10) : '',
+      doublesTriplesYears:
+        ans.doublesTriplesYears != null ? String(ans.doublesTriplesYears) : '',
+      doublesTriplesEndorsement:
+        ans.doublesTriplesEndorsement === 'yes'
+          ? 'Yes'
+          : ans.doublesTriplesEndorsement === 'no'
+            ? 'No'
+            : '',
       tractorTrailer2of3: String(ans.tractorTrailer2of3 || ''),
       tractorTrailer5of10: String(ans.tractorTrailer5of10 || ''),
       howHeard: howHeardLabel,
       howHeardDetail: String(ans.howHeardDetail || ''),
+      howHeardPdf,
       status: APPLICATION_STATUS_LABELS[r.status] || r.status,
       submittedAt: r.submitted_at ? r.submitted_at.slice(0, 10) : 'Draft',
       assignedRecruiter: assignedObj?.full_name || 'Unassigned',
@@ -158,6 +175,11 @@ export async function GET(request: NextRequest) {
       'Street Address',
       'City / State / ZIP',
       'CDL Expiration',
+      'Total Tractor-Trailer Yrs',
+      'Tractor-Trailer Yrs (Last 3 Yrs)',
+      'Tractor-Trailer Yrs (Last 10 Yrs)',
+      'Doubles/Triples Yrs',
+      'Doubles/Triples (T) Endorsement',
       'Tractor-Trailer 2+ Yrs (Last 3 Yrs)',
       'Tractor-Trailer 5+ Yrs (Last 10 Yrs)',
       'How Heard',
@@ -185,6 +207,11 @@ export async function GET(request: NextRequest) {
           row.streetAddress,
           row.location,
           row.cdlExpiration,
+          row.totalTractorTrailerYears,
+          row.tractorTrailerYearsLast3,
+          row.tractorTrailerYearsLast10,
+          row.doublesTriplesYears,
+          row.doublesTriplesEndorsement,
           row.tractorTrailer2of3,
           row.tractorTrailer5of10,
           row.howHeard,
@@ -258,11 +285,12 @@ export async function GET(request: NextRequest) {
     y -= 20;
 
     page.drawText('Reference', { x: marginX, y, size: 8.5, font: fontBold });
-    page.drawText('Applicant', { x: marginX + 95, y, size: 8.5, font: fontBold });
-    page.drawText('Opening', { x: marginX + 235, y, size: 8.5, font: fontBold });
-    page.drawText('Status', { x: marginX + 410, y, size: 8.5, font: fontBold });
-    page.drawText('First Advantage', { x: marginX + 555, y, size: 8.5, font: fontBold });
-    page.drawText('Submitted', { x: marginX + 670, y, size: 8.5, font: fontBold });
+    page.drawText('Applicant', { x: marginX + 86, y, size: 8.5, font: fontBold });
+    page.drawText('Opening', { x: marginX + 206, y, size: 8.5, font: fontBold });
+    page.drawText('How Heard', { x: marginX + 356, y, size: 8.5, font: fontBold });
+    page.drawText('Status', { x: marginX + 492, y, size: 8.5, font: fontBold });
+    page.drawText('First Advantage', { x: marginX + 595, y, size: 8.5, font: fontBold });
+    page.drawText('Submitted', { x: marginX + 680, y, size: 8.5, font: fontBold });
     y -= 10;
   };
 
@@ -278,7 +306,7 @@ export async function GET(request: NextRequest) {
   }
 
   for (const row of normalizedRows) {
-    if (y < 48) {
+    if (y < 54) {
       page = pdfDoc.addPage([792, 612]);
       y = 570;
       drawHeader();
@@ -286,12 +314,25 @@ export async function GET(request: NextRequest) {
     const clean = (s: string, max: number) =>
       s.replace(/[^\x20-\x7E]/g, ' ').slice(0, max);
 
-    page.drawText(clean(row.referenceNumber, 18), { x: marginX, y, size: 8, font: fontRegular });
-    page.drawText(clean(row.applicantName, 26), { x: marginX + 95, y, size: 8, font: fontRegular });
-    page.drawText(clean(row.opening, 32), { x: marginX + 235, y, size: 8, font: fontRegular });
-    page.drawText(clean(row.status, 28), { x: marginX + 410, y, size: 8, font: fontRegular });
-    page.drawText(clean(row.fadvStatus, 22), { x: marginX + 555, y, size: 8, font: fontRegular });
-    page.drawText(clean(row.submittedAt, 12), { x: marginX + 670, y, size: 8, font: fontRegular });
+    page.drawText(clean(row.referenceNumber, 16), { x: marginX, y, size: 7.5, font: fontRegular });
+    page.drawText(clean(row.applicantName, 22), { x: marginX + 86, y, size: 7.5, font: fontRegular });
+    page.drawText(clean(row.opening, 28), { x: marginX + 206, y, size: 7.5, font: fontRegular });
+    page.drawText(clean(row.howHeardPdf, 26), { x: marginX + 356, y, size: 7.5, font: fontRegular });
+    page.drawText(clean(row.status, 18), { x: marginX + 492, y, size: 7.5, font: fontRegular });
+    page.drawText(clean(row.fadvStatus, 16), { x: marginX + 595, y, size: 7.5, font: fontRegular });
+    page.drawText(clean(row.submittedAt, 12), { x: marginX + 680, y, size: 7.5, font: fontRegular });
+    y -= 10;
+
+    const expSummary = row.totalTractorTrailerYears
+      ? `Total ${row.totalTractorTrailerYears}y / 3y ${row.tractorTrailerYearsLast3 || '0'}y / 10y ${row.tractorTrailerYearsLast10 || '0'}y / Dbl ${row.doublesTriplesYears || '0'}y / T ${row.doublesTriplesEndorsement || 'N/A'}`
+      : `2-in-3: ${row.tractorTrailer2of3 || 'N/A'} / 5-in-10: ${row.tractorTrailer5of10 || 'N/A'}`;
+    page.drawText(clean(`Exp: ${expSummary} | Flags: ${row.qualificationFlags}`, 130), {
+      x: marginX + 10,
+      y,
+      size: 6.8,
+      font: fontRegular,
+      color: rgb(0.36, 0.35, 0.43),
+    });
     y -= 14;
   }
 

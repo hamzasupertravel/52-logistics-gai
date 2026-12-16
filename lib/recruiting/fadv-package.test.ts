@@ -76,9 +76,10 @@ test('buildFadvPackageZipEntryName uses reference number only and never applican
   );
 });
 
-test('isStatusAllowedForFadvPackage permits only the five SRS 10.1 statuses', () => {
+test('isStatusAllowedForFadvPackage permits all six FADV package preparation statuses', () => {
   for (const s of [
     'ready_to_invite_fadv',
+    'fadv_package_prepared',
     'fadv_invitation_sent',
     'candidate_completing_fadv',
     'screening_complete_management_review',
@@ -131,12 +132,19 @@ test('buildFadvPackagePdfData & generateFadvApplicationPdf include approved fiel
       screening_result: 'SCREENING_RESULT_SENTINEL',
       answers: {
         streetAddress: '450 Riverfront Way',
+        howHeard: 'employee_referral',
+        howHeardDetail: 'Jordan Senior',
         authorizedToWork: 'yes',
         cdlStatus: 'active_cdl_a',
         cdlClass: 'Class A',
         cdlState: 'PA',
         cdlExpiration: '08/2028',
         endorsements: ['Doubles/Triples (T)'],
+        totalTractorTrailerYears: '6',
+        tractorTrailerYearsLast3: '2.5',
+        tractorTrailerYearsLast10: '6',
+        doublesTriplesYears: '3.5',
+        doublesTriplesEndorsement: 'yes',
         tractorTrailer2of3: 'yes',
         tractorTrailer5of10: 'yes',
         tractorTrailerMonths: '72',
@@ -227,7 +235,11 @@ test('buildFadvPackagePdfData & generateFadvApplicationPdf include approved fiel
     '52L-2026-FADV99',
     'Jordan Testdriver',
     '450 Riverfront Way',
+    'Current Employee Referral',
+    'Jordan Senior',
     '08/2028',
+    'Total Verifiable Tractor-Trailer Experience (Yrs)',
+    '3.5',
     'FX-884422',
     'Keystone Freight LLC',
     'Central PA Ground Contractor',
@@ -259,6 +271,22 @@ test('buildFadvPackagePdfData & generateFadvApplicationPdf include approved fiel
       `Rendered PDF leaked forbidden sentinel: ${forbidden}`
     );
   }
+
+  // Simplified Flex DTO (no legacy terminal/day preferences) uses clean Driver Portal wording
+  const simplifiedFlexDto = buildFadvPackagePdfData({
+    application: {
+      ...syntheticInput.application,
+      flex_preferred_terminal: null,
+      flex_days_available: [],
+      flex_preferred_hours: null,
+      flex_restrictions: null,
+    },
+    submission: syntheticInput.submission,
+    openingTitle: 'Flex Driver Program',
+    terminalLabel: 'No assigned terminal',
+  } as unknown as Parameters<typeof buildFadvPackagePdfData>[0]);
+  assert.match(simplifiedFlexDto.availability, /Driver Portal/i);
+  assert.equal(simplifiedFlexDto.availability.includes('Flex Preferred Terminal'), false);
 });
 
 test('cleanupExpiredFadvPackages removes only objects older than 1 hour inside nested folders', async () => {

@@ -38,14 +38,14 @@ export const metadata: Metadata = {
     template: '%s | 52 Logistics, Inc.',
   },
   description:
-    '52 Logistics, Inc. is an independent contracted service provider supporting FedEx operations across Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA).',
+    '52 Logistics, Inc. is an independent contracted service provider supporting FedEx operations across Terminal 170 — Harrisburg (Lewisberry, PA) and Terminal 176 — East Harrisburg (Middletown, PA).',
   robots: isStaging()
     ? { index: false, follow: false }
     : { index: true, follow: true },
   openGraph: {
     title: '52 Logistics, Inc. | Driving Careers & Driver Operations',
     description:
-      'Join a professional Harrisburg-area transportation team supporting Linehaul URR, Hybrid and P&D URR, and Flex operations across Terminal 170 and Terminal 176.',
+      'Join a professional Harrisburg-area transportation team supporting Linehaul URR, Hybrid and P&D URR, and Flex operations across Terminal 170 — Harrisburg and Terminal 176 — East Harrisburg.',
     type: 'website',
     siteName: '52 Logistics, Inc.',
   },
@@ -53,7 +53,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: '52 Logistics, Inc. | Driving Careers & Driver Operations',
     description:
-      'Terminal 170 (Lewisberry) and Terminal 176 (Middletown) driving careers and driver operations platform.',
+      'Terminal 170 — Harrisburg (Lewisberry) and Terminal 176 — East Harrisburg (Middletown) driving careers and driver operations platform.',
   },
   icons: {
     icon: '/brand/favicon-32.png',

@@ -204,7 +204,7 @@ export default async function AdminApplicationsPage({
                   defaultValue={statusFilter}
                   className="border border-[#DDD9CF] bg-[#FFFFFF] px-2.5 py-1 text-xs text-[#0E0B1F]"
                 >
-                  <option value="">All 14 Statuses</option>
+                  <option value="">All 15 Statuses</option>
                   {APPLICATION_STATUSES.map((st) => (
                     <option key={st} value={st}>
                       {APPLICATION_STATUS_LABELS[st]}

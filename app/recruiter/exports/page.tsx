@@ -111,7 +111,7 @@ export default async function RecruiterExportsPage({
                   defaultValue={defaultStatus}
                   className="mt-1.5 min-h-[44px] w-full border border-[#DDD9CF] bg-[#FFFFFF] px-3 text-xs"
                 >
-                  <option value="">All 14 Statuses</option>
+                  <option value="">All 15 Statuses</option>
                   {APPLICATION_STATUSES.map((st) => (
                     <option key={st} value={st}>
                       {APPLICATION_STATUS_LABELS[st]}

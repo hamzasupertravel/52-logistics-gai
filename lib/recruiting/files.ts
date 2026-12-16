@@ -71,28 +71,30 @@ export async function verifyUploadedFileSignature(params: {
 
   const detected = await fileTypeFromBuffer(buffer);
   const isResume = params.fileKind === 'resume';
-  // DOCX files are ZIP archives whose magic header may detect as application/zip or docx (only allowed for resume).
-  const allowedDetectedMimes = new Set<string>([
-    ...DOCUMENT_IMAGE_UPLOAD_MIME_TYPES,
-    'image/heic-sequence',
-    'image/heif-sequence',
-    ...(isResume
+  // New résumé uploads accept only PDF and DOCX (DOCX files are ZIP archives whose magic header may detect as application/zip).
+  const allowedDetectedMimes = new Set<string>(
+    isResume
       ? [
+          'application/pdf',
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           ...(params.declaredMimeType ===
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
             ? ['application/zip']
             : []),
         ]
-      : []),
-  ]);
+      : [
+          ...DOCUMENT_IMAGE_UPLOAD_MIME_TYPES,
+          'image/heic-sequence',
+          'image/heif-sequence',
+        ]
+  );
 
   if (!detected || !allowedDetectedMimes.has(detected.mime)) {
     await admin.storage.from('applicant-files').remove([params.storagePath]);
     return {
       ok: false,
       error: isResume
-        ? 'File signature verification failed. Upload only an authentic PDF, DOCX, JPG, PNG, or HEIC file.'
+        ? 'File signature verification failed. Upload only an authentic PDF or Word (.docx) file.'
         : 'File signature verification failed. Upload only an authentic PDF, JPG, PNG, or HEIC file.',
     };
   }

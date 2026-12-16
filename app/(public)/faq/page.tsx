@@ -13,7 +13,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: page?.title || 'Frequently Asked Questions | 52 Logistics, Inc.',
     description:
       page?.meta_description ||
-      'Answers to common questions about applying and driving with 52 Logistics, Inc. across Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA).',
+      'Answers to common questions about applying and driving with 52 Logistics, Inc. across Terminal 170 — Harrisburg (Lewisberry, PA) and Terminal 176 — East Harrisburg (Middletown, PA).',
     path: '/faq',
   });
 }
@@ -47,8 +47,9 @@ export default async function FaqPage() {
             Frequently Asked Questions.
           </SplitHeadline>
           <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#5C586E]">
-            Clear answers about Terminal 170 and Terminal 176 operations, the Flex Driver Program,
-            submitting an application, First Advantage screening, and document security.
+            Clear answers about Terminal 170 — Harrisburg and Terminal 176 — East Harrisburg
+            operations, the Flex Driver Program, submitting an application, First Advantage
+            screening, and document security.
           </p>
         </div>
       </section>
@@ -66,8 +67,8 @@ export default async function FaqPage() {
                 Ready to Apply?
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-[#A9A5BA]">
-                Browse open schedules across Terminal 170 and Terminal 176, or apply for the Flex
-                Driver Program.
+                Browse open schedules across Terminal 170 — Harrisburg and Terminal 176 — East
+                Harrisburg, or apply for the Flex Driver Program.
               </p>
               <div className="mt-5 flex flex-col gap-3">
                 <Link

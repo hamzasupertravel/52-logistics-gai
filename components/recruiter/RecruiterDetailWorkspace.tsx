@@ -37,7 +37,7 @@ import {
 } from '@/lib/security/watermark-text';
 import {
   formatApplicationFileKindLabel,
-  HOW_HEARD_LABELS,
+  formatHowHeardDisplay,
   type ApplicationFormPayload,
   type QualificationFlag,
 } from '@/lib/recruiting/validation';
@@ -515,11 +515,22 @@ export function RecruiterDetailWorkspace({
         setPackageErr(data.error || 'Unable to prepare First Advantage package.');
         return;
       }
+      if (data.status && typeof data.status === 'string') {
+        const nextStatus = data.status as ApplicationStatus;
+        if (nextStatus !== currentStatus) {
+          setStatusMsg(
+            `Status updated to ${data.statusLabel || APPLICATION_STATUS_LABELS[nextStatus]}.`
+          );
+        }
+        setCurrentStatus(nextStatus);
+        setToStatus(nextStatus);
+      }
       setPackageResult({
         url: data.url,
         expiresInSeconds: Number(data.expiresInSeconds) || 300,
         files: Array.isArray(data.files) ? data.files.map(String) : [],
       });
+      router.refresh();
     } catch {
       setPackageErr('Network error while preparing First Advantage package.');
     } finally {
@@ -766,11 +777,13 @@ export function RecruiterDetailWorkspace({
               {flexApproveErr && <p className="text-xs text-[#B91C1C]">{flexApproveErr}</p>}
               <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                 <div>
-                  <span className="block text-[#5C586E]">Preferred Terminal</span>
+                  <span className="block text-[#5C586E]">Assignment Model</span>
                   <strong className="text-[#0E0B1F]">
                     {application.flexPreferredTerminal === 'either'
-                      ? 'Either 170 or 176'
-                      : `Terminal ${application.flexPreferredTerminal || 'N/A'}`}
+                      ? 'Legacy preference: Either 170 or 176'
+                      : application.flexPreferredTerminal
+                        ? `Legacy preference: Terminal ${application.flexPreferredTerminal}`
+                        : 'No assigned terminal (shifts posted in Driver Portal once approved)'}
                   </strong>
                 </div>
                 <div>
@@ -787,29 +800,31 @@ export function RecruiterDetailWorkspace({
                     </strong>
                   </div>
                 )}
-                <div className="sm:col-span-2">
-                  <span className="block text-[#5C586E]">Days Available (Sunday–Saturday)</span>
-                  <strong className="text-[#0E0B1F]">
-                    {application.flexDaysAvailable && application.flexDaysAvailable.length > 0
-                      ? application.flexDaysAvailable.join(', ')
-                      : 'None selected'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="block text-[#5C586E]">Preferred Hours</span>
-                  <strong className="text-[#0E0B1F]">
-                    {application.flexPreferredHours || 'Not specified'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="block text-[#5C586E]">Schedule Restrictions</span>
-                  <strong className="text-[#0E0B1F]">
-                    {application.flexRestrictions || 'None listed'}
-                  </strong>
-                </div>
+                {application.flexDaysAvailable && application.flexDaysAvailable.length > 0 && (
+                  <div className="sm:col-span-2">
+                    <span className="block text-[#5C586E]">
+                      Legacy Days Available (Sunday–Saturday)
+                    </span>
+                    <strong className="text-[#0E0B1F]">
+                      {application.flexDaysAvailable.join(', ')}
+                    </strong>
+                  </div>
+                )}
+                {application.flexPreferredHours && (
+                  <div>
+                    <span className="block text-[#5C586E]">Legacy Preferred Hours</span>
+                    <strong className="text-[#0E0B1F]">{application.flexPreferredHours}</strong>
+                  </div>
+                )}
+                {application.flexRestrictions && (
+                  <div>
+                    <span className="block text-[#5C586E]">Legacy Schedule Restrictions</span>
+                    <strong className="text-[#0E0B1F]">{application.flexRestrictions}</strong>
+                  </div>
+                )}
                 {application.flexNotes && (
                   <div className="sm:col-span-2">
-                    <span className="block text-[#5C586E]">Applicant Flex Notes</span>
+                    <span className="block text-[#5C586E]">Legacy Applicant Flex Notes</span>
                     <p className="mt-0.5 text-[#0E0B1F]">{application.flexNotes}</p>
                   </div>
                 )}
@@ -851,13 +866,7 @@ export function RecruiterDetailWorkspace({
               <div>
                 <span className="block text-[#5C586E]">How Applicant Heard About Us</span>
                 <strong className="text-[#0E0B1F]">
-                  {answers.howHeard
-                    ? `${(HOW_HEARD_LABELS as Record<string, string>)[String(answers.howHeard)] ?? String(answers.howHeard)}${
-                        answers.howHeardDetail ? ` (${String(answers.howHeardDetail)})` : ''
-                      }`
-                    : answers.howHeardDetail
-                      ? String(answers.howHeardDetail)
-                      : 'Not specified'}
+                  {formatHowHeardDisplay(answers.howHeard, answers.howHeardDetail)}
                 </strong>
               </div>
               <div>
@@ -884,12 +893,25 @@ export function RecruiterDetailWorkspace({
               <div>
                 <span className="block text-[#5C586E]">Commercial &amp; Tractor-Trailer Experience</span>
                 <strong className="text-[#0E0B1F]">
-                  {String(answers.commercialDrivingYears || '0')} yrs commercial · 2-in-3 yrs:{' '}
-                  {String(answers.tractorTrailer2of3 || 'N/A').toUpperCase()} · 5-in-10 yrs:{' '}
-                  {String(answers.tractorTrailer5of10 || 'N/A').toUpperCase()}
-                  {answers.tractorTrailerMonths
-                    ? ` · ${String(answers.tractorTrailerMonths)} mos (info)`
-                    : ''}
+                  {answers.totalTractorTrailerYears !== undefined &&
+                  String(answers.totalTractorTrailerYears).trim() !== '' ? (
+                    <>
+                      Total: {String(answers.totalTractorTrailerYears)} yrs · Last 3 yrs:{' '}
+                      {String(answers.tractorTrailerYearsLast3 ?? '0')} yrs · Last 10 yrs:{' '}
+                      {String(answers.tractorTrailerYearsLast10 ?? '0')} yrs · Doubles/Triples:{' '}
+                      {String(answers.doublesTriplesYears ?? '0')} yrs · T Endorsement:{' '}
+                      {String(answers.doublesTriplesEndorsement || 'N/A').toUpperCase()}
+                    </>
+                  ) : (
+                    <>
+                      {String(answers.commercialDrivingYears || '0')} yrs commercial · 2-in-3 yrs:{' '}
+                      {String(answers.tractorTrailer2of3 || 'N/A').toUpperCase()} · 5-in-10 yrs:{' '}
+                      {String(answers.tractorTrailer5of10 || 'N/A').toUpperCase()}
+                      {answers.tractorTrailerMonths
+                        ? ` · ${String(answers.tractorTrailerMonths)} mos (info)`
+                        : ''}
+                    </>
+                  )}
                 </strong>
               </div>
               <div className="sm:col-span-2">
@@ -981,8 +1003,8 @@ export function RecruiterDetailWorkspace({
             <h2 className="text-sm font-bold uppercase tracking-wider text-[#0E0B1F]">
               Private Applicant Files ({files.length})
             </h2>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {(['cdl_front', 'cdl_back', 'dot_medical_card'] as const).map((reqKind) => {
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {(['resume', 'cdl_front', 'cdl_back', 'dot_medical_card'] as const).map((reqKind) => {
                 const hasKind = files.some((f) => f.file_kind === reqKind);
                 return (
                   <div
@@ -1100,6 +1122,7 @@ export function RecruiterDetailWorkspace({
                 <p className="text-xs text-[#5C586E]">
                   Package preparation is disabled until application status is{' '}
                   <strong>Qualified for First Advantage</strong>,{' '}
+                  <strong>First Advantage Document Package Prepared</strong>,{' '}
                   <strong>First Advantage Initiated</strong>,{' '}
                   <strong>First Advantage In Progress</strong>,{' '}
                   <strong>First Advantage Completed / FedEx Approval Confirmed</strong>, or{' '}
@@ -1452,11 +1475,19 @@ export function RecruiterDetailWorkspace({
                   className={inputClass}
                 >
                   {APPLICATION_STATUSES.map((st) => {
-                    const locked = isManagementOnlyStatus(st) && !canMakeHiringDecisions;
+                    const requiresPackageSkipOverride =
+                      currentStatus === 'ready_to_invite_fadv' && st === 'fadv_invitation_sent';
+                    const locked =
+                      (isManagementOnlyStatus(st) || requiresPackageSkipOverride) &&
+                      !canMakeHiringDecisions;
                     return (
                       <option key={st} value={st} disabled={locked}>
                         {APPLICATION_STATUS_LABELS[st]}
-                        {locked ? ' (Authorized management only)' : ''}
+                        {locked
+                          ? requiresPackageSkipOverride
+                            ? ' (Prepare package first or Authorized management override)'
+                            : ' (Authorized management only)'
+                          : ''}
                       </option>
                     );
                   })}
@@ -1464,8 +1495,19 @@ export function RecruiterDetailWorkspace({
                 {!canMakeHiringDecisions && (
                   <p className="mt-1 text-[11px] text-[#5C586E]">
                     Authorized management only for {MANAGEMENT_ONLY_STATUSES.map((st) => APPLICATION_STATUS_LABELS[st]).join(', ')}.
+                    {currentStatus === 'ready_to_invite_fadv'
+                      ? ' Prepare First Advantage Package first before moving to First Advantage Initiated.'
+                      : ''}
                   </p>
                 )}
+                {canMakeHiringDecisions &&
+                  currentStatus === 'ready_to_invite_fadv' &&
+                  toStatus === 'fadv_invitation_sent' && (
+                    <p className="mt-1 text-[11px] text-[#B45309]">
+                      Management override reason required to mark First Advantage Initiated without
+                      preparing the document package first.
+                    </p>
+                  )}
               </div>
 
               <div>

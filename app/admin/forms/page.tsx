@@ -24,6 +24,7 @@ export default async function AdminFormsPage() {
         'dot_medical_upload_enabled',
         'voluntary_demographics_enabled',
         'retention_policy',
+        'min_doubles_triples_years',
       ]);
     queryError = firstQueryErrorMessage([error], 'Failed to load form and retention settings');
     if (!queryError) {
@@ -40,6 +41,9 @@ export default async function AdminFormsPage() {
   const dotVal = settingsMap.dot_medical_upload_enabled?.value || {};
   const demoVal = settingsMap.voluntary_demographics_enabled?.value || {};
   const retVal = settingsMap.retention_policy?.value || {};
+  const minDoublesRaw = Number(settingsMap.min_doubles_triples_years?.value?.years ?? 0);
+  const minDoublesTriplesYears =
+    Number.isFinite(minDoublesRaw) && minDoublesRaw >= 0 ? Math.min(20, minDoublesRaw) : 0;
 
   return (
     <div className="space-y-6">
@@ -48,8 +52,8 @@ export default async function AdminFormsPage() {
           Application Forms &amp; Retention Controls
         </h1>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Control Step 5 CDL front/back and DOT Medical Card uploads, legal-gated voluntary
-          demographics, and automated application anonymization windows.
+          Configure doubles/triples review thresholds, view document requirement records, manage
+          legal-gated voluntary demographics, and run automated application anonymization windows.
         </p>
       </div>
 
@@ -60,11 +64,12 @@ export default async function AdminFormsPage() {
         />
       ) : (
         <FormsRetentionClient
+          minDoublesTriplesYears={minDoublesTriplesYears}
           cdlUpload={{
             enabled: Boolean(cdlVal.enabled),
             reason: String(
               cdlVal.reason ||
-                'Enabled for required Step 5 CDL front and back private storage uploads.'
+                'CDL front and back uploads are always required on all applications.'
             ),
             verified: settingsMap.cdl_upload_enabled?.verified ?? false,
           }}
@@ -72,7 +77,7 @@ export default async function AdminFormsPage() {
             enabled: Boolean(dotVal.enabled),
             reason: String(
               dotVal.reason ||
-                'Enabled for required Step 5 DOT medical card private storage uploads.'
+                'DOT medical card uploads are always required on all applications.'
             ),
             verified: settingsMap.dot_medical_upload_enabled?.verified ?? false,
           }}

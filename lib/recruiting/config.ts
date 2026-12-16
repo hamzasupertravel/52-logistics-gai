@@ -4,18 +4,22 @@ import {
   evaluateMissingRequiredDocuments,
 } from '@/lib/recruiting/validation';
 
+export const RESUME_AUTOFILL_ENABLED = false;
+
 export interface ApplyRuntimeConfig {
   cdlUploadEnabled: boolean;
   dotMedicalUploadEnabled: boolean;
   voluntaryDemographicsEnabled: boolean;
+  resumeAutofillEnabled: boolean;
   certificationText: string;
 }
 
 export async function getApplyRuntimeConfig(): Promise<ApplyRuntimeConfig> {
   const defaults: ApplyRuntimeConfig = {
-    cdlUploadEnabled: false,
-    dotMedicalUploadEnabled: false,
+    cdlUploadEnabled: true,
+    dotMedicalUploadEnabled: true,
     voluntaryDemographicsEnabled: false,
+    resumeAutofillEnabled: RESUME_AUTOFILL_ENABLED,
     certificationText: DEFAULT_APPLICATION_CERTIFICATION_TEXT,
   };
 
@@ -27,9 +31,8 @@ export async function getApplyRuntimeConfig(): Promise<ApplyRuntimeConfig> {
       .from('settings')
       .select('key, value, verified')
       .in('key', [
-        'cdl_upload_enabled',
-        'dot_medical_upload_enabled',
         'voluntary_demographics_enabled',
+        'resume_autofill_enabled',
       ]),
     admin
       .from('content_blocks')
@@ -41,14 +44,11 @@ export async function getApplyRuntimeConfig(): Promise<ApplyRuntimeConfig> {
 
   for (const row of settings ?? []) {
     const val = (row.value ?? {}) as Record<string, unknown>;
-    if (row.key === 'cdl_upload_enabled') {
-      defaults.cdlUploadEnabled = Boolean(val.enabled === true && row.verified);
-    }
-    if (row.key === 'dot_medical_upload_enabled') {
-      defaults.dotMedicalUploadEnabled = Boolean(val.enabled === true && row.verified);
-    }
     if (row.key === 'voluntary_demographics_enabled') {
       defaults.voluntaryDemographicsEnabled = Boolean(val.enabled === true && row.verified);
+    }
+    if (row.key === 'resume_autofill_enabled' && typeof val.enabled === 'boolean') {
+      defaults.resumeAutofillEnabled = val.enabled;
     }
   }
 
@@ -61,27 +61,25 @@ export async function getApplyRuntimeConfig(): Promise<ApplyRuntimeConfig> {
 
 type AdminSupabaseClient = NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
 
+export async function getMinDoublesTriplesYears(admin: AdminSupabaseClient): Promise<number> {
+  try {
+    const { data: setting } = await admin
+      .from('settings')
+      .select('value')
+      .eq('key', 'min_doubles_triples_years')
+      .maybeSingle();
+    const rawYears = Number((setting?.value as Record<string, unknown> | undefined)?.years ?? 0);
+    if (!Number.isFinite(rawYears) || rawYears < 0) return 0;
+    return Math.min(20, rawYears);
+  } catch {
+    return 0;
+  }
+}
+
 export async function checkApplicationRequiredDocuments(
   admin: AdminSupabaseClient,
   applicationId: string | null
 ) {
-  const { data: uploadSettings } = await admin
-    .from('settings')
-    .select('key, value, verified')
-    .in('key', ['cdl_upload_enabled', 'dot_medical_upload_enabled']);
-
-  let cdlUploadEnabled = false;
-  let dotMedicalUploadEnabled = false;
-  for (const row of uploadSettings ?? []) {
-    const val = (row.value ?? {}) as Record<string, unknown>;
-    if (row.key === 'cdl_upload_enabled') {
-      cdlUploadEnabled = Boolean(val.enabled === true && row.verified);
-    }
-    if (row.key === 'dot_medical_upload_enabled') {
-      dotMedicalUploadEnabled = Boolean(val.enabled === true && row.verified);
-    }
-  }
-
   let uploadedFileKinds: string[] = [];
   if (applicationId) {
     const { data: uploadedFiles } = await admin
@@ -93,7 +91,5 @@ export async function checkApplicationRequiredDocuments(
 
   return evaluateMissingRequiredDocuments({
     uploadedFileKinds,
-    cdlUploadEnabled,
-    dotMedicalUploadEnabled,
   });
 }

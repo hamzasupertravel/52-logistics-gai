@@ -84,9 +84,16 @@ export async function PATCH(
     );
   }
 
-  if (isManagementOnlyStatus(toStatus) && reason.length < 3) {
+  const isFadvPackageSkipOverride =
+    fromStatus === 'ready_to_invite_fadv' && toStatus === 'fadv_invitation_sent';
+
+  if ((isManagementOnlyStatus(toStatus) || isFadvPackageSkipOverride) && reason.length < 3) {
     return NextResponse.json(
-      { error: 'Enter a brief management reason when recording this hiring decision.' },
+      {
+        error: isFadvPackageSkipOverride
+          ? 'Enter a brief management override reason before marking First Advantage Initiated without preparing a package first.'
+          : 'Enter a brief management reason when recording this hiring decision.',
+      },
       { status: 400 }
     );
   }
@@ -128,6 +135,7 @@ export async function PATCH(
       fromStatus,
       toStatus,
       toLabel,
+      fadvPackageOverride: isFadvPackageSkipOverride || undefined,
       portalAccountAutoCreated: false,
     },
     ip,

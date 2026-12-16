@@ -26,7 +26,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: page?.title || 'About 52 Logistics, Inc. | Terminals 170 & 176',
     description:
       page?.meta_description ||
-      '52 Logistics, Inc. is a Pennsylvania-based independent contracted service provider supporting FedEx operations from Terminal 170 in Lewisberry and Terminal 176 in Middletown.',
+      '52 Logistics, Inc. is a Pennsylvania-based independent contracted service provider supporting FedEx operations from Terminal 170 — Harrisburg in Lewisberry and Terminal 176 — East Harrisburg in Middletown.',
     path: '/about',
   });
 }
@@ -36,7 +36,7 @@ const ONBOARDING_STEPS: TimelineItem[] = [
     number: '01',
     title: 'Direct Online Application',
     description:
-      'Choose a current Terminal 170, Terminal 176, or Flex Driver opening and submit one mobile-ready application with save-and-resume support.',
+      'Choose a current Terminal 170 — Harrisburg, Terminal 176 — East Harrisburg, or Flex Driver opening and submit one mobile-ready application with save-and-resume support.',
   },
   {
     number: '02',
@@ -240,8 +240,8 @@ export default async function AboutPage() {
             </SplitHeadline>
             <p className="mt-4 text-sm leading-relaxed text-[#5C586E] sm:text-base">
               Every new driver moves through the same documented workflow so expectations, safety
-              standards, and system setup are clear before dispatching from Terminal 170 or Terminal
-              176.
+              standards, and system setup are clear before dispatching from Terminal 170 — Harrisburg
+              or Terminal 176 — East Harrisburg.
             </p>
           </div>
 

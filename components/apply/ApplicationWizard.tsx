@@ -25,7 +25,6 @@ import type { PublicJob, PublicTerminal } from '@/lib/public/content';
 import {
   ACCOMMODATION_OPTIONS,
   ALLOWED_ENDORSEMENTS,
-  ALLOWED_UPLOAD_MIME_TYPES,
   CDL_CLASSES,
   CDL_STATUSES,
   CONTACT_EMPLOYER_OPTIONS,
@@ -34,23 +33,28 @@ import {
   EMPTY_APPLICATION_FORM,
   evaluateMissingRequiredDocuments,
   FEDEX_ID_STATUSES,
-  FLEX_DAYS,
   FLEX_JOB_SLUG,
-  FLEX_TERMINAL_PREFERENCES,
   formatApplicationFileKindLabel,
+  formatHowHeardDisplay,
+  getResumeUploadValidationError,
   HOW_HEARD_LABELS,
   HOW_HEARD_OPTIONS,
+  isReferralHowHeard,
   MAX_APPLICATION_FILE_BYTES,
   MAX_RESUME_FILE_BYTES,
   PREFERRED_CONTACTS,
   resolveUploadMimeType,
+  shouldShowHowHeardDetail,
   START_AVAILABILITY,
   SUBMIT_APPLICATION_SCHEMA,
   toTypedUploadFile,
+  type AllHowHeardOption,
   type ApplicantUploadableFileKind,
   type ApplicationFileKind,
   type ApplicationFormPayload,
 } from '@/lib/recruiting/validation';
+
+import { resolveInitialResumeStep } from '@/lib/recruiting/resume-step';
 
 export interface ApplicantFileMeta {
   id: string;
@@ -70,9 +74,11 @@ interface ApplicationWizardProps {
   initialFiles?: ApplicantFileMeta[];
   initialResumeToken?: string | null;
   initialReferenceNumber?: string | null;
-  cdlUploadEnabled: boolean;
-  dotMedicalUploadEnabled: boolean;
+  initialStep?: number;
+  cdlUploadEnabled?: boolean;
+  dotMedicalUploadEnabled?: boolean;
   voluntaryDemographicsEnabled: boolean;
+  resumeAutofillEnabled?: boolean;
   certificationText: string;
   isStaging: boolean;
 }
@@ -104,9 +110,11 @@ const STEP_FIELDS: Record<number, (keyof ApplicationFormPayload)[]> = {
     'cdlClass',
     'cdlState',
     'cdlExpiration',
-    'commercialDrivingYears',
-    'tractorTrailer2of3',
-    'tractorTrailer5of10',
+    'totalTractorTrailerYears',
+    'tractorTrailerYearsLast3',
+    'tractorTrailerYearsLast10',
+    'doublesTriplesYears',
+    'doublesTriplesEndorsement',
   ],
   3: [
     'scheduleAvailability',
@@ -134,24 +142,30 @@ function formatBytes(bytes: number): string {
 
 export function ApplicationWizard({
   jobs,
-  activeTerminals,
   initialJobSlug,
   initialData,
   initialFiles = [],
   initialResumeToken = null,
   initialReferenceNumber = null,
-  cdlUploadEnabled,
-  dotMedicalUploadEnabled,
+  initialStep,
   voluntaryDemographicsEnabled,
+  resumeAutofillEnabled = false,
   certificationText,
   isStaging,
 }: ApplicationWizardProps) {
-  const selectableFlexTerminals =
-    activeTerminals !== undefined
-      ? activeTerminals.filter((t) => t.is_active)
-      : null;
   const router = useRouter();
-  const [step, setStep] = useState<number>(1);
+  const [step, setStep] = useState<number>(() => {
+    if (typeof initialStep === 'number' && initialStep >= 1 && initialStep <= 6) {
+      return initialStep;
+    }
+    if (initialData) {
+      return resolveInitialResumeStep(
+        initialData,
+        initialFiles.map((f) => f.file_kind)
+      );
+    }
+    return 1;
+  });
   const [form, setForm] = useState<ApplicationFormPayload>(() => {
     const chosenSlug =
       initialData?.jobSlug || initialJobSlug || jobs[0]?.slug || 't170-linehaul-sun-thu';
@@ -171,6 +185,7 @@ export function ApplicationWizard({
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingKind, setUploadingKind] = useState<ApplicantUploadableFileKind | null>(null);
+  const [failedKinds, setFailedKinds] = useState<Partial<Record<ApplicantUploadableFileKind, string>>>({});
   const [removingFileId, setRemovingFileId] = useState<string | null>(null);
   const [saveReceipt, setSaveReceipt] = useState<{
     referenceNumber: string;
@@ -213,22 +228,6 @@ export function ApplicationWizard({
       if (!prev[key]) return prev;
       const next = { ...prev };
       delete next[key];
-      return next;
-    });
-  }
-
-  function toggleFlexDay(day: (typeof FLEX_DAYS)[number]) {
-    setForm((prev) => {
-      const exists = prev.flexDaysAvailable.includes(day);
-      const flexDaysAvailable = exists
-        ? prev.flexDaysAvailable.filter((d) => d !== day)
-        : [...prev.flexDaysAvailable, day];
-      return { ...prev, flexDaysAvailable };
-    });
-    setFieldErrors((prev) => {
-      if (!prev.flexDaysAvailable) return prev;
-      const next = { ...prev };
-      delete next.flexDaysAvailable;
       return next;
     });
   }
@@ -282,43 +281,62 @@ export function ApplicationWizard({
 
   function validateStep(targetStep: number): boolean {
     const parsed = SUBMIT_APPLICATION_SCHEMA.safeParse(form);
-    if (parsed.success) {
-      setFieldErrors({});
-      setBannerError(null);
-      return true;
-    }
-
-    const baseRelevant = STEP_FIELDS[targetStep] || [];
-    const relevantFields =
-      targetStep === 1 && form.jobSlug === FLEX_JOB_SLUG
-        ? [
-            ...baseRelevant,
-            'flexPreferredTerminal' as keyof ApplicationFormPayload,
-            'flexDaysAvailable' as keyof ApplicationFormPayload,
-            'fedexIdStatus' as keyof ApplicationFormPayload,
-          ]
-        : baseRelevant;
     const errors: Record<string, string> = {};
-    for (const issue of parsed.error.issues) {
-      const pathKey = issue.path[0] ? String(issue.path[0]) : '';
-      if (relevantFields.includes(pathKey as keyof ApplicationFormPayload) && !errors[pathKey]) {
-        errors[pathKey] = issue.message;
+
+    if (!parsed.success) {
+      const baseRelevant = STEP_FIELDS[targetStep] || [];
+      const relevantFields =
+        targetStep === 1 && form.jobSlug === FLEX_JOB_SLUG
+          ? [...baseRelevant, 'fedexIdStatus' as keyof ApplicationFormPayload]
+          : targetStep === 3 && form.jobSlug === FLEX_JOB_SLUG
+            ? baseRelevant.filter((f) => f !== 'scheduleAvailability')
+            : baseRelevant;
+
+      for (const issue of parsed.error.issues) {
+        const pathKey = issue.path[0] ? String(issue.path[0]) : '';
+        if (relevantFields.includes(pathKey as keyof ApplicationFormPayload) && !errors[pathKey]) {
+          errors[pathKey] = issue.message;
+        }
+      }
+
+      if (targetStep === 4) {
+        for (const issue of parsed.error.issues) {
+          if (issue.path[0] === 'additionalEmployers') {
+            errors.additionalEmployers =
+              issue.message || 'Complete or remove incomplete additional employer entries.';
+          }
+        }
       }
     }
 
-    if (targetStep === 4) {
-      for (const issue of parsed.error.issues) {
-        if (issue.path[0] === 'additionalEmployers') {
-          errors.additionalEmployers =
-            issue.message || 'Complete or remove incomplete additional employer entries.';
-        }
+    if (targetStep === 1) {
+      const hasResume = files.some((f) => f.file_kind === 'resume');
+      if (!hasResume) {
+        errors.resume = 'Upload your résumé (PDF or .docx) before continuing.';
       }
     }
 
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      setBannerError('Please correct the highlighted entries before continuing.');
+      setBannerError(
+        Object.keys(errors).length === 1 && errors.resume
+          ? errors.resume
+          : errors.resume
+            ? 'Upload your résumé and correct the highlighted entries before continuing.'
+            : 'Please correct the highlighted entries before continuing.'
+      );
       return false;
+    }
+
+    if (targetStep === 5) {
+      const docCheck = evaluateMissingRequiredDocuments({
+        uploadedFileKinds: files.map((f) => f.file_kind),
+      });
+      if (!docCheck.ok && docCheck.message) {
+        setFieldErrors({});
+        setBannerError(docCheck.message);
+        return false;
+      }
     }
 
     setFieldErrors({});
@@ -328,17 +346,6 @@ export function ApplicationWizard({
 
   function handleNextStep() {
     if (!validateStep(step)) return;
-    if (step === 5) {
-      const docCheck = evaluateMissingRequiredDocuments({
-        uploadedFileKinds: files.map((f) => f.file_kind),
-        cdlUploadEnabled,
-        dotMedicalUploadEnabled,
-      });
-      if (!docCheck.ok && docCheck.message) {
-        setBannerError(docCheck.message);
-        return;
-      }
-    }
     setStep((prev) => Math.min(6, prev + 1));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -441,22 +448,41 @@ export function ApplicationWizard({
     if (!file) return;
 
     setBannerError(null);
+    setFailedKinds((prev) => {
+      if (!prev[fileKind]) return prev;
+      const next = { ...prev };
+      delete next[fileKind];
+      return next;
+    });
+    if (fileKind === 'resume') {
+      setFieldErrors((prev) => {
+        if (!prev.resume) return prev;
+        const next = { ...prev };
+        delete next.resume;
+        return next;
+      });
+    }
+
     const mimeType = resolveUploadMimeType(file);
-    const allowedMimes =
-      fileKind === 'resume' ? ALLOWED_UPLOAD_MIME_TYPES : DOCUMENT_IMAGE_UPLOAD_MIME_TYPES;
-    if (!allowedMimes.includes(mimeType as never)) {
-      setBannerError(
-        fileKind === 'resume'
-          ? 'Unsupported format for Resume. Upload PDF, DOCX, JPG, PNG, or HEIC.'
-          : `Unsupported format for ${formatApplicationFileKindLabel(fileKind)}. Upload PDF, JPG, PNG, or HEIC.`
-      );
+    if (fileKind === 'resume') {
+      const resumeErr = getResumeUploadValidationError(file);
+      if (resumeErr) {
+        setFailedKinds((prev) => ({ ...prev, resume: resumeErr }));
+        setBannerError(resumeErr);
+        return;
+      }
+    } else if (!DOCUMENT_IMAGE_UPLOAD_MIME_TYPES.includes(mimeType as never)) {
+      const msg = `Unsupported format for ${formatApplicationFileKindLabel(fileKind)}. Upload PDF, JPG, PNG, or HEIC.`;
+      setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+      setBannerError(msg);
       return;
     }
+
     const maxBytes = fileKind === 'resume' ? MAX_RESUME_FILE_BYTES : MAX_APPLICATION_FILE_BYTES;
     if (file.size === 0 || file.size > maxBytes) {
-      setBannerError(
-        `File must be under ${Math.round(maxBytes / (1024 * 1024))} MB.`
-      );
+      const msg = `File must be under ${Math.round(maxBytes / (1024 * 1024))} MB.`;
+      setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+      setBannerError(msg);
       return;
     }
 
@@ -471,7 +497,9 @@ export function ApplicationWizard({
         token = await saveDraft(false);
       }
       if (!token) {
-        setBannerError('Could not initialize secure upload session. Check your email in Step 1 and try again.');
+        const msg = 'Could not initialize secure upload session. Check your email in Step 1 and try again.';
+        setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+        setBannerError(msg);
         return;
       }
 
@@ -490,7 +518,9 @@ export function ApplicationWizard({
       });
       const urlData = await urlRes.json();
       if (!urlRes.ok) {
-        setBannerError(urlData.error || 'Could not start private upload.');
+        const msg = urlData.error || 'Could not start private upload.';
+        setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+        setBannerError(msg);
         return;
       }
 
@@ -502,7 +532,9 @@ export function ApplicationWizard({
           .from('applicant-files')
           .uploadToSignedUrl(urlData.storagePath, urlData.uploadToken, uploadBody);
         if (uploadErr) {
-          setBannerError(uploadErr.message || 'Direct file upload failed.');
+          const msg = uploadErr.message || 'Direct file upload failed.';
+          setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+          setBannerError(msg);
           return;
         }
       } else {
@@ -512,7 +544,9 @@ export function ApplicationWizard({
           body: uploadBody,
         });
         if (!putRes.ok) {
-          setBannerError('File storage upload failed. Try again.');
+          const msg = 'File storage upload failed. Try again.';
+          setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+          setBannerError(msg);
           return;
         }
       }
@@ -533,7 +567,9 @@ export function ApplicationWizard({
       });
       const confirmData = await confirmRes.json();
       if (!confirmRes.ok) {
-        setBannerError(confirmData.error || 'File signature verification failed.');
+        const msg = confirmData.error || 'File signature verification failed.';
+        setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+        setBannerError(msg);
         return;
       }
 
@@ -545,7 +581,9 @@ export function ApplicationWizard({
         await deleteUploadedFile(oldId, token);
       }
     } catch {
-      setBannerError('Unexpected error during file upload.');
+      const msg = 'Unexpected error during file upload.';
+      setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+      setBannerError(msg);
     } finally {
       setUploadingKind(null);
     }
@@ -569,12 +607,16 @@ export function ApplicationWizard({
 
     const docCheck = evaluateMissingRequiredDocuments({
       uploadedFileKinds: files.map((f) => f.file_kind),
-      cdlUploadEnabled,
-      dotMedicalUploadEnabled,
     });
     if (!docCheck.ok && docCheck.message) {
       setBannerError(docCheck.message);
-      setStep(5);
+      if (docCheck.missingKinds.includes('resume')) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          resume: 'Upload your résumé (PDF or .docx) before submitting.',
+        }));
+      }
+      setStep(docCheck.missingKinds.includes('resume') ? 1 : 5);
       return;
     }
 
@@ -693,15 +735,25 @@ export function ApplicationWizard({
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#15803D]" aria-hidden="true" />
             <div className="min-w-0 flex-1 space-y-2">
               <p className="font-semibold">
-                Draft saved — Reference Number:{' '}
+                Your progress has been saved — Reference Number:{' '}
                 <span className="font-mono text-[#200C78] tabular-nums">
                   {saveReceipt.referenceNumber}
                 </span>
+              </p>
+              <p className="text-xs text-[#0E0B1F]">
+                To continue later, open the link in your email, or choose Resume Saved Application
+                on the application page and enter your email and reference number.
               </p>
               <p className="text-xs text-[#5C586E]">
                 {saveReceipt.emailDelivered
                   ? saveReceipt.emailNotice
                   : `Email status: ${saveReceipt.emailNotice}`}
+                {saveReceipt.expiresAt
+                  ? ` · Link expires ${new Date(saveReceipt.expiresAt).toLocaleString('en-US', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })}`
+                  : ''}
               </p>
 
               {isStaging && saveReceipt.resumeUrl && (
@@ -751,7 +803,8 @@ export function ApplicationWizard({
             Security Number (SSN), date of birth, driver&apos;s license number, MVR,
             Clearinghouse, or drug/background test records on this intake form. Required CDL and
             DOT medical card images are uploaded directly into private recruiting storage in Step 5.
-            If you advance, regulated screening is handled separately through First Advantage.
+            If you advance, pre-employment screening is administered through First Advantage as
+            required for FedEx operations.
           </span>
         </p>
       </div>
@@ -768,11 +821,163 @@ export function ApplicationWizard({
 
       {/* Step Content */}
       <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5 sm:p-8">
-        {step === 1 && (
+        {step === 1 && (() => {
+          const latestResume = files.find((f) => f.file_kind === 'resume');
+          const resumeUploading = uploadingKind === 'resume';
+          const resumeFail = failedKinds.resume || fieldErrors.resume;
+          const resumeStatusLabel = resumeUploading
+            ? 'Uploading'
+            : failedKinds.resume
+              ? 'Upload Failed'
+              : latestResume
+                ? 'Successfully Uploaded'
+                : 'Not Uploaded';
+          const resumeRemoving = latestResume && removingFileId === latestResume.id;
+          return (
           <div className="space-y-5">
             <h2 className="border-b border-[#DDD9CF] pb-3 text-lg font-bold text-[#0E0B1F]">
-              Step 1: Position &amp; Contact Information
+              Step 1: Résumé, Position &amp; Contact Information
             </h2>
+
+            {/* Résumé Card at the very top of Step 1 */}
+            <section
+              aria-label="Résumé Upload"
+              className={`border-2 p-5 space-y-4 ${
+                resumeFail
+                  ? 'border-[#B91C1C]/60 bg-[#FFFFFF]'
+                  : latestResume
+                    ? 'border-[#15803D]/50 bg-[#FFFFFF]'
+                    : 'border-[#200C78]/35 bg-[#F7F6F2]'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-[#0E0B1F]">
+                    Upload Your Résumé — Save Time <span className="text-[#B91C1C]">*</span>
+                  </h3>
+                  <p className="mt-1 text-xs text-[#5C586E]">
+                    {resumeAutofillEnabled
+                      ? 'Upload your current résumé. Once uploaded, you can use it to prefill your application details.'
+                      : 'Upload your current résumé. Our recruiting team will review it with your application.'}
+                  </p>
+                </div>
+                <span
+                  className={`shrink-0 border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
+                    resumeUploading
+                      ? 'border-[#200C78]/40 bg-[#EDE9FE] text-[#200C78]'
+                      : failedKinds.resume
+                        ? 'border-[#B91C1C]/40 bg-[#FEE2E2] text-[#B91C1C]'
+                        : latestResume
+                          ? 'border-[#15803D]/40 bg-[#DCFCE7] text-[#14532D]'
+                          : 'border-[#B34100]/40 bg-[#FFEDD5] text-[#9A3412]'
+                  }`}
+                >
+                  {resumeStatusLabel}
+                </span>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="email"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                >
+                  Email Address *
+                </label>
+                <input
+                  id="email"
+                  type="email"
+                  autoComplete="email"
+                  value={form.email}
+                  onChange={(e) => updateField('email', e.target.value)}
+                  className={inputBase}
+                  placeholder="you@example.com"
+                />
+                <p className="mt-1 text-xs text-[#5C586E]">
+                  We use your email to save your progress and send your private resume link.
+                </p>
+                {fieldErrors.email && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.email}</p>
+                )}
+              </div>
+
+              {latestResume && (
+                <div className="flex items-center justify-between gap-2 border border-[#DDD9CF] bg-[#FFFFFF] px-3 py-2 text-xs">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileText className="h-4 w-4 shrink-0 text-[#200C78]" aria-hidden="true" />
+                    <span className="truncate font-semibold text-[#0E0B1F]">
+                      {latestResume.original_filename}
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] text-[#5C586E] tabular-nums">
+                    {formatBytes(latestResume.byte_size)}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#F7F6F2] hover:bg-[#2C1299]">
+                  {resumeUploading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : latestResume ? (
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {resumeUploading
+                      ? 'Uploading...'
+                      : latestResume
+                        ? 'Replace Résumé'
+                        : 'Upload Résumé'}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    disabled={uploadingKind !== null || removingFileId !== null}
+                    onChange={(e) => handleFileUpload(e, 'resume', Boolean(latestResume))}
+                    className="sr-only"
+                  />
+                </label>
+
+                {latestResume && (
+                  <button
+                    type="button"
+                    disabled={Boolean(resumeRemoving) || uploadingKind !== null}
+                    onClick={() => deleteUploadedFile(latestResume.id)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 border border-[#B91C1C]/40 bg-[#FFFFFF] px-3 py-2 text-xs font-bold uppercase tracking-wider text-[#B91C1C] hover:bg-[#FEE2E2] disabled:opacity-50"
+                  >
+                    {resumeRemoving ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>Remove</span>
+                  </button>
+                )}
+
+                {resumeAutofillEnabled && (
+                  // TODO(P7): Extract uploaded résumé fields and prefill form
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex min-h-[44px] cursor-not-allowed items-center gap-1.5 border border-[#DDD9CF] bg-[#F7F6F2] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#5C586E] opacity-70"
+                  >
+                    <span>Autofill Application</span>
+                  </button>
+                )}
+              </div>
+
+              <p className="text-xs text-[#5C586E]">
+                PDF or Word (.docx) · Max 10 MB. If you have an older .doc file, save it as PDF or
+                .docx first.
+              </p>
+
+              {resumeFail && (
+                <p role="alert" className="text-xs font-semibold text-[#B91C1C]">
+                  {resumeFail}
+                </p>
+              )}
+            </section>
 
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -812,130 +1017,17 @@ export function ApplicationWizard({
               <div className="space-y-4 border-2 border-[#200C78]/30 bg-[#F7F6F2] p-4 sm:p-5">
                 <div className="border-b border-[#DDD9CF] pb-2.5">
                   <h3 className="text-sm font-bold uppercase tracking-wider text-[#200C78]">
-                    Flex Driver Program Details
+                    Flex Driver Program — Your Schedule. Your Choice. Your Commitment.
                   </h3>
-                  <p className="mt-1 text-xs text-[#5C586E]">
-                    Specify your preferred terminal, weekly availability (1–7 days), hours,
-                    restrictions, and FedEx ID status. Work is offered as needed with no recurring
-                    commitment.
+                  <p className="mt-1 text-xs leading-relaxed text-[#5C586E]">
+                    Flex drivers have no assigned terminal, no recurring schedule, and no fixed
+                    weekly commitment. Once approved, shifts will be posted in the Driver Portal so
+                    you can choose individual assignments when available. Work is not guaranteed,
+                    and there is no obligation to accept any offered assignment.
                   </p>
                 </div>
 
-                <div>
-                  <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
-                    Preferred Terminal *
-                  </span>
-                  {selectableFlexTerminals !== null && selectableFlexTerminals.length === 0 ? (
-                    <p className="mt-2 border border-[#B91C1C]/30 bg-[#FFFFFF] px-3 py-2 text-xs text-[#B91C1C]">
-                      No terminals are currently active for Flex assignments.
-                    </p>
-                  ) : (
-                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      {(selectableFlexTerminals !== null
-                        ? [
-                            ...selectableFlexTerminals.map((t) => ({
-                              value: t.code,
-                              label: `${t.name} (${t.city})`,
-                            })),
-                            ...(selectableFlexTerminals.length >= 2
-                              ? [
-                                  {
-                                    value: 'either',
-                                    label: `Either Terminal (${selectableFlexTerminals
-                                      .map((t) => t.code)
-                                      .join(' or ')})`,
-                                  },
-                                ]
-                              : []),
-                          ]
-                        : FLEX_TERMINAL_PREFERENCES.map((termOpt) => ({
-                            value: termOpt,
-                            label:
-                              termOpt === '170'
-                                ? 'Terminal 170 (Lewisberry)'
-                                : termOpt === '176'
-                                  ? 'Terminal 176 (Middletown)'
-                                  : 'Either Terminal (170 or 176)',
-                          }))
-                      ).map((opt) => (
-                        <label
-                          key={opt.value}
-                          className={`flex min-h-[44px] cursor-pointer items-center gap-2 border px-3 py-2 text-xs font-medium ${
-                            form.flexPreferredTerminal === opt.value
-                              ? 'border-[#200C78] bg-[#FFFFFF] font-semibold text-[#200C78]'
-                              : 'border-[#DDD9CF] bg-[#FFFFFF] text-[#0E0B1F]'
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="flexPreferredTerminal"
-                            value={opt.value}
-                            checked={form.flexPreferredTerminal === opt.value}
-                            onChange={() => updateField('flexPreferredTerminal', opt.value)}
-                            className="h-4 w-4 accent-[#200C78]"
-                          />
-                          <span>{opt.label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                  {fieldErrors.flexPreferredTerminal && (
-                    <p className="mt-1 text-xs text-[#B91C1C]">
-                      {fieldErrors.flexPreferredTerminal}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
-                    Available Days (Sunday–Saturday) *
-                  </span>
-                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {FLEX_DAYS.map((day) => {
-                      const checked = form.flexDaysAvailable.includes(day);
-                      return (
-                        <label
-                          key={day}
-                          className={`flex min-h-[42px] cursor-pointer items-center gap-2 border px-3 py-2 text-xs ${
-                            checked
-                              ? 'border-[#200C78] bg-[#FFFFFF] font-semibold text-[#200C78]'
-                              : 'border-[#DDD9CF] bg-[#FFFFFF] text-[#0E0B1F]'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleFlexDay(day)}
-                            className="h-4 w-4 accent-[#200C78]"
-                          />
-                          <span>{day}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  {fieldErrors.flexDaysAvailable && (
-                    <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.flexDaysAvailable}</p>
-                  )}
-                </div>
-
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="flexPreferredHours"
-                      className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
-                    >
-                      Preferred Hours / Shift Window
-                    </label>
-                    <input
-                      id="flexPreferredHours"
-                      type="text"
-                      value={form.flexPreferredHours}
-                      onChange={(e) => updateField('flexPreferredHours', e.target.value)}
-                      className={inputBase}
-                      placeholder="e.g., Weekends daytime, evenings after 3 PM"
-                    />
-                  </div>
-
                   <div>
                     <label
                       htmlFor="fedexIdStatus"
@@ -975,7 +1067,7 @@ export function ApplicationWizard({
 
                   {(form.fedexIdStatus === 'active' ||
                     form.fedexIdStatus === 'expired_or_former') && (
-                    <div className="sm:col-span-2">
+                    <div>
                       <label
                         htmlFor="fedexIdNumber"
                         className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
@@ -995,40 +1087,6 @@ export function ApplicationWizard({
                       )}
                     </div>
                   )}
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="flexRestrictions"
-                    className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
-                  >
-                    Scheduling Restrictions or Other Commitments
-                  </label>
-                  <input
-                    id="flexRestrictions"
-                    type="text"
-                    value={form.flexRestrictions}
-                    onChange={(e) => updateField('flexRestrictions', e.target.value)}
-                    className={inputBase}
-                    placeholder="e.g., Primary job Mon–Fri until 2 PM, cannot run Sundays"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="flexNotes"
-                    className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
-                  >
-                    Flex Availability Notes
-                  </label>
-                  <textarea
-                    id="flexNotes"
-                    rows={2}
-                    value={form.flexNotes}
-                    onChange={(e) => updateField('flexNotes', e.target.value)}
-                    className={inputBase}
-                    placeholder="Any helpful context about notice time needed, preferred runs, or terminal proximity."
-                  />
                 </div>
               </div>
             )}
@@ -1067,42 +1125,22 @@ export function ApplicationWizard({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="email" className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
-                  Email Address *
-                </label>
-                <input
-                  id="email"
-                  type="email"
-                  autoComplete="email"
-                  value={form.email}
-                  onChange={(e) => updateField('email', e.target.value)}
-                  className={inputBase}
-                  placeholder="you@example.com"
-                />
-                {fieldErrors.email && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.email}</p>
-                )}
-              </div>
-
-              <div>
-                <label htmlFor="mobilePhone" className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
-                  Mobile Phone *
-                </label>
-                <input
-                  id="mobilePhone"
-                  type="tel"
-                  autoComplete="tel"
-                  value={form.mobilePhone}
-                  onChange={(e) => updateField('mobilePhone', e.target.value)}
-                  className={inputBase}
-                  placeholder="(717) 555-0140"
-                />
-                {fieldErrors.mobilePhone && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.mobilePhone}</p>
-                )}
-              </div>
+            <div>
+              <label htmlFor="mobilePhone" className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
+                Mobile Phone *
+              </label>
+              <input
+                id="mobilePhone"
+                type="tel"
+                autoComplete="tel"
+                value={form.mobilePhone}
+                onChange={(e) => updateField('mobilePhone', e.target.value)}
+                className={inputBase}
+                placeholder="(717) 555-0140"
+              />
+              {fieldErrors.mobilePhone && (
+                <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.mobilePhone}</p>
+              )}
             </div>
 
             <div>
@@ -1218,14 +1256,31 @@ export function ApplicationWizard({
                   htmlFor="howHeard"
                   className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
                 >
-                  How Did You Hear About Us? (Optional)
+                  How did you hear about 52 Logistics, Inc.?{' '}
+                  <span className="font-normal text-[#5C586E]">(Optional)</span>
                 </label>
                 <select
                   id="howHeard"
                   value={form.howHeard}
-                  onChange={(e) =>
-                    updateField('howHeard', e.target.value as ApplicationFormPayload['howHeard'])
-                  }
+                  onChange={(e) => {
+                    const nextVal = e.target.value as ApplicationFormPayload['howHeard'];
+                    const prevVal = form.howHeard;
+                    const switchedType =
+                      !shouldShowHowHeardDetail(nextVal) ||
+                      isReferralHowHeard(nextVal) !== isReferralHowHeard(prevVal);
+                    setForm((prev) => ({
+                      ...prev,
+                      howHeard: nextVal,
+                      howHeardDetail: switchedType ? '' : prev.howHeardDetail,
+                    }));
+                    setFieldErrors((prev) => {
+                      if (!prev.howHeard && !prev.howHeardDetail) return prev;
+                      const next = { ...prev };
+                      delete next.howHeard;
+                      delete next.howHeardDetail;
+                      return next;
+                    });
+                  }}
                   className={inputBase}
                 >
                   <option value="">Select source (optional)...</option>
@@ -1234,29 +1289,46 @@ export function ApplicationWizard({
                       {HOW_HEARD_LABELS[opt]}
                     </option>
                   ))}
+                  {form.howHeard &&
+                    !(HOW_HEARD_OPTIONS as readonly string[]).includes(form.howHeard) && (
+                      <option value={form.howHeard}>
+                        {(HOW_HEARD_LABELS as Record<AllHowHeardOption, string>)[
+                          form.howHeard as AllHowHeardOption
+                        ] ?? form.howHeard}
+                      </option>
+                    )}
                 </select>
               </div>
 
-              <div>
-                <label
-                  htmlFor="howHeardDetail"
-                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
-                >
-                  Source / Referral Detail (Optional)
-                </label>
-                <input
-                  id="howHeardDetail"
-                  type="text"
-                  maxLength={120}
-                  value={form.howHeardDetail}
-                  onChange={(e) => updateField('howHeardDetail', e.target.value)}
-                  className={inputBase}
-                  placeholder="Optional referrer name, event, or site"
-                />
-                {fieldErrors.howHeardDetail && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.howHeardDetail}</p>
-                )}
-              </div>
+              {shouldShowHowHeardDetail(form.howHeard) && (
+                <div>
+                  <label
+                    htmlFor="howHeardDetail"
+                    className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                  >
+                    {isReferralHowHeard(form.howHeard)
+                      ? "Referring employee's name"
+                      : 'Please specify'}{' '}
+                    <span className="font-normal text-[#5C586E]">(Optional)</span>
+                  </label>
+                  <input
+                    id="howHeardDetail"
+                    type="text"
+                    maxLength={120}
+                    value={form.howHeardDetail}
+                    onChange={(e) => updateField('howHeardDetail', e.target.value)}
+                    className={inputBase}
+                    placeholder={
+                      isReferralHowHeard(form.howHeard)
+                        ? "Enter referring employee's name"
+                        : 'Tell us how you heard about 52 Logistics'
+                    }
+                  />
+                  {fieldErrors.howHeardDetail && (
+                    <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.howHeardDetail}</p>
+                  )}
+                </div>
+              )}
             </div>
 
             <label className="flex min-h-[44px] cursor-pointer items-start gap-3 border border-[#DDD9CF] bg-[#F7F6F2] p-3.5 text-sm">
@@ -1274,7 +1346,8 @@ export function ApplicationWizard({
               <p className="text-xs text-[#B91C1C]">{fieldErrors.age21Confirmed}</p>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {step === 2 && (
           <div className="space-y-5">
@@ -1403,24 +1476,141 @@ export function ApplicationWizard({
 
               <div>
                 <label
-                  htmlFor="commercialDrivingYears"
+                  htmlFor="totalTractorTrailerYears"
                   className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
                 >
-                  Years of Commercial Driving Experience *
+                  Total Years of Verifiable Tractor-Trailer Experience *
                 </label>
                 <input
-                  id="commercialDrivingYears"
-                  type="text"
-                  inputMode="numeric"
-                  value={form.commercialDrivingYears}
-                  onChange={(e) => updateField('commercialDrivingYears', e.target.value)}
+                  id="totalTractorTrailerYears"
+                  type="number"
+                  min={0}
+                  max={60}
+                  step="0.1"
+                  inputMode="decimal"
+                  value={form.totalTractorTrailerYears}
+                  onChange={(e) => updateField('totalTractorTrailerYears', e.target.value)}
                   className={inputBase}
-                  placeholder="e.g. 3 (enter 0 if none)"
+                  placeholder="e.g. 6 (enter 0 if none)"
                 />
-                {fieldErrors.commercialDrivingYears && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.commercialDrivingYears}</p>
+                {fieldErrors.totalTractorTrailerYears && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">
+                    {fieldErrors.totalTractorTrailerYears}
+                  </p>
                 )}
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="tractorTrailerYearsLast3"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                >
+                  Tractor-Trailer Experience in Last 3 Years (Years) *
+                </label>
+                <input
+                  id="tractorTrailerYearsLast3"
+                  type="number"
+                  min={0}
+                  max={3}
+                  step="0.1"
+                  inputMode="decimal"
+                  value={form.tractorTrailerYearsLast3}
+                  onChange={(e) => updateField('tractorTrailerYearsLast3', e.target.value)}
+                  className={inputBase}
+                  placeholder="0 to 3 (e.g. 2.5)"
+                />
+                {fieldErrors.tractorTrailerYearsLast3 && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">
+                    {fieldErrors.tractorTrailerYearsLast3}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="tractorTrailerYearsLast10"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                >
+                  Tractor-Trailer Experience in Last 10 Years (Years) *
+                </label>
+                <input
+                  id="tractorTrailerYearsLast10"
+                  type="number"
+                  min={0}
+                  max={10}
+                  step="0.1"
+                  inputMode="decimal"
+                  value={form.tractorTrailerYearsLast10}
+                  onChange={(e) => updateField('tractorTrailerYearsLast10', e.target.value)}
+                  className={inputBase}
+                  placeholder="0 to 10 (e.g. 5)"
+                />
+                {fieldErrors.tractorTrailerYearsLast10 && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">
+                    {fieldErrors.tractorTrailerYearsLast10}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="doublesTriplesYears"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                >
+                  Years of Doubles/Triples Driving Experience *
+                </label>
+                <input
+                  id="doublesTriplesYears"
+                  type="number"
+                  min={0}
+                  max={60}
+                  step="0.1"
+                  inputMode="decimal"
+                  value={form.doublesTriplesYears}
+                  onChange={(e) => updateField('doublesTriplesYears', e.target.value)}
+                  className={inputBase}
+                  placeholder="e.g. 2 (enter 0 if none)"
+                />
+                {fieldErrors.doublesTriplesYears && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">
+                    {fieldErrors.doublesTriplesYears}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
+                Do you currently hold a Doubles/Triples (T) endorsement? *
+              </span>
+              <div className="mt-2 flex flex-wrap gap-3">
+                {(['yes', 'no'] as const).map((val) => (
+                  <label
+                    key={val}
+                    className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 border px-4 py-2 text-sm capitalize ${
+                      form.doublesTriplesEndorsement === val
+                        ? 'border-[#200C78] bg-[#F7F6F2] font-semibold text-[#200C78]'
+                        : 'border-[#DDD9CF] bg-[#FFFFFF]'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="doublesTriplesEndorsement"
+                      checked={form.doublesTriplesEndorsement === val}
+                      onChange={() => updateField('doublesTriplesEndorsement', val)}
+                      className="h-4 w-4 accent-[#200C78]"
+                    />
+                    <span>{val === 'yes' ? 'Yes' : 'No'}</span>
+                  </label>
+                ))}
+              </div>
+              {fieldErrors.doublesTriplesEndorsement && (
+                <p className="mt-1 text-xs text-[#B91C1C]">
+                  {fieldErrors.doublesTriplesEndorsement}
+                </p>
+              )}
             </div>
 
             <div>
@@ -1450,89 +1640,6 @@ export function ApplicationWizard({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
-                  I have at least 2 years of verifiable tractor-trailer experience in the last 3 years *
-                </span>
-                <div className="mt-2 flex flex-wrap gap-3">
-                  {(['yes', 'no'] as const).map((val) => (
-                    <label
-                      key={val}
-                      className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 border px-4 py-2 text-sm capitalize ${
-                        form.tractorTrailer2of3 === val
-                          ? 'border-[#200C78] bg-[#F7F6F2] font-semibold text-[#200C78]'
-                          : 'border-[#DDD9CF] bg-[#FFFFFF]'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="tractorTrailer2of3"
-                        checked={form.tractorTrailer2of3 === val}
-                        onChange={() => updateField('tractorTrailer2of3', val)}
-                        className="h-4 w-4 accent-[#200C78]"
-                      />
-                      <span>{val === 'yes' ? 'Yes' : 'No'}</span>
-                    </label>
-                  ))}
-                </div>
-                {fieldErrors.tractorTrailer2of3 && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.tractorTrailer2of3}</p>
-                )}
-              </div>
-
-              <div>
-                <span className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]">
-                  I have at least 5 years of verifiable tractor-trailer experience in the last 10 years *
-                </span>
-                <div className="mt-2 flex flex-wrap gap-3">
-                  {(['yes', 'no'] as const).map((val) => (
-                    <label
-                      key={val}
-                      className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 border px-4 py-2 text-sm capitalize ${
-                        form.tractorTrailer5of10 === val
-                          ? 'border-[#200C78] bg-[#F7F6F2] font-semibold text-[#200C78]'
-                          : 'border-[#DDD9CF] bg-[#FFFFFF]'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="tractorTrailer5of10"
-                        checked={form.tractorTrailer5of10 === val}
-                        onChange={() => updateField('tractorTrailer5of10', val)}
-                        className="h-4 w-4 accent-[#200C78]"
-                      />
-                      <span>{val === 'yes' ? 'Yes' : 'No'}</span>
-                    </label>
-                  ))}
-                </div>
-                {fieldErrors.tractorTrailer5of10 && (
-                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.tractorTrailer5of10}</p>
-                )}
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="tractorTrailerMonths"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
-              >
-                Approximate Months of Tractor-Trailer Experience (Optional / Informational)
-              </label>
-              <input
-                id="tractorTrailerMonths"
-                type="text"
-                inputMode="numeric"
-                value={form.tractorTrailerMonths}
-                onChange={(e) => updateField('tractorTrailerMonths', e.target.value)}
-                className={inputBase}
-                placeholder="e.g. 24 (optional)"
-              />
-              {fieldErrors.tractorTrailerMonths && (
-                <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.tractorTrailerMonths}</p>
-              )}
-            </div>
-
             <div>
               <label
                 htmlFor="linehaulPdExperience"
@@ -1558,25 +1665,27 @@ export function ApplicationWizard({
               Step 3: Availability, Safety &amp; Medical Readiness
             </h2>
 
-            <div>
-              <label
-                htmlFor="scheduleAvailability"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
-              >
-                Schedule &amp; Shift Availability {isFlexMode ? '(Optional)' : '*'}
-              </label>
-              <textarea
-                id="scheduleAvailability"
-                rows={3}
-                value={form.scheduleAvailability}
-                onChange={(e) => updateField('scheduleAvailability', e.target.value)}
-                className={inputBase}
-                placeholder="Confirm availability for the selected terminal schedule, weekends/nights if applicable, or preferred coverage."
-              />
-              {fieldErrors.scheduleAvailability && (
-                <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.scheduleAvailability}</p>
-              )}
-            </div>
+            {!isFlexMode && (
+              <div>
+                <label
+                  htmlFor="scheduleAvailability"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#0E0B1F]"
+                >
+                  Schedule &amp; Shift Availability *
+                </label>
+                <textarea
+                  id="scheduleAvailability"
+                  rows={3}
+                  value={form.scheduleAvailability}
+                  onChange={(e) => updateField('scheduleAvailability', e.target.value)}
+                  className={inputBase}
+                  placeholder="Confirm availability for the selected terminal schedule, weekends/nights if applicable, or preferred coverage."
+                />
+                {fieldErrors.scheduleAvailability && (
+                  <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.scheduleAvailability}</p>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -2000,13 +2109,13 @@ export function ApplicationWizard({
         {step === 5 && (
           <div className="space-y-5">
             <h2 className="border-b border-[#DDD9CF] pb-3 text-lg font-bold text-[#0E0B1F]">
-              Step 5: Qualification Documents &amp; Resume
+              Step 5: Qualification Documents &amp; Résumé
             </h2>
 
             <p className="text-sm text-[#5C586E]">
-              Upload photos or PDFs of your required qualification documents directly into our
-              private server-verified storage bucket accessible only to authorized recruiting and
-              administrative personnel. Resume upload is optional.
+              All four documents below (CDL Front, CDL Back, DOT Medical Card, and Résumé) are
+              required before submitting and are stored in our private server-verified bucket
+              accessible only to authorized recruiting and administrative personnel.
             </p>
 
             <div className="border border-[#F4640C]/40 bg-[#F7F6F2] p-4 text-xs text-[#0E0B1F]">
@@ -2020,61 +2129,73 @@ export function ApplicationWizard({
                   {
                     kind: 'cdl_front' as const,
                     title: formatApplicationFileKindLabel('cdl_front'),
-                    required: cdlUploadEnabled,
                     description: 'Front of your current Commercial Driver License',
                     formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
                     accept: 'image/*,application/pdf',
                     allowCamera: true,
+                    uploadButtonLabel: 'Upload CDL Front',
+                    replaceButtonLabel: 'Replace File',
                   },
                   {
                     kind: 'cdl_back' as const,
                     title: formatApplicationFileKindLabel('cdl_back'),
-                    required: cdlUploadEnabled,
                     description: 'Back of your current Commercial Driver License',
                     formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
                     accept: 'image/*,application/pdf',
                     allowCamera: true,
+                    uploadButtonLabel: 'Upload CDL Back',
+                    replaceButtonLabel: 'Replace File',
                   },
                   {
                     kind: 'dot_medical_card' as const,
                     title: formatApplicationFileKindLabel('dot_medical_card'),
-                    required: dotMedicalUploadEnabled,
                     description: 'Current valid Medical Examiner Certificate',
                     formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
                     accept: 'image/*,application/pdf',
                     allowCamera: true,
+                    uploadButtonLabel: 'Upload DOT Medical Card',
+                    replaceButtonLabel: 'Replace File',
                   },
                   {
                     kind: 'resume' as const,
                     title: formatApplicationFileKindLabel('resume'),
-                    required: false,
-                    description: 'Work history summary (optional)',
-                    formatNote: 'PDF, DOCX, JPG, PNG, or HEIC · Max 10 MB',
-                    accept: 'image/*,application/pdf,.docx',
-                    allowCamera: true,
+                    description: 'Synced with your Step 1 résumé upload',
+                    formatNote: 'PDF or Word (.docx) · Max 10 MB. Save older .doc files as PDF or .docx first.',
+                    accept: '.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    allowCamera: false,
+                    uploadButtonLabel: 'Upload Résumé',
+                    replaceButtonLabel: 'Replace Résumé',
                   },
                 ] as const
               ).map((card) => {
                 const uploadedForKind = files.filter((f) => f.file_kind === card.kind);
                 const latestFile = uploadedForKind[0];
                 const isUploading = uploadingKind === card.kind;
+                const failMessage = failedKinds[card.kind];
                 const isRemoving = latestFile && removingFileId === latestFile.id;
+                const statusLabel = isUploading
+                  ? 'Uploading'
+                  : failMessage
+                    ? 'Upload Failed'
+                    : latestFile
+                      ? 'Successfully Uploaded'
+                      : 'Not Uploaded';
                 return (
                   <div
                     key={card.kind}
                     className={`border p-5 space-y-3 ${
-                      latestFile
-                        ? 'border-[#15803D]/50 bg-[#FFFFFF]'
-                        : 'border-[#DDD9CF] bg-[#F7F6F2]'
+                      failMessage
+                        ? 'border-[#B91C1C]/50 bg-[#FFFFFF]'
+                        : latestFile
+                          ? 'border-[#15803D]/50 bg-[#FFFFFF]'
+                          : 'border-[#DDD9CF] bg-[#F7F6F2]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <h3 className="text-sm font-bold text-[#0E0B1F]">
                           {card.title}{' '}
-                          <span className="text-xs font-semibold text-[#5C586E]">
-                            {card.required ? '(Required)' : '(Optional)'}
-                          </span>
+                          <span className="text-xs font-semibold text-[#5C586E]">(Required)</span>
                         </h3>
                         <p className="mt-0.5 text-xs text-[#5C586E]">{card.description}</p>
                         <p className="mt-0.5 font-mono text-[11px] text-[#5C586E]">
@@ -2083,16 +2204,22 @@ export function ApplicationWizard({
                       </div>
                       <span
                         className={`shrink-0 border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
-                          latestFile
-                            ? 'border-[#15803D]/40 bg-[#DCFCE7] text-[#14532D]'
-                            : card.required
-                              ? 'border-[#B34100]/40 bg-[#FFEDD5] text-[#9A3412]'
-                              : 'border-[#DDD9CF] bg-[#FFFFFF] text-[#5C586E]'
+                          isUploading
+                            ? 'border-[#200C78]/40 bg-[#EDE9FE] text-[#200C78]'
+                            : failMessage
+                              ? 'border-[#B91C1C]/40 bg-[#FEE2E2] text-[#B91C1C]'
+                              : latestFile
+                                ? 'border-[#15803D]/40 bg-[#DCFCE7] text-[#14532D]'
+                                : 'border-[#B34100]/40 bg-[#FFEDD5] text-[#9A3412]'
                         }`}
                       >
-                        {latestFile ? 'Received' : card.required ? 'Missing' : 'Optional'}
+                        {statusLabel}
                       </span>
                     </div>
+
+                    {failMessage && (
+                      <p className="text-xs font-medium text-[#B91C1C]">{failMessage}</p>
+                    )}
 
                     {latestFile && (
                       <div className="flex items-center justify-between gap-2 border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 text-xs">
@@ -2119,10 +2246,10 @@ export function ApplicationWizard({
                         )}
                         <span>
                           {isUploading
-                            ? 'Verifying...'
+                            ? 'Uploading...'
                             : latestFile
-                              ? 'Replace File'
-                              : `Upload ${card.title}`}
+                              ? card.replaceButtonLabel
+                              : card.uploadButtonLabel}
                         </span>
                         <input
                           type="file"
@@ -2239,10 +2366,7 @@ export function ApplicationWizard({
                   Location: {form.city}, {form.state} {form.zip}
                 </p>
                 {form.howHeard && (
-                  <p>
-                    Source: {HOW_HEARD_LABELS[form.howHeard]}
-                    {form.howHeardDetail ? ` (${form.howHeardDetail})` : ''}
-                  </p>
+                  <p>Source: {formatHowHeardDisplay(form.howHeard, form.howHeardDetail)}</p>
                 )}
               </div>
 
@@ -2265,13 +2389,14 @@ export function ApplicationWizard({
                   {form.cdlExpiration || 'N/A'}
                 </p>
                 <p>
-                  Commercial Years: {form.commercialDrivingYears} · 2+ yrs in last 3 yrs:{' '}
-                  {form.tractorTrailer2of3.toUpperCase()} · 5+ yrs in last 10 yrs:{' '}
-                  {form.tractorTrailer5of10.toUpperCase()}
+                  Tractor-Trailer Experience: {form.totalTractorTrailerYears || '0'} yrs total ·{' '}
+                  {form.tractorTrailerYearsLast3 || '0'} yrs in last 3 ·{' '}
+                  {form.tractorTrailerYearsLast10 || '0'} yrs in last 10
                 </p>
-                {form.tractorTrailerMonths && (
-                  <p>Approx. Tractor-Trailer Months: {form.tractorTrailerMonths}</p>
-                )}
+                <p>
+                  Doubles/Triples Experience: {form.doublesTriplesYears || '0'} yrs · Holds (T)
+                  endorsement: {form.doublesTriplesEndorsement ? form.doublesTriplesEndorsement.toUpperCase() : 'Not specified'}
+                </p>
                 <p>
                   Endorsements:{' '}
                   {form.endorsements.length > 0 ? form.endorsements.join(', ') : 'None listed'}
@@ -2294,27 +2419,11 @@ export function ApplicationWizard({
                 {isFlexMode ? (
                   <>
                     <p>
-                      Flex Preferred Terminal:{' '}
-                      {form.flexPreferredTerminal === 'either'
-                        ? `Either (${
-                            selectableFlexTerminals && selectableFlexTerminals.length > 0
-                              ? selectableFlexTerminals.map((t) => t.code).join(' or ')
-                              : '170 or 176'
-                          })`
-                        : form.flexPreferredTerminal
-                          ? selectableFlexTerminals?.find((t) => t.code === form.flexPreferredTerminal)
-                              ?.name || `Terminal ${form.flexPreferredTerminal}`
-                          : 'Not specified'}
-                    </p>
-                    <p>
-                      Available Days:{' '}
-                      {form.flexDaysAvailable.length > 0
-                        ? form.flexDaysAvailable.join(', ')
-                        : 'None selected'}
+                      Flex Assignment: No assigned terminal or fixed weekly commitment; shifts posted
+                      in Driver Portal once approved.
                     </p>
                     <p>FedEx ID Status: {form.fedexIdStatus || 'Not specified'}</p>
                     {form.fedexIdNumber && <p>FedEx ID Number: {form.fedexIdNumber}</p>}
-                    {form.flexPreferredHours && <p>Preferred Hours: {form.flexPreferredHours}</p>}
                   </>
                 ) : (
                   <p>Availability: {form.scheduleAvailability}</p>
@@ -2345,10 +2454,10 @@ export function ApplicationWizard({
                 <p>Additional Employers Listed: {form.additionalEmployers.length}</p>
                 <p>
                   Documents:{' '}
-                  {(['cdl_front', 'cdl_back', 'dot_medical_card', 'resume'] as const)
+                  {(['resume', 'cdl_front', 'cdl_back', 'dot_medical_card'] as const)
                     .map((k) => {
                       const has = files.some((f) => f.file_kind === k);
-                      return `${formatApplicationFileKindLabel(k)}: ${has ? 'Received' : 'Not uploaded'}`;
+                      return `${formatApplicationFileKindLabel(k)}: ${has ? 'Successfully Uploaded' : 'Not Uploaded'}`;
                     })
                     .join(' · ')}
                 </p>

@@ -145,6 +145,11 @@ function installFetchMock() {
       answers: {
         streetAddress: '100 Main St',
         cdlExpiration: '2028-05-01',
+        totalTractorTrailerYears: '6',
+        tractorTrailerYearsLast3: '3',
+        tractorTrailerYearsLast10: '6',
+        doublesTriplesYears: '2',
+        doublesTriplesEndorsement: 'yes',
         tractorTrailer2of3: 'Yes',
         tractorTrailer5of10: 'Yes',
         howHeard: 'referral',
@@ -443,6 +448,10 @@ test('PDF exports on recruiter/exports and admin/reports are watermarked, cached
     assert.ok(recPdfText.includes('Confidential - 52 Logistics'));
     assert.ok(recPdfText.includes('recruiter@52logisticsinc.com'));
     assert.ok(recPdfText.includes(RECRUITER_ID.slice(0, 8)));
+    assert.ok(recPdfText.includes('How Heard'));
+    assert.ok(recPdfText.includes('Employee / Driver Referral'));
+    assert.ok(recPdfText.includes('Total 6y / 3y 3y / 10y 6y / Dbl 2y / T Yes'));
+    assert.ok(recPdfText.includes('MVR_CHECK'));
 
     const recAudit = auditLogs[0];
     assert.equal(recAudit?.action, 'recruiter_exported_applications');
@@ -483,6 +492,8 @@ test('PDF exports on recruiter/exports and admin/reports are watermarked, cached
     assert.ok(adminPdfText.includes('Confidential - 52 Logistics'));
     assert.ok(adminPdfText.includes('admin@52logisticsinc.com'));
     assert.ok(adminPdfText.includes(ADMIN_ID.slice(0, 8)));
+    assert.ok(adminPdfText.includes('6/3/6/2/Yes'));
+    assert.ok(adminPdfText.includes('MVR_CHECK'));
 
     const adminAudit = auditLogs[1];
     assert.equal(adminAudit?.action, 'admin_report_exported');
@@ -556,8 +567,8 @@ test('CSV exports leave contents byte-for-byte unchanged, include no-store and U
     );
 
     const expectedRecCsv = [
-      '"Reference Number","Opening","Terminal","Applicant Name","Preferred Name","Email","Mobile Phone","Street Address","City / State / ZIP","CDL Expiration","Tractor-Trailer 2+ Yrs (Last 3 Yrs)","Tractor-Trailer 5+ Yrs (Last 10 Yrs)","How Heard","How Heard Detail","Application Status","Submitted Date","Assigned Recruiter","Missing Items Flagged","Qualification Review Flags","First Advantage Handoff Status","First Advantage External Case ID"',
-      `"52L-2026-0001","Linehaul Driver (Mon-Fri)","Terminal 170 (170)","Jane Applicant","Jane","jane@example.com","610-555-0101","100 Main St","Allentown, PA, 18109","2028-05-01","Yes","Yes","Employee / Driver Referral","'=Employee","Recruiter Review","2026-12-01","Riley Recruiter","No","MVR_CHECK","invited","FADV-123"`,
+      '"Reference Number","Opening","Terminal","Applicant Name","Preferred Name","Email","Mobile Phone","Street Address","City / State / ZIP","CDL Expiration","Total Tractor-Trailer Yrs","Tractor-Trailer Yrs (Last 3 Yrs)","Tractor-Trailer Yrs (Last 10 Yrs)","Doubles/Triples Yrs","Doubles/Triples (T) Endorsement","Tractor-Trailer 2+ Yrs (Last 3 Yrs)","Tractor-Trailer 5+ Yrs (Last 10 Yrs)","How Heard","How Heard Detail","Application Status","Submitted Date","Assigned Recruiter","Missing Items Flagged","Qualification Review Flags","First Advantage Handoff Status","First Advantage External Case ID"',
+      `"52L-2026-0001","Linehaul Driver (Mon-Fri)","Terminal 170 (170)","Jane Applicant","Jane","jane@example.com","610-555-0101","100 Main St","Allentown, PA, 18109","2028-05-01","6","3","6","2","Yes","Yes","Yes","Employee / Driver Referral","'=Employee","Recruiter Review","2026-12-01","Riley Recruiter","No","MVR_CHECK","invited","FADV-123"`,
     ].join('\r\n');
     assert.equal(await recCsvRes.text(), expectedRecCsv);
 
@@ -576,8 +587,8 @@ test('CSV exports leave contents byte-for-byte unchanged, include no-store and U
       /^attachment; filename="52logistics-applications-report-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.csv"$/
     );
     const expectedAdminCsv = [
-      'Reference #,Applicant,Position,Terminal,Source,Status,Submitted At',
-      '52L-2026-0001,Jane Applicant,Linehaul Driver,Terminal 170,website,Recruiter Review,2026-12-01',
+      'Reference #,Applicant,Position,Terminal,Source,Exp (T/3/10/D/T),Review Flags,Status,Submitted At',
+      '52L-2026-0001,Jane Applicant,Linehaul Driver,Terminal 170,website,6/3/6/2/Yes,MVR_CHECK,Recruiter Review,2026-12-01',
     ].join('\r\n');
     assert.equal(await adminCsvRes.text(), expectedAdminCsv);
 

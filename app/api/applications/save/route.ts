@@ -7,10 +7,12 @@ import { renderAndSendTemplateEmail, SMTP_NOT_CONFIGURED_REASON } from '@/lib/em
 import { EMAIL_TEMPLATE_CATALOG } from '@/lib/email/templates';
 import {
   assertNoProhibitedPayloadKeys,
+  deriveLegacyExperienceFields,
   evaluateQualificationFlags,
   FLEX_JOB_SLUG,
   SAVE_APPLICATION_SCHEMA,
 } from '@/lib/recruiting/validation';
+import { getMinDoublesTriplesYears } from '@/lib/recruiting/config';
 import { generateApplicationReference } from '@/lib/recruiting/files';
 
 export async function POST(request: NextRequest) {
@@ -152,8 +154,10 @@ export async function POST(request: NextRequest) {
       fedex_id_number: cleanFedexIdNumber,
     };
 
+    const derivedLegacy = deriveLegacyExperienceFields(data);
     const normalizedAnswers = {
       ...data,
+      ...derivedLegacy,
       isFlex: isFlexApplication,
       flexPreferredTerminal: isFlexApplication ? data.flexPreferredTerminal : '',
       flexDaysAvailable: isFlexApplication ? data.flexDaysAvailable : [],
@@ -163,7 +167,10 @@ export async function POST(request: NextRequest) {
       fedexIdStatus: isFlexApplication ? data.fedexIdStatus : '',
       fedexIdNumber: cleanFedexIdNumber ?? '',
     };
-    const qualificationFlags = evaluateQualificationFlags(normalizedAnswers);
+    const minDoublesTriplesYears = await getMinDoublesTriplesYears(admin);
+    const qualificationFlags = evaluateQualificationFlags(normalizedAnswers, new Date(), {
+      minDoublesTriplesYears,
+    });
 
     let applicationId: string | null = null;
     let referenceNumber: string | null = null;

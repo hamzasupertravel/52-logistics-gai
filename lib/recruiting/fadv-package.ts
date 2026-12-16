@@ -4,7 +4,11 @@ import {
   isStatusAllowedForFadvPackage,
   type FadvPackageAllowedStatus,
 } from '@/lib/domain/rules';
-import { APPLICATION_FILE_KIND_LABELS } from '@/lib/recruiting/validation';
+import {
+  APPLICATION_FILE_KIND_LABELS,
+  formatHowHeardDisplay,
+  parseExperienceYearsNumber,
+} from '@/lib/recruiting/validation';
 import { extractSafeExtension } from '@/lib/recruiting/files';
 import type { createSupabaseAdminClient } from '@/lib/supabase/admin';
 
@@ -65,6 +69,7 @@ export interface FadvPackagePdfData {
   submittedAt: string;
   openingTitle: string;
   terminalLabel: string;
+  howHeard: string;
   legalName: string;
   preferredName: string;
   email: string;
@@ -80,6 +85,11 @@ export interface FadvPackagePdfData {
   cdlStatus: string;
   cdlExpiration: string;
   endorsements: string;
+  totalTractorTrailerYears: string;
+  tractorTrailerYearsLast3: string;
+  tractorTrailerYearsLast10: string;
+  doublesTriplesYears: string;
+  doublesTriplesEndorsement: string;
   tractorTrailer2of3: string;
   tractorTrailer5of10: string;
   tractorTrailerMonths: string;
@@ -230,19 +240,25 @@ export function buildFadvPackagePdfData(input: BuildFadvPackagePdfDataInput): Fa
   if (isFlex) {
     const prefTerm = asCleanStr(
       app.flex_preferred_terminal ?? rawAnswers.flexPreferredTerminal,
-      'Not specified'
+      ''
     );
     const days = Array.isArray(app.flex_days_available)
-      ? app.flex_days_available.map(String)
+      ? app.flex_days_available.map(String).filter(Boolean)
       : Array.isArray(rawAnswers.flexDaysAvailable)
-        ? rawAnswers.flexDaysAvailable.map(String)
+        ? rawAnswers.flexDaysAvailable.map(String).filter(Boolean)
         : [];
     const prefHours = asCleanStr(app.flex_preferred_hours ?? rawAnswers.flexPreferredHours, '');
     const restrictions = asCleanStr(app.flex_restrictions ?? rawAnswers.flexRestrictions, '');
-    availabilityParts.push(`Flex Preferred Terminal: ${prefTerm}`);
-    availabilityParts.push(`Days Available: ${days.length > 0 ? days.join(', ') : 'None listed'}`);
-    if (prefHours) availabilityParts.push(`Preferred Hours: ${prefHours}`);
-    if (restrictions) availabilityParts.push(`Schedule Restrictions: ${restrictions}`);
+    if (prefTerm || days.length > 0 || prefHours || restrictions) {
+      if (prefTerm) availabilityParts.push(`Flex Preferred Terminal: ${prefTerm}`);
+      if (days.length > 0) availabilityParts.push(`Days Available: ${days.join(', ')}`);
+      if (prefHours) availabilityParts.push(`Preferred Hours: ${prefHours}`);
+      if (restrictions) availabilityParts.push(`Schedule Restrictions: ${restrictions}`);
+    } else {
+      availabilityParts.push(
+        'Flex Driver Program (no assigned terminal, recurring schedule, or fixed weekly commitment; shifts chosen in Driver Portal once approved)'
+      );
+    }
   } else if (scheduleNote) {
     availabilityParts.push(`Schedule: ${scheduleNote}`);
   }
@@ -289,7 +305,11 @@ export function buildFadvPackagePdfData(input: BuildFadvPackagePdfDataInput): Fa
       input.openingTitle || input.submission?.job_title_snapshot,
       'Unassigned Opening'
     ),
-    terminalLabel: asCleanStr(input.terminalLabel, 'Terminals 170 / 176'),
+    terminalLabel: asCleanStr(
+      input.terminalLabel,
+      'Terminal 170 — Harrisburg / Terminal 176 — East Harrisburg'
+    ),
+    howHeard: formatHowHeardDisplay(rawAnswers.howHeard, rawAnswers.howHeardDetail),
     legalName: asCleanStr(app.applicant_name ?? rawAnswers.legalName),
     preferredName: asCleanStr(app.preferred_name ?? rawAnswers.preferredName, 'None'),
     email: asCleanStr(app.email ?? rawAnswers.email),
@@ -305,8 +325,28 @@ export function buildFadvPackagePdfData(input: BuildFadvPackagePdfDataInput): Fa
     cdlStatus: asCleanStr(rawAnswers.cdlStatus),
     cdlExpiration: asCleanStr(rawAnswers.cdlExpiration),
     endorsements: endorsementsList.length > 0 ? endorsementsList.join(', ') : 'None listed',
-    tractorTrailer2of3: formatYesNo(rawAnswers.tractorTrailer2of3),
-    tractorTrailer5of10: formatYesNo(rawAnswers.tractorTrailer5of10),
+    totalTractorTrailerYears: asCleanStr(
+      rawAnswers.totalTractorTrailerYears ?? rawAnswers.commercialDrivingYears,
+      'Not provided'
+    ),
+    tractorTrailerYearsLast3: asCleanStr(rawAnswers.tractorTrailerYearsLast3, 'Not provided'),
+    tractorTrailerYearsLast10: asCleanStr(rawAnswers.tractorTrailerYearsLast10, 'Not provided'),
+    doublesTriplesYears: asCleanStr(rawAnswers.doublesTriplesYears, 'Not provided'),
+    doublesTriplesEndorsement: formatYesNo(rawAnswers.doublesTriplesEndorsement),
+    tractorTrailer2of3: (() => {
+      if (rawAnswers.tractorTrailer2of3 !== undefined && rawAnswers.tractorTrailer2of3 !== '') {
+        return formatYesNo(rawAnswers.tractorTrailer2of3);
+      }
+      const last3Num = parseExperienceYearsNumber(rawAnswers.tractorTrailerYearsLast3);
+      return last3Num !== null ? (last3Num >= 2 ? 'Yes' : 'No') : 'Not specified';
+    })(),
+    tractorTrailer5of10: (() => {
+      if (rawAnswers.tractorTrailer5of10 !== undefined && rawAnswers.tractorTrailer5of10 !== '') {
+        return formatYesNo(rawAnswers.tractorTrailer5of10);
+      }
+      const last10Num = parseExperienceYearsNumber(rawAnswers.tractorTrailerYearsLast10);
+      return last10Num !== null ? (last10Num >= 5 ? 'Yes' : 'No') : 'Not specified';
+    })(),
     tractorTrailerMonths: asCleanStr(rawAnswers.tractorTrailerMonths, 'Not specified'),
     previousFedexEmployment,
     fedexIdStatus: formatFedexIdStatusLabel(fedexIdStatusRaw),
@@ -488,6 +528,7 @@ export async function generateFadvApplicationPdf(data: FadvPackagePdfData): Prom
   drawField('Submitted Date/Time', data.submittedAt);
   drawField('Opening', data.openingTitle);
   drawField('Terminal', data.terminalLabel);
+  drawField('How Applicant Heard', data.howHeard);
 
   drawSectionHeading('Applicant Identity & Contact');
   drawField('Legal Name', data.legalName);
@@ -505,9 +546,16 @@ export async function generateFadvApplicationPdf(data: FadvPackagePdfData): Prom
   drawField('CDL Status', data.cdlStatus);
   drawField('CDL Expiration', data.cdlExpiration);
   drawField('Endorsements', data.endorsements);
+  drawField('Total Verifiable Tractor-Trailer Experience (Yrs)', data.totalTractorTrailerYears);
+  drawField('Tractor-Trailer Experience in Last 3 Yrs (Yrs)', data.tractorTrailerYearsLast3);
+  drawField('Tractor-Trailer Experience in Last 10 Yrs (Yrs)', data.tractorTrailerYearsLast10);
+  drawField('Doubles/Triples Experience (Yrs)', data.doublesTriplesYears);
+  drawField('Holds Doubles/Triples (T) Endorsement', data.doublesTriplesEndorsement);
   drawField('2 yrs Tractor-Trailer in Last 3 yrs', data.tractorTrailer2of3);
   drawField('5 yrs Tractor-Trailer in Last 10 yrs', data.tractorTrailer5of10);
-  drawField('Tractor-Trailer Months (Info)', data.tractorTrailerMonths);
+  if (data.tractorTrailerMonths !== 'Not specified') {
+    drawField('Tractor-Trailer Months (Info)', data.tractorTrailerMonths);
+  }
 
   drawSectionHeading('FedEx History, Availability & DOT Medical');
   drawField('Previous FedEx Employment', data.previousFedexEmployment);

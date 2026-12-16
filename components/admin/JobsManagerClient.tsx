@@ -49,7 +49,7 @@ const EMPTY_JOB: Omit<AdminJobRow, 'id'> = {
   days_schedule: 'Sunday–Thursday',
   hours_schedule: '9:30 AM until finished',
   terminal_id: null,
-  terminal_location: 'Terminal 170 — 510 Industrial Dr., Lewisberry, PA 17339',
+  terminal_location: 'Terminal 170 — Harrisburg — 510 Industrial Dr., Lewisberry, PA 17339',
   standard_copy:
     'Schedule is subject to operational needs, weather, volume, terminal requirements, safety conditions, and management direction. "Until finished" does not promise a fixed end time.',
   summary: '',
@@ -101,7 +101,7 @@ export function JobsManagerClient({ initialJobs, terminals, isAdmin }: JobsManag
       setForm({
         ...form,
         terminal_id: null,
-        terminal_location: 'Terminals 170 & 176 (Lewisberry / Middletown, PA)',
+        terminal_location: 'Terminal 170 — Harrisburg & Terminal 176 — East Harrisburg (PA)',
       });
       return;
     }

@@ -17,9 +17,9 @@ import {
 import { createSupabaseBrowserPublicClient } from '@/lib/supabase/client';
 import type { ApplicantFileMeta } from '@/components/apply/ApplicationWizard';
 import {
-  ALLOWED_UPLOAD_MIME_TYPES,
   DOCUMENT_IMAGE_UPLOAD_MIME_TYPES,
   formatApplicationFileKindLabel,
+  getResumeUploadValidationError,
   MAX_APPLICATION_FILE_BYTES,
   MAX_RESUME_FILE_BYTES,
   resolveUploadMimeType,
@@ -32,8 +32,8 @@ interface MissingItemFormProps {
   referenceNumber: string;
   applicantName: string;
   requestedItems: string[];
-  cdlUploadEnabled: boolean;
-  dotMedicalUploadEnabled: boolean;
+  cdlUploadEnabled?: boolean;
+  dotMedicalUploadEnabled?: boolean;
   existingFiles: ApplicantFileMeta[];
 }
 
@@ -48,14 +48,13 @@ export function MissingItemForm({
   referenceNumber,
   applicantName,
   requestedItems,
-  cdlUploadEnabled,
-  dotMedicalUploadEnabled,
   existingFiles,
 }: MissingItemFormProps) {
   const [files, setFiles] = useState<ApplicantFileMeta[]>(existingFiles);
   const [applicantNote, setApplicantNote] = useState('');
   const [confirmItemsAddressed, setConfirmItemsAddressed] = useState(false);
   const [uploadingKind, setUploadingKind] = useState<ApplicantUploadableFileKind | null>(null);
+  const [failedKinds, setFailedKinds] = useState<Partial<Record<ApplicantUploadableFileKind, string>>>({});
   const [removingFileId, setRemovingFileId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,20 +97,33 @@ export function MissingItemForm({
     if (!file) return;
 
     setError(null);
+    setFailedKinds((prev) => {
+      if (!prev[fileKind]) return prev;
+      const next = { ...prev };
+      delete next[fileKind];
+      return next;
+    });
+
     const mimeType = resolveUploadMimeType(file);
-    const allowedMimes =
-      fileKind === 'resume' ? ALLOWED_UPLOAD_MIME_TYPES : DOCUMENT_IMAGE_UPLOAD_MIME_TYPES;
-    if (!allowedMimes.includes(mimeType as never)) {
-      setError(
-        fileKind === 'resume'
-          ? 'Unsupported format for Resume. Upload PDF, DOCX, JPG, PNG, or HEIC.'
-          : `Unsupported format for ${formatApplicationFileKindLabel(fileKind)}. Upload PDF, JPG, PNG, or HEIC.`
-      );
+    if (fileKind === 'resume') {
+      const resumeErr = getResumeUploadValidationError(file);
+      if (resumeErr) {
+        setFailedKinds((prev) => ({ ...prev, resume: resumeErr }));
+        setError(resumeErr);
+        return;
+      }
+    } else if (!DOCUMENT_IMAGE_UPLOAD_MIME_TYPES.includes(mimeType as never)) {
+      const msg = `Unsupported format for ${formatApplicationFileKindLabel(fileKind)}. Upload PDF, JPG, PNG, or HEIC.`;
+      setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+      setError(msg);
       return;
     }
+
     const maxBytes = fileKind === 'resume' ? MAX_RESUME_FILE_BYTES : MAX_APPLICATION_FILE_BYTES;
     if (file.size === 0 || file.size > maxBytes) {
-      setError(`File must be under ${Math.round(maxBytes / (1024 * 1024))} MB.`);
+      const msg = `File must be under ${Math.round(maxBytes / (1024 * 1024))} MB.`;
+      setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+      setError(msg);
       return;
     }
 
@@ -135,7 +147,9 @@ export function MissingItemForm({
       });
       const urlData = await urlRes.json();
       if (!urlRes.ok) {
-        setError(urlData.error || 'Unable to start secure upload.');
+        const msg = urlData.error || 'Unable to start secure upload.';
+        setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+        setError(msg);
         return;
       }
 
@@ -146,7 +160,9 @@ export function MissingItemForm({
           .from('applicant-files')
           .uploadToSignedUrl(urlData.storagePath, urlData.uploadToken, uploadBody);
         if (uploadErr) {
-          setError(uploadErr.message || 'File upload failed.');
+          const msg = uploadErr.message || 'File upload failed.';
+          setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+          setError(msg);
           return;
         }
       } else {
@@ -156,7 +172,9 @@ export function MissingItemForm({
           body: uploadBody,
         });
         if (!putRes.ok) {
-          setError('File storage upload failed.');
+          const msg = 'File storage upload failed.';
+          setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+          setError(msg);
           return;
         }
       }
@@ -176,7 +194,9 @@ export function MissingItemForm({
       });
       const confirmData = await confirmRes.json();
       if (!confirmRes.ok) {
-        setError(confirmData.error || 'File verification failed.');
+        const msg = confirmData.error || 'File verification failed.';
+        setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+        setError(msg);
         return;
       }
 
@@ -187,7 +207,9 @@ export function MissingItemForm({
         await deleteUploadedFile(oldId);
       }
     } catch {
-      setError('Unexpected error while uploading requested file.');
+      const msg = 'Unexpected error while uploading requested file.';
+      setFailedKinds((prev) => ({ ...prev, [fileKind]: msg }));
+      setError(msg);
     } finally {
       setUploadingKind(null);
     }
@@ -263,38 +285,35 @@ export function MissingItemForm({
     title: string;
     formatNote: string;
     accept: string;
+    allowCamera: boolean;
   }> = [
-    ...(cdlUploadEnabled
-      ? [
-          {
-            kind: 'cdl_front' as const,
-            title: formatApplicationFileKindLabel('cdl_front'),
-            formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
-            accept: 'image/*,application/pdf',
-          },
-          {
-            kind: 'cdl_back' as const,
-            title: formatApplicationFileKindLabel('cdl_back'),
-            formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
-            accept: 'image/*,application/pdf',
-          },
-        ]
-      : []),
-    ...(dotMedicalUploadEnabled
-      ? [
-          {
-            kind: 'dot_medical_card' as const,
-            title: formatApplicationFileKindLabel('dot_medical_card'),
-            formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
-            accept: 'image/*,application/pdf',
-          },
-        ]
-      : []),
     {
-      kind: 'resume' as const,
+      kind: 'cdl_front',
+      title: formatApplicationFileKindLabel('cdl_front'),
+      formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
+      accept: 'image/*,application/pdf',
+      allowCamera: true,
+    },
+    {
+      kind: 'cdl_back',
+      title: formatApplicationFileKindLabel('cdl_back'),
+      formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
+      accept: 'image/*,application/pdf',
+      allowCamera: true,
+    },
+    {
+      kind: 'dot_medical_card',
+      title: formatApplicationFileKindLabel('dot_medical_card'),
+      formatNote: 'PDF, JPG, PNG, or HEIC · Max 15 MB',
+      accept: 'image/*,application/pdf',
+      allowCamera: true,
+    },
+    {
+      kind: 'resume',
       title: formatApplicationFileKindLabel('resume'),
-      formatNote: 'PDF, DOCX, JPG, PNG, or HEIC · Max 10 MB',
-      accept: 'image/*,application/pdf,.docx',
+      formatNote: 'PDF or Word (.docx) · Max 10 MB. Save older .doc files as PDF or .docx first.',
+      accept: '.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      allowCamera: false,
     },
   ];
 
@@ -347,31 +366,51 @@ export function MissingItemForm({
         {uploadCards.map((card) => {
           const latestFile = files.find((f) => f.file_kind === card.kind);
           const isUploading = uploadingKind === card.kind;
+          const failMessage = failedKinds[card.kind];
           const isRemoving = latestFile && removingFileId === latestFile.id;
+          const statusLabel = isUploading
+            ? 'Uploading'
+            : failMessage
+              ? 'Upload Failed'
+              : latestFile
+                ? 'Successfully Uploaded'
+                : 'Not Uploaded';
           return (
             <div
               key={card.kind}
               className={`border p-4 space-y-2.5 ${
-                latestFile
-                  ? 'border-[#15803D]/50 bg-[#FFFFFF]'
-                  : 'border-[#DDD9CF] bg-[#F7F6F2]'
+                failMessage
+                  ? 'border-[#B91C1C]/50 bg-[#FFFFFF]'
+                  : latestFile
+                    ? 'border-[#15803D]/50 bg-[#FFFFFF]'
+                    : 'border-[#DDD9CF] bg-[#F7F6F2]'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-bold text-[#0E0B1F]">{card.title}</h3>
+                  <h3 className="text-sm font-bold text-[#0E0B1F]">
+                    {card.title} <span className="text-xs font-semibold text-[#5C586E]">(Required)</span>
+                  </h3>
                   <p className="font-mono text-[11px] text-[#5C586E]">{card.formatNote}</p>
                 </div>
                 <span
                   className={`shrink-0 border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
-                    latestFile
-                      ? 'border-[#15803D]/40 bg-[#DCFCE7] text-[#14532D]'
-                      : 'border-[#DDD9CF] bg-[#FFFFFF] text-[#5C586E]'
+                    isUploading
+                      ? 'border-[#200C78]/40 bg-[#EDE9FE] text-[#200C78]'
+                      : failMessage
+                        ? 'border-[#B91C1C]/40 bg-[#FEE2E2] text-[#B91C1C]'
+                        : latestFile
+                          ? 'border-[#15803D]/40 bg-[#DCFCE7] text-[#14532D]'
+                          : 'border-[#B34100]/40 bg-[#FFEDD5] text-[#9A3412]'
                   }`}
                 >
-                  {latestFile ? 'Received' : 'Missing'}
+                  {statusLabel}
                 </span>
               </div>
+
+              {failMessage && (
+                <p className="text-xs font-medium text-[#B91C1C]">{failMessage}</p>
+              )}
 
               {latestFile && (
                 <div className="flex items-center justify-between gap-2 border border-[#DDD9CF] bg-[#F7F6F2] px-2.5 py-1.5 text-xs">
@@ -405,18 +444,20 @@ export function MissingItemForm({
                   />
                 </label>
 
-                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border border-[#0E0B1F] bg-[#FFFFFF] px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#F7F6F2]">
-                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Take Photo</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    disabled={uploadingKind !== null || removingFileId !== null}
-                    onChange={(e) => handleFileUpload(e, card.kind, Boolean(latestFile))}
-                    className="sr-only"
-                  />
-                </label>
+                {card.allowCamera && (
+                  <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border border-[#0E0B1F] bg-[#FFFFFF] px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#F7F6F2]">
+                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Take Photo</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      disabled={uploadingKind !== null || removingFileId !== null}
+                      onChange={(e) => handleFileUpload(e, card.kind, Boolean(latestFile))}
+                      className="sr-only"
+                    />
+                  </label>
+                )}
 
                 {latestFile && (
                   <button

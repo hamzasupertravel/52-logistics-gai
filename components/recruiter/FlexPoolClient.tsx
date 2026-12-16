@@ -135,11 +135,11 @@ export function FlexPoolClient({
               ))
             ) : (
               <>
-                <option value="170">Terminal 170 (Lewisberry)</option>
-                <option value="176">Terminal 176 (Middletown)</option>
+                <option value="170">Terminal 170 — Harrisburg (Lewisberry)</option>
+                <option value="176">Terminal 176 — East Harrisburg (Middletown)</option>
               </>
             )}
-            <option value="either">Any Active Terminal (Either)</option>
+            <option value="either">Any Active Terminal (Legacy Either)</option>
           </select>
         </div>
 
@@ -254,18 +254,19 @@ export function FlexPoolClient({
 
                 <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-[#0E0B1F]">
                   <span>
-                    <strong>Terminal Pref:</strong>{' '}
+                    <strong>Assignment Model:</strong>{' '}
                     {row.flex_preferred_terminal === 'either'
-                      ? 'Any Active Terminal'
-                      : `Terminal ${row.flex_preferred_terminal}`}
+                      ? 'Legacy pref: Any Active Terminal'
+                      : row.flex_preferred_terminal
+                        ? `Legacy pref: Terminal ${row.flex_preferred_terminal}`
+                        : 'No assigned terminal (Driver Portal shifts once approved)'}
                     {row.assigned_terminal_name ? ` (${row.assigned_terminal_name})` : ''}
                   </span>
-                  <span>
-                    <strong>Days:</strong>{' '}
-                    {row.flex_days_available.length > 0
-                      ? row.flex_days_available.join(', ')
-                      : 'Not specified'}
-                  </span>
+                  {row.flex_days_available.length > 0 && (
+                    <span>
+                      <strong>Legacy Days:</strong> {row.flex_days_available.join(', ')}
+                    </span>
+                  )}
                   <span>
                     <strong>FedEx ID:</strong>{' '}
                     {FEDEX_ID_LABELS[row.fedex_id_status] || row.fedex_id_status}
@@ -273,7 +274,7 @@ export function FlexPoolClient({
                   </span>
                   {row.flex_preferred_hours && (
                     <span>
-                      <strong>Hours:</strong> {row.flex_preferred_hours}
+                      <strong>Legacy Hours:</strong> {row.flex_preferred_hours}
                     </span>
                   )}
                 </div>

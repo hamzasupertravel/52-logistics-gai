@@ -8,7 +8,7 @@ import {
   type ApplicantFileMeta,
 } from '@/components/apply/ApplicationWizard';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { hashToken } from '@/lib/security/tokens';
+import { loadResumeApplicationByToken } from '@/lib/recruiting/resume';
 import {
   getPublicJobs,
   getPublicSiteSettings,
@@ -16,7 +16,6 @@ import {
   getPublicTerminals,
 } from '@/lib/public/content';
 import { getApplyRuntimeConfig } from '@/lib/recruiting/config';
-import type { ApplicationFormPayload } from '@/lib/recruiting/validation';
 import { isStaging } from '@/lib/env';
 
 export const dynamic = 'force-dynamic';
@@ -42,62 +41,7 @@ export default async function ResumeApplicationPage({
     ]);
 
   const admin = createSupabaseAdminClient();
-  let errorTitle = 'Resume Link Invalid or Expired';
-  let errorDetail =
-    'This save-and-resume link is invalid, expired, or has already been submitted. Start a new application from our Careers openings page.';
-
-  let hydratedData: Partial<ApplicationFormPayload> | null = null;
-  let hydratedFiles: ApplicantFileMeta[] = [];
-  let referenceNumber: string | null = null;
-
-  if (admin && token && token.length >= 32) {
-    const tokenHash = hashToken(token);
-    const { data: tokenRow } = await admin
-      .from('resume_tokens')
-      .select('id, application_id, expires_at, revoked_at')
-      .eq('token_hash', tokenHash)
-      .eq('purpose', 'resume')
-      .maybeSingle();
-
-    if (tokenRow) {
-      const nowIso = new Date().toISOString();
-      if (tokenRow.revoked_at) {
-        errorTitle = 'Application Already Submitted';
-        errorDetail =
-          'This draft has already been submitted and certified, so its resume link was closed. Check your confirmation receipt or contact recruiting@52logisticsinc.com.';
-      } else if (tokenRow.expires_at <= nowIso) {
-        errorTitle = 'Resume Link Expired';
-        errorDetail =
-          'For your privacy, save-and-resume links expire automatically. Please start a fresh application from the Careers page.';
-      } else {
-        const [{ data: appRow }, { data: fileRows }] = await Promise.all([
-          admin
-            .from('applications')
-            .select('id, reference_number, status, answers')
-            .eq('id', tokenRow.application_id)
-            .maybeSingle(),
-          admin
-            .from('application_files')
-            .select('id, file_kind, original_filename, mime_type, byte_size, scan_status, uploaded_at')
-            .eq('application_id', tokenRow.application_id)
-            .order('uploaded_at', { ascending: false }),
-        ]);
-
-        if (appRow && appRow.status === 'incomplete') {
-          hydratedData = (appRow.answers ?? {}) as Partial<ApplicationFormPayload>;
-          hydratedFiles = (fileRows ?? []) as ApplicantFileMeta[];
-          referenceNumber = appRow.reference_number;
-          await admin
-            .from('resume_tokens')
-            .update({ last_used_at: new Date().toISOString() })
-            .eq('id', tokenRow.id);
-        } else if (appRow) {
-          errorTitle = 'Application Already Submitted';
-          errorDetail = `Reference ${appRow.reference_number} has already been submitted and locked for recruiting review.`;
-        }
-      }
-    }
-  }
+  const resumeResult = await loadResumeApplicationByToken(admin, token);
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F6F2] text-[#0E0B1F]">
@@ -120,18 +64,22 @@ export default async function ResumeApplicationPage({
             </span>
           </div>
 
-          {hydratedData ? (
+          {resumeResult.ok ? (
             <ApplicationWizard
               jobs={jobs}
               activeTerminals={terminals}
-              initialJobSlug={hydratedData.jobSlug || jobs[0]?.slug || 't170-linehaul-sun-thu'}
-              initialData={hydratedData}
-              initialFiles={hydratedFiles}
+              initialJobSlug={
+                resumeResult.hydratedData.jobSlug || jobs[0]?.slug || 't170-linehaul-sun-thu'
+              }
+              initialData={resumeResult.hydratedData}
+              initialFiles={resumeResult.hydratedFiles as ApplicantFileMeta[]}
               initialResumeToken={token}
-              initialReferenceNumber={referenceNumber}
+              initialReferenceNumber={resumeResult.referenceNumber}
+              initialStep={resumeResult.initialStep}
               cdlUploadEnabled={applyConfig.cdlUploadEnabled}
               dotMedicalUploadEnabled={applyConfig.dotMedicalUploadEnabled}
               voluntaryDemographicsEnabled={applyConfig.voluntaryDemographicsEnabled}
+              resumeAutofillEnabled={applyConfig.resumeAutofillEnabled}
               certificationText={applyConfig.certificationText}
               isStaging={isStaging()}
             />
@@ -141,12 +89,21 @@ export default async function ResumeApplicationPage({
                 <AlertCircle className="mt-0.5 h-6 w-6 shrink-0 text-[#B91C1C]" aria-hidden="true" />
                 <div>
                   <h1 className="font-display-italic text-2xl uppercase text-[#0E0B1F] sm:text-3xl">
-                    {errorTitle}
+                    {resumeResult.errorTitle}
                   </h1>
-                  <p className="mt-2 text-sm leading-relaxed text-[#5C586E]">{errorDetail}</p>
+                  <p className="mt-2 text-sm leading-relaxed text-[#5C586E]">
+                    {resumeResult.errorDetail}
+                  </p>
                 </div>
               </div>
               <div className="flex flex-wrap gap-3">
+                <Link
+                  href="/apply/resume"
+                  className="inline-flex min-h-[44px] items-center gap-2 bg-[#200C78] px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#F7F6F2] hover:bg-[#160755]"
+                >
+                  <span>Request New Resume Link</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Link>
                 <Link
                   href="/careers"
                   className="inline-flex min-h-[44px] items-center gap-2 bg-[#F4640C] px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#FF7824]"

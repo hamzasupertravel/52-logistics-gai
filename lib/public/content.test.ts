@@ -23,31 +23,34 @@ import {
 import { buildJobPostingsJsonLd, buildOrganizationJsonLd } from './seo';
 import { assertNoForbiddenLocations } from '../domain/rules';
 
-test('Terminals fallback seeds Terminal 170 (Lewisberry) and Terminal 176 (Middletown) unverified', () => {
+test('Terminals fallback seeds Terminal 170 — Harrisburg and Terminal 176 — East Harrisburg unverified', () => {
   assert.equal(FALLBACK_TERMINALS.length, 2);
   assert.equal(FALLBACK_TERMINALS[0].code, '170');
+  assert.equal(FALLBACK_TERMINALS[0].name, 'Terminal 170 — Harrisburg');
   assert.equal(FALLBACK_TERMINALS[0].city, 'Lewisberry');
   assert.equal(FALLBACK_TERMINALS[0].zip, '17339');
   assert.equal(FALLBACK_TERMINALS[0].address_verified, false);
   assert.equal(FALLBACK_TERMINALS[0].map_pin_enabled, false);
 
   assert.equal(FALLBACK_TERMINALS[1].code, '176');
+  assert.equal(FALLBACK_TERMINALS[1].name, 'Terminal 176 — East Harrisburg');
+  assert.equal(FALLBACK_TERMINALS[1].operation_types, 'Hybrid URR and P&D URR');
   assert.equal(FALLBACK_TERMINALS[1].city, 'Middletown');
   assert.equal(FALLBACK_TERMINALS[1].zip, '17057');
   assert.equal(FALLBACK_TERMINALS[1].address_verified, false);
   assert.equal(FALLBACK_TERMINALS[1].map_pin_enabled, false);
 });
 
-test('Careers fallback contains the 6 SRS v4.5 openings with pay_summary and unapproved details', () => {
+test('Careers fallback contains the 6 SRS v4.6 openings with pay_summary and unapproved details', () => {
   assert.equal(FALLBACK_JOBS.length, 6);
 
   const expected = [
-    ['Terminal 170 Linehaul URR', 'Sunday–Thursday', '9:30 AM until finished'],
-    ['Terminal 170 Linehaul URR', 'Tuesday–Saturday', '9:30 AM until finished'],
-    ['Terminal 176 URR', 'Sunday–Friday', '3:00 PM–2:00 AM'],
-    ['Terminal 176 URR', 'Monday–Friday', '3:00 PM–2:00 AM'],
-    ['Terminal 176 URR', 'Monday–Friday', '2:00 PM–1:00 AM'],
-    ['Flex Driver Program', 'Availability 1–7 days', 'As needed; no recurring commitment'],
+    ['Terminal 170 — Harrisburg Linehaul URR', 'Sunday–Thursday', '9:30 AM until finished'],
+    ['Terminal 170 — Harrisburg Linehaul URR', 'Tuesday–Saturday', '9:30 AM until finished'],
+    ['Terminal 176 — East Harrisburg URR', 'Sunday–Friday', '3:00 PM–2:00 AM'],
+    ['Terminal 176 — East Harrisburg URR', 'Monday–Friday', '3:00 PM–2:00 AM'],
+    ['Terminal 176 — East Harrisburg URR', 'Monday–Friday', '2:00 PM–1:00 AM'],
+    ['Flex Driver Program', 'Shift-Based (No Fixed Schedule)', 'Shifts posted in Driver Portal once approved'],
   ];
 
   FALLBACK_JOBS.forEach((job, idx) => {
@@ -58,6 +61,7 @@ test('Careers fallback contains the 6 SRS v4.5 openings with pay_summary and una
     assert.ok(job.pay_summary && job.pay_summary.length > 0);
     assert.ok(job.qualifications_summary && job.qualifications_summary.length > 0);
     if (job.slug === 'flex-driver-program') {
+      assert.equal(job.terminal_id, null);
       assert.equal(job.qualifications_summary, APPROVED_FLEX_QUALIFICATIONS);
     } else {
       assert.equal(job.qualifications_summary, APPROVED_SCHEDULED_QUALIFICATIONS);

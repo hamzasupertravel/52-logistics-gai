@@ -19,7 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: page?.title || 'Contact 52 Logistics, Inc. | Recruiting & Office',
     description:
       page?.meta_description ||
-      'Contact 52 Logistics, Inc. recruiting or office staff for Terminal 170 (Lewisberry, PA) and Terminal 176 (Middletown, PA) inquiries.',
+      'Contact 52 Logistics, Inc. recruiting or office staff for Terminal 170 — Harrisburg (Lewisberry, PA) and Terminal 176 — East Harrisburg (Middletown, PA) inquiries.',
     path: '/contact',
   });
 }
@@ -74,8 +74,8 @@ export default async function ContactPage() {
                   Applications &amp; Open Positions
                 </h2>
                 <p className="mt-2 text-sm text-[#5C586E]">
-                  For recruiting questions, application assistance, Flex availability, or current
-                  Terminal 170 &amp; 176 openings.
+                  For recruiting questions, application assistance, Flex Driver Program questions, or
+                  current Terminal 170 — Harrisburg &amp; Terminal 176 — East Harrisburg openings.
                 </p>
                 <a
                   href={`mailto:${settings.contacts.recruiting}`}
@@ -221,8 +221,8 @@ export default async function ContactPage() {
               </ul>
 
               <p className="mt-5 text-xs leading-relaxed text-[#5C586E]">
-                Use only the secure online application workflow or the separate First Advantage
-                candidate link when invited.
+                Use only the secure online application workflow or your First Advantage candidate
+                portal link when invited.
               </p>
 
               <div className="mt-6 flex flex-wrap gap-3">

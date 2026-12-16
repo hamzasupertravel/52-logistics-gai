@@ -50,7 +50,7 @@ export default async function RecruiterFlexPoolPage() {
           status: r.status as ApplicationStatus,
           terminal_id: r.terminal_id ?? null,
           assigned_terminal_name: termObj?.name || null,
-          flex_preferred_terminal: r.flex_preferred_terminal || 'either',
+          flex_preferred_terminal: r.flex_preferred_terminal || '',
           flex_days_available: Array.isArray(r.flex_days_available)
             ? r.flex_days_available.map(String)
             : [],
@@ -80,8 +80,8 @@ export default async function RecruiterFlexPoolPage() {
           Flex Driver Pool
         </h1>
         <p className="mt-1 text-sm text-[#5C586E]">
-          Filter Flex Driver Program candidates by preferred terminal, pipeline status, available
-          days Sunday–Saturday, FedEx ID authorization readiness, and management approval state.
+          Filter Flex Driver Program candidates by pipeline status, FedEx ID authorization
+          readiness, management approval state, and any recorded legacy schedule preferences.
         </p>
       </div>
 
