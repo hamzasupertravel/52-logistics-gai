@@ -16,12 +16,16 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { createSupabaseBrowserPublicClient } from '@/lib/supabase/client';
 import type { PublicJob, PublicTerminal } from '@/lib/public/content';
+import type { ResumeSuggestions } from '@/lib/recruiting/resume-extract';
+import { mergeAutofillSuggestions } from '@/lib/recruiting/resume-merge';
 import {
   ACCOMMODATION_OPTIONS,
   ALLOWED_ENDORSEMENTS,
@@ -197,6 +201,15 @@ export function ApplicationWizard({
   const [copiedLink, setCopiedLink] = useState(false);
   const [liveTimestamp, setLiveTimestamp] = useState<string>('');
   const [voluntaryDemo, setVoluntaryDemo] = useState<Record<string, string>>({});
+  const [autofilling, setAutofilling] = useState(false);
+  const [autofilledFields, setAutofilledFields] = useState<Set<string>>(() => new Set());
+  const [autofillPreviousValues, setAutofillPreviousValues] =
+    useState<Partial<ApplicationFormPayload> | null>(null);
+  const [autofillBanner, setAutofillBanner] = useState<{
+    ok: boolean;
+    filledCount?: number;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     const updateStamp = () =>
@@ -213,6 +226,24 @@ export function ApplicationWizard({
   const selectedJob = jobs.find((j) => j.slug === form.jobSlug) ?? jobs[0];
   const isFlexMode = form.jobSlug === FLEX_JOB_SLUG;
 
+  function clearAutofillFieldMarker(fieldKey: string) {
+    setAutofilledFields((prev) => {
+      if (!prev.has(fieldKey)) return prev;
+      const next = new Set(prev);
+      next.delete(fieldKey);
+      return next;
+    });
+  }
+
+  function renderAutofillBadge(fieldKey: string) {
+    if (!autofilledFields.has(fieldKey)) return null;
+    return (
+      <span className="mt-1 inline-block border border-[#B45309]/40 bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold text-[#92400E]">
+        From résumé — please check
+      </span>
+    );
+  }
+
   function updateField<K extends keyof ApplicationFormPayload>(
     key: K,
     value: ApplicationFormPayload[K]
@@ -224,6 +255,7 @@ export function ApplicationWizard({
       }
       return next;
     });
+    clearAutofillFieldMarker(key);
     setFieldErrors((prev) => {
       if (!prev[key]) return prev;
       const next = { ...prev };
@@ -240,6 +272,7 @@ export function ApplicationWizard({
         : [...prev.endorsements, label];
       return { ...prev, endorsements };
     });
+    clearAutofillFieldMarker('endorsements');
   }
 
   function addAdditionalEmployer() {
@@ -270,6 +303,9 @@ export function ApplicationWizard({
       next[index] = { ...next[index], ...patch };
       return { ...prev, additionalEmployers: next };
     });
+    for (const subKey of Object.keys(patch)) {
+      clearAutofillFieldMarker(`additionalEmployers.${index}.${subKey}`);
+    }
   }
 
   function removeAdditionalEmployer(index: number) {
@@ -277,6 +313,21 @@ export function ApplicationWizard({
       ...prev,
       additionalEmployers: prev.additionalEmployers.filter((_, i) => i !== index),
     }));
+    setAutofilledFields((prev) => {
+      const next = new Set<string>();
+      for (const entry of prev) {
+        if (!entry.startsWith('additionalEmployers.')) {
+          next.add(entry);
+          continue;
+        }
+        const parts = entry.split('.');
+        const idx = Number(parts[1]);
+        if (!Number.isInteger(idx) || idx === index) continue;
+        const shifted = idx > index ? idx - 1 : idx;
+        next.add(`additionalEmployers.${shifted}.${parts.slice(2).join('.')}`);
+      }
+      return next;
+    });
   }
 
   function validateStep(targetStep: number): boolean {
@@ -575,6 +626,9 @@ export function ApplicationWizard({
 
       const confirmedFile = confirmData.file as ApplicantFileMeta;
       setFiles((prev) => [confirmedFile, ...prev]);
+      if (fileKind === 'resume') {
+        setAutofillBanner((prev) => (prev && !prev.ok ? null : prev));
+      }
 
       // Remove prior files of the same kind only after the replacement succeeds
       for (const oldId of previousIdsToReplace) {
@@ -587,6 +641,102 @@ export function ApplicationWizard({
     } finally {
       setUploadingKind(null);
     }
+  }
+
+  async function handleAutofillApplication() {
+    if (!resumeAutofillEnabled || autofilling) return;
+    const hasResume = files.some((f) => f.file_kind === 'resume');
+    if (!hasResume || !resumeToken) {
+      setAutofillBanner({
+        ok: false,
+        message: 'Upload your résumé first before running autofill.',
+      });
+      return;
+    }
+
+    setBannerError(null);
+    setAutofilling(true);
+    try {
+      const res = await fetch('/api/applications/resume-autofill', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: resumeToken, purpose: 'resume' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAutofillBanner({
+          ok: false,
+          message:
+            data.error ||
+            "We couldn't read this résumé automatically. Please complete the form yourself — your résumé is still attached to your application.",
+        });
+        return;
+      }
+
+      if (data.ok === false) {
+        setAutofillBanner({
+          ok: false,
+          message:
+            data.message ||
+            "We couldn't read this résumé automatically. Please complete the form yourself — your résumé is still attached to your application.",
+        });
+        return;
+      }
+
+      const merged = mergeAutofillSuggestions(form, (data.suggestions ?? {}) as ResumeSuggestions);
+      if (merged.filledFields.length === 0) {
+        setAutofillBanner({
+          ok: true,
+          filledCount: 0,
+          message:
+            'Your résumé was read, and all matching fields already have entries. Nothing was overwritten.',
+        });
+        return;
+      }
+
+      setForm(merged.form);
+      setAutofilledFields((prev) => {
+        const next = new Set(prev);
+        for (const f of merged.filledFields) next.add(f);
+        return next;
+      });
+      setAutofillPreviousValues((prev) => ({
+        ...merged.previousValues,
+        ...(prev ?? {}),
+      }));
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        for (const f of merged.filledFields) {
+          delete next[f];
+          if (f.startsWith('additionalEmployers.')) delete next.additionalEmployers;
+        }
+        return next;
+      });
+      setAutofillBanner({
+        ok: true,
+        filledCount: merged.filledFields.length,
+        message: `We filled ${merged.filledFields.length} fields from your résumé. Please check every answer, correct anything that is wrong, and complete the remaining required fields. We did not answer any safety, certification, consent or signature questions.`,
+      });
+    } catch {
+      setAutofillBanner({
+        ok: false,
+        message:
+          "We couldn't read this résumé automatically. Please complete the form yourself — your résumé is still attached to your application.",
+      });
+    } finally {
+      setAutofilling(false);
+    }
+  }
+
+  function handleUndoAutofill() {
+    if (!autofillPreviousValues) return;
+    setForm((prev) => ({
+      ...prev,
+      ...autofillPreviousValues,
+    }));
+    setAutofilledFields(new Set());
+    setAutofillPreviousValues(null);
+    setAutofillBanner(null);
   }
 
   async function handleSubmitApplication() {
@@ -819,6 +969,36 @@ export function ApplicationWizard({
         </div>
       )}
 
+      {autofillBanner && (
+        <div
+          role="status"
+          className={`flex flex-wrap items-start justify-between gap-3 border p-4 text-sm ${
+            autofillBanner.ok
+              ? 'border-[#200C78]/40 bg-[#FFFFFF] text-[#0E0B1F]'
+              : 'border-[#B45309]/40 bg-[#FFFBEB] text-[#92400E]'
+          }`}
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            {autofillBanner.ok ? (
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#200C78]" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" aria-hidden="true" />
+            )}
+            <span>{autofillBanner.message}</span>
+          </div>
+          {autofillBanner.ok && autofillPreviousValues && (
+            <button
+              type="button"
+              onClick={handleUndoAutofill}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 border border-[#0E0B1F] bg-[#F7F6F2] px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0E0B1F] hover:bg-[#0E0B1F] hover:text-[#F7F6F2]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Undo autofill</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Step Content */}
       <div className="border border-[#DDD9CF] bg-[#FFFFFF] p-5 sm:p-8">
         {step === 1 && (() => {
@@ -860,6 +1040,12 @@ export function ApplicationWizard({
                       ? 'Upload your current résumé. Once uploaded, you can use it to prefill your application details.'
                       : 'Upload your current résumé. Our recruiting team will review it with your application.'}
                   </p>
+                  {resumeAutofillEnabled && (
+                    <p className="mt-1 text-xs text-[#5C586E]">
+                      Your résumé is read by our own system to suggest answers. It is not sent to
+                      any outside AI service and is not used to train AI.
+                    </p>
+                  )}
                 </div>
                 <span
                   className={`shrink-0 border px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
@@ -956,13 +1142,24 @@ export function ApplicationWizard({
                 )}
 
                 {resumeAutofillEnabled && (
-                  // TODO(P7): Extract uploaded résumé fields and prefill form
                   <button
                     type="button"
-                    disabled
-                    className="inline-flex min-h-[44px] cursor-not-allowed items-center gap-1.5 border border-[#DDD9CF] bg-[#F7F6F2] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#5C586E] opacity-70"
+                    disabled={
+                      !latestResume ||
+                      !resumeToken ||
+                      resumeUploading ||
+                      Boolean(resumeRemoving) ||
+                      autofilling
+                    }
+                    onClick={handleAutofillApplication}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 border border-[#200C78] bg-[#FFFFFF] px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#200C78] hover:bg-[#200C78] hover:text-[#F7F6F2] disabled:cursor-not-allowed disabled:border-[#DDD9CF] disabled:bg-[#F7F6F2] disabled:text-[#5C586E] disabled:opacity-70"
                   >
-                    <span>Autofill Application</span>
+                    {autofilling ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{autofilling ? 'Reading Résumé...' : 'Autofill Application'}</span>
                   </button>
                 )}
               </div>
@@ -1105,6 +1302,7 @@ export function ApplicationWizard({
                   className={inputBase}
                   placeholder="First Middle Last"
                 />
+                {renderAutofillBadge('legalName')}
                 {fieldErrors.legalName && (
                   <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.legalName}</p>
                 )}
@@ -1138,6 +1336,7 @@ export function ApplicationWizard({
                 className={inputBase}
                 placeholder="(717) 555-0140"
               />
+              {renderAutofillBadge('mobilePhone')}
               {fieldErrors.mobilePhone && (
                 <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.mobilePhone}</p>
               )}
@@ -1160,6 +1359,7 @@ export function ApplicationWizard({
                 className={inputBase}
                 placeholder="123 Main St"
               />
+              {renderAutofillBadge('streetAddress')}
               {fieldErrors.streetAddress && (
                 <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.streetAddress}</p>
               )}
@@ -1179,6 +1379,7 @@ export function ApplicationWizard({
                   className={inputBase}
                   placeholder="Lewisberry or Middletown"
                 />
+                {renderAutofillBadge('city')}
                 {fieldErrors.city && (
                   <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.city}</p>
                 )}
@@ -1197,6 +1398,7 @@ export function ApplicationWizard({
                   className={inputBase}
                   placeholder="PA"
                 />
+                {renderAutofillBadge('state')}
                 {fieldErrors.state && (
                   <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.state}</p>
                 )}
@@ -1216,6 +1418,7 @@ export function ApplicationWizard({
                   className={inputBase}
                   placeholder="17339"
                 />
+                {renderAutofillBadge('zip')}
                 {fieldErrors.zip && (
                   <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.zip}</p>
                 )}
@@ -1429,6 +1632,7 @@ export function ApplicationWizard({
                     </option>
                   ))}
                 </select>
+                {renderAutofillBadge('cdlClass')}
                 {fieldErrors.cdlClass && (
                   <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.cdlClass}</p>
                 )}
@@ -1493,6 +1697,7 @@ export function ApplicationWizard({
                   className={inputBase}
                   placeholder="e.g. 6 (enter 0 if none)"
                 />
+                {renderAutofillBadge('totalTractorTrailerYears')}
                 {fieldErrors.totalTractorTrailerYears && (
                   <p className="mt-1 text-xs text-[#B91C1C]">
                     {fieldErrors.totalTractorTrailerYears}
@@ -1638,6 +1843,7 @@ export function ApplicationWizard({
                   );
                 })}
               </div>
+              {renderAutofillBadge('endorsements')}
             </div>
 
             <div>
@@ -1879,6 +2085,7 @@ export function ApplicationWizard({
                   className={inputBase}
                   placeholder="Company / Carrier Name"
                 />
+                {renderAutofillBadge('currentEmployerName')}
                 {fieldErrors.currentEmployerName && (
                   <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.currentEmployerName}</p>
                 )}
@@ -1899,6 +2106,7 @@ export function ApplicationWizard({
                   className={inputBase}
                   placeholder="Class A Linehaul Driver"
                 />
+                {renderAutofillBadge('currentEmployerRole')}
                 {fieldErrors.currentEmployerRole && (
                   <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.currentEmployerRole}</p>
                 )}
@@ -1921,6 +2129,7 @@ export function ApplicationWizard({
                   className={inputBase}
                   placeholder="03/2023"
                 />
+                {renderAutofillBadge('currentEmployerStart')}
                 {fieldErrors.currentEmployerStart && (
                   <p className="mt-1 text-xs text-[#B91C1C]">{fieldErrors.currentEmployerStart}</p>
                 )}
@@ -1942,6 +2151,7 @@ export function ApplicationWizard({
                   className={`${inputBase} disabled:bg-[#F7F6F2]`}
                   placeholder="MM/YYYY"
                 />
+                {renderAutofillBadge('currentEmployerEnd')}
               </div>
 
               <div className="flex items-end">
@@ -2055,49 +2265,65 @@ export function ApplicationWizard({
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <input
-                        type="text"
-                        value={emp.employerName}
-                        onChange={(e) =>
-                          updateAdditionalEmployer(idx, { employerName: e.target.value })
-                        }
-                        className={inputBase}
-                        placeholder="Employer Name *"
-                      />
-                      <input
-                        type="text"
-                        value={emp.role}
-                        onChange={(e) => updateAdditionalEmployer(idx, { role: e.target.value })}
-                        className={inputBase}
-                        placeholder="Role / Title *"
-                      />
+                      <div>
+                        <input
+                          type="text"
+                          value={emp.employerName}
+                          onChange={(e) =>
+                            updateAdditionalEmployer(idx, { employerName: e.target.value })
+                          }
+                          className={inputBase}
+                          placeholder="Employer Name *"
+                        />
+                        {renderAutofillBadge(`additionalEmployers.${idx}.employerName`)}
+                      </div>
+                      <div>
+                        <input
+                          type="text"
+                          value={emp.role}
+                          onChange={(e) => updateAdditionalEmployer(idx, { role: e.target.value })}
+                          className={inputBase}
+                          placeholder="Role / Title *"
+                        />
+                        {renderAutofillBadge(`additionalEmployers.${idx}.role`)}
+                      </div>
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <input
-                        type="text"
-                        value={emp.startDate}
-                        onChange={(e) =>
-                          updateAdditionalEmployer(idx, { startDate: e.target.value })
-                        }
-                        className={inputBase}
-                        placeholder="Start (MM/YYYY) *"
-                      />
-                      <input
-                        type="text"
-                        value={emp.endDate}
-                        onChange={(e) => updateAdditionalEmployer(idx, { endDate: e.target.value })}
-                        className={inputBase}
-                        placeholder="End (MM/YYYY)"
-                      />
-                      <input
-                        type="text"
-                        value={emp.reasonForLeaving}
-                        onChange={(e) =>
-                          updateAdditionalEmployer(idx, { reasonForLeaving: e.target.value })
-                        }
-                        className={inputBase}
-                        placeholder="Reason for leaving"
-                      />
+                      <div>
+                        <input
+                          type="text"
+                          value={emp.startDate}
+                          onChange={(e) =>
+                            updateAdditionalEmployer(idx, { startDate: e.target.value })
+                          }
+                          className={inputBase}
+                          placeholder="Start (MM/YYYY) *"
+                        />
+                        {renderAutofillBadge(`additionalEmployers.${idx}.startDate`)}
+                      </div>
+                      <div>
+                        <input
+                          type="text"
+                          value={emp.endDate}
+                          onChange={(e) =>
+                            updateAdditionalEmployer(idx, { endDate: e.target.value })
+                          }
+                          className={inputBase}
+                          placeholder="End (MM/YYYY)"
+                        />
+                        {renderAutofillBadge(`additionalEmployers.${idx}.endDate`)}
+                      </div>
+                      <div>
+                        <input
+                          type="text"
+                          value={emp.reasonForLeaving}
+                          onChange={(e) =>
+                            updateAdditionalEmployer(idx, { reasonForLeaving: e.target.value })
+                          }
+                          className={inputBase}
+                          placeholder="Reason for leaving"
+                        />
+                      </div>
                     </div>
                   </div>
                 ))}
