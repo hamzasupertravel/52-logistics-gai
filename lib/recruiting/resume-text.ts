@@ -64,10 +64,142 @@ async function readPdfBuffer(buf: Buffer): Promise<ReadResumeTextResult> {
   }
 }
 
+const MAX_DOCX_ZIP_ENTRIES = 2_000;
+const MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES = 30 * 1024 * 1024;
+const MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES = 60 * 1024 * 1024;
+const ZIP_EOCD_SIGNATURE = 0x06054b50;
+const ZIP_CD_HEADER_SIGNATURE = 0x02014b50;
+const ZIP64_EOCD_LOCATOR_SIGNATURE = 0x07064b50;
+
+export type InspectDocxZipResult =
+  | { ok: true; entryCount: number; totalUncompressedBytes: number }
+  | { ok: false; reason: 'too_large' | 'unreadable' };
+
+/**
+ * Pure ZIP central-directory inspector (no decompression).
+ * Reads the End-of-Central-Directory record and every Central Directory entry's
+ * compressed/uncompressed sizes to reject zip bombs and malformed archives
+ * before passing a DOCX buffer to mammoth.
+ */
+export function inspectDocxZipCentralDirectory(
+  input: Buffer | Uint8Array
+): InspectDocxZipResult {
+  try {
+    const buf = Buffer.isBuffer(input) ? input : Buffer.from(input);
+    if (buf.length < 22) {
+      return { ok: false, reason: 'unreadable' };
+    }
+
+    const minOffset = Math.max(0, buf.length - (22 + 65_535));
+    let eocdOffset = -1;
+    for (let i = buf.length - 22; i >= minOffset; i--) {
+      if (buf.readUInt32LE(i) === ZIP_EOCD_SIGNATURE) {
+        const commentLen = buf.readUInt16LE(i + 20);
+        if (i + 22 + commentLen === buf.length) {
+          eocdOffset = i;
+          break;
+        }
+      }
+    }
+
+    if (eocdOffset === -1) {
+      return { ok: false, reason: 'unreadable' };
+    }
+
+    const diskNumber = buf.readUInt16LE(eocdOffset + 4);
+    const cdStartDisk = buf.readUInt16LE(eocdOffset + 6);
+    const diskEntries = buf.readUInt16LE(eocdOffset + 8);
+    const totalEntries = buf.readUInt16LE(eocdOffset + 10);
+    const cdSize = buf.readUInt32LE(eocdOffset + 12);
+    const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+
+    if (
+      totalEntries === 0xffff ||
+      cdSize === 0xffffffff ||
+      cdOffset === 0xffffffff
+    ) {
+      const hasZip64Locator =
+        eocdOffset >= 20 &&
+        buf.readUInt32LE(eocdOffset - 20) === ZIP64_EOCD_LOCATOR_SIGNATURE;
+      return { ok: false, reason: hasZip64Locator ? 'too_large' : 'unreadable' };
+    }
+
+    if (diskNumber !== 0 || cdStartDisk !== 0 || diskEntries !== totalEntries) {
+      return { ok: false, reason: 'unreadable' };
+    }
+
+    if (cdOffset + cdSize > eocdOffset || cdSize < totalEntries * 46) {
+      return { ok: false, reason: 'unreadable' };
+    }
+
+    if (totalEntries > MAX_DOCX_ZIP_ENTRIES) {
+      return { ok: false, reason: 'too_large' };
+    }
+
+    const cdEnd = cdOffset + cdSize;
+    let cursor = cdOffset;
+    let totalUncompressedBytes = 0;
+
+    for (let i = 0; i < totalEntries; i++) {
+      if (cursor + 46 > cdEnd) {
+        return { ok: false, reason: 'unreadable' };
+      }
+      if (buf.readUInt32LE(cursor) !== ZIP_CD_HEADER_SIGNATURE) {
+        return { ok: false, reason: 'unreadable' };
+      }
+
+      const compressedSize = buf.readUInt32LE(cursor + 20);
+      const uncompressedSize = buf.readUInt32LE(cursor + 24);
+      const fileNameLen = buf.readUInt16LE(cursor + 28);
+      const extraLen = buf.readUInt16LE(cursor + 30);
+      const commentLen = buf.readUInt16LE(cursor + 32);
+
+      const nextCursor = cursor + 46 + fileNameLen + extraLen + commentLen;
+      if (nextCursor > cdEnd) {
+        return { ok: false, reason: 'unreadable' };
+      }
+
+      if (uncompressedSize === 0xffffffff) {
+        return { ok: false, reason: 'too_large' };
+      }
+      if (compressedSize > buf.length) {
+        return { ok: false, reason: 'unreadable' };
+      }
+      if (uncompressedSize > MAX_DOCX_ENTRY_UNCOMPRESSED_BYTES) {
+        return { ok: false, reason: 'too_large' };
+      }
+
+      totalUncompressedBytes += uncompressedSize;
+      if (totalUncompressedBytes > MAX_DOCX_TOTAL_UNCOMPRESSED_BYTES) {
+        return { ok: false, reason: 'too_large' };
+      }
+
+      cursor = nextCursor;
+    }
+
+    if (cursor !== cdEnd) {
+      return { ok: false, reason: 'unreadable' };
+    }
+
+    return {
+      ok: true,
+      entryCount: totalEntries,
+      totalUncompressedBytes,
+    };
+  } catch {
+    return { ok: false, reason: 'unreadable' };
+  }
+}
+
 async function readDocxBuffer(
   buf: Buffer,
   extractDocxRawText: (input: { buffer: Buffer }) => Promise<{ value: string }>
 ): Promise<ReadResumeTextResult> {
+  const zipCheck = inspectDocxZipCentralDirectory(buf);
+  if (!zipCheck.ok) {
+    return zipCheck;
+  }
+
   try {
     const result = await extractDocxRawText({ buffer: buf });
     const normalized = typeof result?.value === 'string' ? result.value.trim() : '';

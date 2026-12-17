@@ -126,24 +126,191 @@ Teamwork               Extra Seventh Co. - Helper | 2014 - 2015
   assert.ok(suggestions.employers);
   assert.equal(suggestions.employers.confidence, 'medium');
   assert.equal(suggestions.employers.value.length, 6);
+  // Year-only dates must NOT invent 01/YYYY — leave empty instead
   assert.deepEqual(suggestions.employers.value[0], {
     employerName: 'Valley Linehaul Inc.',
     role: 'Fleet Driver',
-    startDate: '01/2023',
+    startDate: '',
     endDate: '',
     isCurrent: true,
   });
   assert.deepEqual(suggestions.employers.value[1], {
     employerName: 'Blue Ridge Express',
     role: 'Delivery Driver',
-    startDate: '01/2021',
-    endDate: '01/2023',
+    startDate: '',
+    endDate: '',
     isCurrent: false,
   });
   assert.equal(
     suggestions.employers.value.some((e) => e.employerName.includes('Seventh')),
     false
   );
+});
+
+test('extractResumeFields handles year-only dates without inventing months even when both dates are year-only', () => {
+  const yearOnlyResume = `
+Avery Morales
+(717) 555-0188
+
+Work History
+Keystone Carriers LLC - Linehaul Driver
+2018 - 2020
+`;
+
+  const suggestions = extractResumeFields(yearOnlyResume);
+  assertOnlyAllowedKeys(suggestions);
+  assert.ok(suggestions.employers);
+  assert.equal(suggestions.employers.confidence, 'medium');
+  assert.deepEqual(suggestions.employers.value, [
+    {
+      employerName: 'Keystone Carriers LLC',
+      role: 'Linehaul Driver',
+      startDate: '',
+      endDate: '',
+      isCurrent: false,
+    },
+  ]);
+});
+
+test('extractResumeFields sorts employers (isCurrent first, then startDate desc, undated in order) and caps at 6 after sorting', () => {
+  const newestFirst = `
+Devon Patel
+(717) 555-0162
+
+Employment History
+Alpha Current Co. - Linehaul Driver | 02/2020 - Present
+Bravo Freight Inc. - Regional Driver | 11/2023 - 01/2025
+Charlie Transport LLC - CDL Driver | 04/2023 - 10/2023
+Delta Express Co. - Delivery Driver | 08/2021 - 03/2023
+Echo Logistics Inc. - Shuttle Driver | 01/2020 - 07/2021
+Foxtrot Carriers - Yard Driver | 06/2018 - 12/2019
+Golf Older Co. - Helper | 03/2015 - 05/2018
+Hotel Undated Co. - Trainee | 2016 - 2017
+India Undated Co. - Dock Worker | 2014 - 2015
+`;
+
+  const oldestFirst = `
+Devon Patel
+(717) 555-0162
+
+Employment History
+Hotel Undated Co. - Trainee | 2016 - 2017
+India Undated Co. - Dock Worker | 2014 - 2015
+Golf Older Co. - Helper | 03/2015 - 05/2018
+Foxtrot Carriers - Yard Driver | 06/2018 - 12/2019
+Echo Logistics Inc. - Shuttle Driver | 01/2020 - 07/2021
+Delta Express Co. - Delivery Driver | 08/2021 - 03/2023
+Charlie Transport LLC - CDL Driver | 04/2023 - 10/2023
+Bravo Freight Inc. - Regional Driver | 11/2023 - 01/2025
+Alpha Current Co. - Linehaul Driver | 02/2020 - Present
+`;
+
+  const resNewest = extractResumeFields(newestFirst);
+  const resOldest = extractResumeFields(oldestFirst);
+
+  assert.ok(resNewest.employers);
+  assert.ok(resOldest.employers);
+  assert.equal(resNewest.employers.value.length, 6);
+  assert.deepEqual(resOldest.employers.value, resNewest.employers.value);
+  assert.deepEqual(
+    resNewest.employers.value.map((e) => e.employerName),
+    [
+      'Alpha Current Co.',
+      'Bravo Freight Inc.',
+      'Charlie Transport LLC',
+      'Delta Express Co.',
+      'Echo Logistics Inc.',
+      'Foxtrot Carriers',
+    ]
+  );
+
+  // When fewer than 6 dated jobs exist, undated entries stay after dated ones in original order
+  const withUndated = `
+Devon Patel
+(717) 555-0162
+
+Work History
+First Undated LLC - Driver | 2017 - 2018
+Older Dated Co. - Driver | 05/2019 - 08/2020
+Second Undated LLC - Driver | 2015 - 2016
+Current Co. - Driver | 01/2021 - Present
+`;
+  const resWithUndated = extractResumeFields(withUndated);
+  assert.ok(resWithUndated.employers);
+  assert.deepEqual(
+    resWithUndated.employers.value.map((e) => e.employerName),
+    ['Current Co.', 'Older Dated Co.', 'First Undated LLC', 'Second Undated LLC']
+  );
+});
+
+test('extractResumeFields restricts endorsements to sections/explicit phrases, ignores non-endorsement prose and negations', () => {
+  const nonEndorsementProse = `
+Samir Vance
+(717) 555-0199
+
+Summary
+Former school bus driver with extensive tanker experience, hazmat training,
+passenger transit work, and doubles/triples experience over 6 years.
+
+Work History
+Regional Transit Co. - School Bus Driver | 01/2019 - 04/2022
+• Completed hazmat training and tanker safety workshops.
+`;
+  const proseResult = extractResumeFields(nonEndorsementProse);
+  assert.equal(proseResult.endorsements, undefined);
+
+  const sectionAndPhraseResume = `
+Samir Vance
+(717) 555-0199
+
+Summary
+Holds Doubles/Triples (T) and Tanker endorsements, with no hazmat endorsement.
+
+Licenses & Endorsements
+Class A CDL
+Passenger (P)
+
+Work History
+Keystone Freight Co. - School Bus Driver | 02/2020 - 01/2024
+• Drove a school bus route after leaving tanker operations.
+`;
+  const sectionResult = extractResumeFields(sectionAndPhraseResume);
+  assertOnlyAllowedKeys(sectionResult);
+  assert.deepEqual(sectionResult.endorsements, {
+    value: ['Doubles/Triples (T)', 'Tanker (N)', 'Passenger (P)'],
+    confidence: 'high',
+  });
+
+  // Explicitly ensure section stops at Work History so "school bus" under Work History does not bleed
+  const stoppedSectionResume = `
+Samir Vance
+(717) 555-0199
+
+Endorsements
+Tanker (N)
+no hazmat endorsement
+
+Skills
+hazardous materials handling
+school bus driver training
+`;
+  const stoppedResult = extractResumeFields(stoppedSectionResume);
+  assert.deepEqual(stoppedResult.endorsements, {
+    value: ['Tanker (N)'],
+    confidence: 'high',
+  });
+
+  // Single-letter codes only inside explicit endorsement lists, honoring negations
+  const codedResume = `
+Samir Vance
+(717) 555-0199
+Endorsements: T, P (no H endorsement)
+`;
+  const codedResult = extractResumeFields(codedResume);
+  assert.deepEqual(codedResult.endorsements, {
+    value: ['Doubles/Triples (T)', 'Passenger (P)'],
+    confidence: 'medium',
+  });
 });
 
 test('extractResumeFields omits employers when no Employment section exists and never computes years from dates', () => {
@@ -231,7 +398,7 @@ test('extractResumeFields truncates input at 100,000 characters and keeps endors
   assert.equal(suggestions.totalTractorTrailerYears, undefined);
 
   // When within 100k chars, endorsement labels are strictly from ALLOWED_ENDORSEMENTS
-  const withinLimit = extractResumeFields(header + '\nSchool Bus and Tanker driver');
+  const withinLimit = extractResumeFields(header + '\nEndorsements: School Bus, Tanker');
   assertOnlyAllowedKeys(withinLimit);
   assert.ok(withinLimit.endorsements);
   for (const item of withinLimit.endorsements.value) {

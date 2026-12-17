@@ -378,76 +378,189 @@ function extractCdlClass(text: string): SuggestedValue<'Class A' | 'Class B'> | 
   return undefined;
 }
 
+const ENDORSEMENT_SECTION_HEADER_RE =
+  /^(?:(?:cdl|commercial\s+driver(?:'s)?)\s+)?(?:licenses?\s*(?:&|and)\s*endorsements?|endorsements?)\s*[:\-]?\s*$/i;
+
+const INLINE_ENDORSEMENT_LINE_RE =
+  /(?:(?:cdl|commercial\s+driver(?:'s)?)\s+)?(?:licenses?\s*(?:&|and)\s*endorsements?|endorsements?)\s*[:\-]\s*(.+)$/i;
+
+const ENDORSEMENT_FULL_WORD_MATCHERS: Array<{
+  label: (typeof ALLOWED_ENDORSEMENTS)[number];
+  re: RegExp;
+}> = [
+  {
+    label: 'Doubles/Triples (T)',
+    re: /\b(?:doubles?\s*[\/&,-]\s*triples?|double\s*[\/&]\s*triple)\b/i,
+  },
+  {
+    label: 'Tanker (N)',
+    re: /\btanker\b/i,
+  },
+  {
+    label: 'HazMat (H)',
+    re: /\b(?:haz[\s-]?mat|hazardous\s+materials?)\b/i,
+  },
+  {
+    label: 'Passenger (P)',
+    re: /\bpassenger\b/i,
+  },
+  {
+    label: 'School Bus (S)',
+    re: /\bschool\s+bus\b/i,
+  },
+];
+
+const ENDORSEMENT_CODE_MAP: Record<string, (typeof ALLOWED_ENDORSEMENTS)[number]> = {
+  T: 'Doubles/Triples (T)',
+  N: 'Tanker (N)',
+  H: 'HazMat (H)',
+  P: 'Passenger (P)',
+  S: 'School Bus (S)',
+};
+
+const ENDORSEMENT_NAME_ATOM =
+  '(?:doubles?\\s*[\\/&,-]\\s*triples?|double\\s*[\\/&]\\s*triple|tanker|haz[\\s-]?mat|hazardous\\s+materials?|passenger|school\\s+bus)(?:\\s*\\([TNHPS]\\))?';
+
+function stripNegatedEndorsements(segment: string): string {
+  return segment.replace(
+    new RegExp(
+      `\\b(?:no|not|without|lacks?|never)\\b(?:\\s+(?:a|an|any|current|valid|certified|for|with|holds?))?\\s+(?:${ENDORSEMENT_NAME_ATOM}|[TNHPS]\\b)(?:\\s*(?:,|\\bor\\b|\\band\\b|\\/|&)\\s*(?:no\\s+)?(?:${ENDORSEMENT_NAME_ATOM}|[TNHPS]\\b))*(?:\\s+endorsements?)?`,
+      'gi'
+    ),
+    ' '
+  );
+}
+
+function matchFullEndorsementNames(segment: string, found: Set<string>): boolean {
+  const cleaned = stripNegatedEndorsements(segment);
+  let matchedAny = false;
+  for (const matcher of ENDORSEMENT_FULL_WORD_MATCHERS) {
+    if (matcher.re.test(cleaned)) {
+      found.add(matcher.label);
+      matchedAny = true;
+    }
+  }
+  return matchedAny;
+}
+
+function matchSingleLetterEndorsementCodes(segment: string, codeFound: Set<string>): void {
+  const cleaned = stripNegatedEndorsements(segment);
+  const tokens = cleaned
+    .split(/[\s,\/&;+.\-]+/)
+    .map((t) => t.replace(/[()]/g, '').trim().toUpperCase())
+    .filter((t) => t.length === 1 && t in ENDORSEMENT_CODE_MAP);
+
+  for (const code of tokens) {
+    codeFound.add(ENDORSEMENT_CODE_MAP[code]);
+  }
+}
+
 /**
  * Heuristic: Endorsements (strictly from ALLOWED_ENDORSEMENTS)
- * Matches explicit endorsement words (Doubles/Triples, Tanker, HazMat, Passenger, School Bus),
- * or single-letter codes (T, N, H, P, S) ONLY when inside an explicit "Endorsements:" phrase.
+ * Counts full endorsement names ONLY when:
+ *  (a) inside an "Endorsements" / "Licenses & Endorsements" section (until the next heading)
+ *      or an "Endorsements:" / "Licenses & Endorsements:" line, or
+ *  (b) inside an explicit phrase such as "<name> endorsement(s)" or "endorsement(s): ... <name>".
+ * Keeps single-letter codes (T, N, H, P, S) only inside explicit endorsement lists/sections.
+ * Ignores negated mentions ("no hazmat endorsement") and standalone experience/training prose.
  * Never sets the separate doublesTriplesEndorsement yes/no field.
  */
 function extractEndorsements(text: string): SuggestedValue<string[]> | undefined {
-  const found = new Set<string>();
-  let fromCodesOnly = false;
+  const wordFound = new Set<string>();
+  const codeFound = new Set<string>();
 
-  const fullWordMatchers: Array<{ label: (typeof ALLOWED_ENDORSEMENTS)[number]; re: RegExp }> = [
-    {
-      label: 'Doubles/Triples (T)',
-      re: /\b(?:doubles?\s*[\/&,-]\s*triples?|double\s*[\/&]\s*triple)\b/i,
-    },
-    {
-      label: 'Tanker (N)',
-      re: /\btanker\b/i,
-    },
-    {
-      label: 'HazMat (H)',
-      re: /\b(?:haz[\s-]?mat|hazardous\s+materials?)\b/i,
-    },
-    {
-      label: 'Passenger (P)',
-      re: /\b(?:passenger\s*\(?p\)?\s*endorsement|endorsement[s:]?[^\n]{0,40}\bpassenger\b|\bpassenger\s+endorsement\b)/i,
-    },
-    {
-      label: 'School Bus (S)',
-      re: /\bschool\s+bus\b/i,
-    },
-  ];
+  const rawLines = text.split(/\r\n|\n|\r/);
+  const leftCol: string[] = [];
+  const rightCol: string[] = [];
 
-  for (const matcher of fullWordMatchers) {
-    if (matcher.re.test(text)) {
-      found.add(matcher.label);
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      leftCol.push('');
+      continue;
+    }
+    const parts = trimmed.split(/\s{3,}|\t|\s*\|\s*/).map((p) => normalizeSpaces(p));
+    if (parts[0]) leftCol.push(parts[0]);
+    if (parts.length > 1) {
+      const rest = parts.slice(1).filter(Boolean).join(' ');
+      if (rest) rightCol.push(rest);
     }
   }
 
-  // Match explicit single-letter endorsement lists like "Endorsements: T, N, H" or "T/N/H endorsements"
-  const endorsementLineRe =
-    /(?:endorsements?\s*[:\-]\s*([^\n]+)|\b([TNHPS](?:\s*[,\/&]\s*[TNHPS])+)\s+endorsements?\b)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = endorsementLineRe.exec(text)) !== null) {
-    const segment = (match[1] || match[2] || '').slice(0, 80);
-    const codeMap: Record<string, (typeof ALLOWED_ENDORSEMENTS)[number]> = {
-      T: 'Doubles/Triples (T)',
-      N: 'Tanker (N)',
-      H: 'HazMat (H)',
-      P: 'Passenger (P)',
-      S: 'School Bus (S)',
-    };
-    const tokens = segment
-      .split(/[\s,\/&;+]+/)
-      .map((t) => t.replace(/[()]/g, '').trim().toUpperCase())
-      .filter((t) => t.length === 1 && t in codeMap);
-    for (const code of tokens) {
-      if (!found.has(codeMap[code])) {
-        found.add(codeMap[code]);
-        fromCodesOnly = true;
+  const processLineList = (lines: string[]) => {
+    let inEndorsementSection = false;
+
+    for (const raw of lines) {
+      const line = normalizeSpaces(raw);
+      if (!line) continue;
+
+      if (ENDORSEMENT_SECTION_HEADER_RE.test(line)) {
+        inEndorsementSection = true;
+        continue;
+      }
+
+      if (
+        inEndorsementSection &&
+        (EMPLOYMENT_SECTION_RE.test(line) ||
+          (OTHER_SECTION_RE.test(line) && !ENDORSEMENT_SECTION_HEADER_RE.test(line)))
+      ) {
+        inEndorsementSection = false;
+      }
+
+      const inlineHeaderMatch = INLINE_ENDORSEMENT_LINE_RE.exec(line);
+      if (inlineHeaderMatch) {
+        const segment = inlineHeaderMatch[1].slice(0, 160);
+        matchFullEndorsementNames(segment, wordFound);
+        matchSingleLetterEndorsementCodes(segment, codeFound);
+        continue;
+      }
+
+      if (inEndorsementSection) {
+        matchFullEndorsementNames(line, wordFound);
+        matchSingleLetterEndorsementCodes(line, codeFound);
+      }
+
+      // Context (b): explicit "<name> endorsement(s)" phrase anywhere in text
+      const cleanedLine = stripNegatedEndorsements(line);
+      const beforeEndorsementRe = new RegExp(
+        `\\b(${ENDORSEMENT_NAME_ATOM}(?:\\s*(?:,|\\band\\b|\\bor\\b|&|\\/)\\s*${ENDORSEMENT_NAME_ATOM})*)\\s+endorsements?\\b`,
+        'gi'
+      );
+      let phraseMatch: RegExpExecArray | null;
+      while ((phraseMatch = beforeEndorsementRe.exec(cleanedLine)) !== null) {
+        matchFullEndorsementNames(phraseMatch[1], wordFound);
+      }
+
+      // Context (b): "endorsement(s) for/in/include ... <name>"
+      const afterEndorsementRe =
+        /\bendorsements?\s+(?:for|in|include|including|are|of)\s+([^\n.;]{1,120})/gi;
+      let afterMatch: RegExpExecArray | null;
+      while ((afterMatch = afterEndorsementRe.exec(cleanedLine)) !== null) {
+        matchFullEndorsementNames(afterMatch[1], wordFound);
+      }
+
+      // Explicit single-letter code list followed by "endorsement(s)", e.g. "T/N/H endorsements"
+      const codeBeforeEndorsementRe = /\b([TNHPS](?:\s*[,\/&]\s*[TNHPS])+)\s+endorsements?\b/gi;
+      let codeMatch: RegExpExecArray | null;
+      while ((codeMatch = codeBeforeEndorsementRe.exec(cleanedLine)) !== null) {
+        matchSingleLetterEndorsementCodes(codeMatch[1], codeFound);
       }
     }
+  };
+
+  processLineList(leftCol);
+  if (rightCol.length > 0) {
+    processLineList(rightCol);
   }
 
-  if (found.size === 0) return undefined;
+  const combined = new Set<string>([...wordFound, ...codeFound]);
+  if (combined.size === 0) return undefined;
 
-  const ordered = ALLOWED_ENDORSEMENTS.filter((label) => found.has(label));
+  const hasCodeOnly = Array.from(codeFound).some((label) => !wordFound.has(label));
+  const ordered = ALLOWED_ENDORSEMENTS.filter((label) => combined.has(label));
   return {
     value: ordered,
-    confidence: fromCodesOnly ? 'medium' : 'high',
+    confidence: hasCodeOnly ? 'medium' : 'high',
   };
 }
 
@@ -548,13 +661,13 @@ function parseResumeDateToken(raw: string): ParsedDateToken | null {
     return null;
   }
 
-  // Year-only YYYY -> converted to 01/YYYY (form accepts MM/YYYY)
+  // Year-only YYYY: never invent a month (no 01/YYYY). Leave empty and mark medium confidence.
   const yearMatch = /^(\d{4})$/.exec(token);
   if (yearMatch) {
     const year = Number(yearMatch[1]);
     if (year >= 1960 && year <= 2035) {
       return {
-        formatted: `01/${year}`,
+        formatted: '',
         isCurrent: false,
         isYearOnly: true,
       };
@@ -717,10 +830,17 @@ function collectEmploymentLines(rawLines: string[]): string[] {
   return [];
 }
 
+function parseMmYyyySortKey(mmYyyy: string): number | null {
+  const m = /^(0[1-9]|1[0-2])\/(\d{4})$/.exec(mmYyyy);
+  if (!m) return null;
+  return Number(m[2]) * 12 + Number(m[1]);
+}
+
 /**
- * Heuristic: Employers (ordered newest first as written, max 6)
+ * Heuristic: Employers (sorted: isCurrent first, then startDate descending,
+ * undated entries after dated ones in original order; capped at 6 after sorting).
  * Only extracts from an explicit Employment / Experience / Work History section.
- * Formats dates strictly as MM/YYYY (year-only -> 01/YYYY with medium confidence).
+ * Formats dates as MM/YYYY (year-only dates leave that side empty with medium confidence).
  * "Present", "Current", or "Now" -> isCurrent: true and endDate: ''.
  */
 function extractEmployers(rawLines: string[]): SuggestedValue<ExtractedEmployer[]> | undefined {
@@ -732,7 +852,7 @@ function extractEmployers(rawLines: string[]): SuggestedValue<ExtractedEmployer[
 
   const isBullet = (line: string) => /^[•\-*▪◦]\s*/.test(line.trim());
 
-  for (let i = 0; i < sectionLines.length && employers.length < MAX_EMPLOYERS; i++) {
+  for (let i = 0; i < sectionLines.length; i++) {
     const line = normalizeSpaces(sectionLines[i]);
     if (!line || isBullet(sectionLines[i])) continue;
 
@@ -807,8 +927,27 @@ function extractEmployers(rawLines: string[]): SuggestedValue<ExtractedEmployer[
 
   if (employers.length === 0) return undefined;
 
+  // Sort: isCurrent first, then startDate descending (year then month);
+  // entries with empty startDate remain after dated entries in original order.
+  const sorted = employers
+    .map((emp, idx) => ({ emp, idx, key: parseMmYyyySortKey(emp.startDate) }))
+    .sort((a, b) => {
+      if (a.emp.isCurrent !== b.emp.isCurrent) {
+        return a.emp.isCurrent ? -1 : 1;
+      }
+      if (a.key !== null && b.key !== null) {
+        if (a.key !== b.key) return b.key - a.key;
+        return a.idx - b.idx;
+      }
+      if (a.key !== null) return -1;
+      if (b.key !== null) return 1;
+      return a.idx - b.idx;
+    })
+    .slice(0, MAX_EMPLOYERS)
+    .map((item) => item.emp);
+
   return {
-    value: employers,
+    value: sorted,
     confidence: overallConfidence,
   };
 }
