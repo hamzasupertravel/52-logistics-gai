@@ -36,12 +36,14 @@ export function extractSafeExtension(filename: string, mimeType: string): string
     : 'bin';
 }
 
-export async function verifyUploadedFileSignature(params: {
+export async function verifyBucketObjectSignature(params: {
+  bucket: string;
   storagePath: string;
-  declaredMimeType: string;
-  fileKind: ApplicationFileKind;
+  maxBytes: number;
+  allowedDetectedMimes: ReadonlySet<string>;
+  invalidSignatureError: string;
 }): Promise<
-  | { ok: true; detectedMime: string; byteSize: number; sha256: string; scanStatus: 'skipped_no_scanner' }
+  | { ok: true; detectedMime: string; byteSize: number; sha256: string }
   | { ok: false; error: string }
 > {
   const admin = createSupabaseAdminClient();
@@ -50,7 +52,7 @@ export async function verifyUploadedFileSignature(params: {
   }
 
   const { data: blob, error: downloadError } = await admin.storage
-    .from('applicant-files')
+    .from(params.bucket)
     .download(params.storagePath);
 
   if (downloadError || !blob) {
@@ -58,18 +60,52 @@ export async function verifyUploadedFileSignature(params: {
   }
 
   const buffer = Buffer.from(await blob.arrayBuffer());
-  const maxBytes =
-    params.fileKind === 'resume' ? MAX_RESUME_FILE_BYTES : MAX_APPLICATION_FILE_BYTES;
-
-  if (buffer.length === 0 || buffer.length > maxBytes) {
-    await admin.storage.from('applicant-files').remove([params.storagePath]);
+  if (buffer.length === 0 || buffer.length > params.maxBytes) {
+    await admin.storage.from(params.bucket).remove([params.storagePath]);
     return {
       ok: false,
-      error: `File size must be between 1 byte and ${Math.round(maxBytes / (1024 * 1024))} MB.`,
+      error: `File size must be between 1 byte and ${Math.round(params.maxBytes / (1024 * 1024))} MB.`,
     };
   }
 
   const detected = await fileTypeFromBuffer(buffer);
+  if (!detected || !params.allowedDetectedMimes.has(detected.mime)) {
+    await admin.storage.from(params.bucket).remove([params.storagePath]);
+    return {
+      ok: false,
+      error: params.invalidSignatureError,
+    };
+  }
+
+  const normalizedMime =
+    detected.mime === 'application/zip'
+      ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      : detected.mime === 'image/heic-sequence'
+        ? 'image/heic'
+        : detected.mime === 'image/heif-sequence'
+          ? 'image/heif'
+          : detected.mime;
+
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+
+  return {
+    ok: true,
+    detectedMime: normalizedMime,
+    byteSize: buffer.length,
+    sha256,
+  };
+}
+
+export async function verifyUploadedFileSignature(params: {
+  storagePath: string;
+  declaredMimeType: string;
+  fileKind: ApplicationFileKind;
+}): Promise<
+  | { ok: true; detectedMime: string; byteSize: number; sha256: string; scanStatus: 'skipped_no_scanner' }
+  | { ok: false; error: string }
+> {
+  const maxBytes =
+    params.fileKind === 'resume' ? MAX_RESUME_FILE_BYTES : MAX_APPLICATION_FILE_BYTES;
   const isResume = params.fileKind === 'resume';
   // New résumé uploads accept only PDF and DOCX (DOCX files are ZIP archives whose magic header may detect as application/zip).
   const allowedDetectedMimes = new Set<string>(
@@ -89,34 +125,24 @@ export async function verifyUploadedFileSignature(params: {
         ]
   );
 
-  if (!detected || !allowedDetectedMimes.has(detected.mime)) {
-    await admin.storage.from('applicant-files').remove([params.storagePath]);
-    return {
-      ok: false,
-      error: isResume
-        ? 'File signature verification failed. Upload only an authentic PDF or Word (.docx) file.'
-        : 'File signature verification failed. Upload only an authentic PDF, JPG, PNG, or HEIC file.',
-    };
-  }
+  const result = await verifyBucketObjectSignature({
+    bucket: 'applicant-files',
+    storagePath: params.storagePath,
+    maxBytes,
+    allowedDetectedMimes,
+    invalidSignatureError: isResume
+      ? 'File signature verification failed. Upload only an authentic PDF or Word (.docx) file.'
+      : 'File signature verification failed. Upload only an authentic PDF, JPG, PNG, or HEIC file.',
+  });
 
-  const normalizedMime =
-    detected.mime === 'application/zip'
-      ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-      : detected.mime === 'image/heic-sequence'
-        ? 'image/heic'
-        : detected.mime === 'image/heif-sequence'
-          ? 'image/heif'
-          : detected.mime;
+  if (!result.ok) {
+    return result;
+  }
 
   // Pluggable malware-scan hook: external AV engine can be wired here via env later;
   // until an AV scanner is configured, mark explicitly as 'skipped_no_scanner'.
-  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
-
   return {
-    ok: true,
-    detectedMime: normalizedMime,
-    byteSize: buffer.length,
-    sha256,
+    ...result,
     scanStatus: 'skipped_no_scanner',
   };
 }

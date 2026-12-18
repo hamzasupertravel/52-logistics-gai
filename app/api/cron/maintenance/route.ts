@@ -5,6 +5,7 @@ import { recordAuditEvent } from '@/lib/audit';
 import { isSafePublicHttpsUrl } from '@/lib/admin/validation';
 import { classifyHttpLinkOutcome } from '@/lib/domain/rules';
 import { cleanupExpiredFadvPackages } from '@/lib/recruiting/fadv-package';
+import { runDocumentExpiryEngine } from '@/lib/compliance/document-expiry';
 
 function verifyCronAuthorization(request: NextRequest): boolean {
   const configuredSecret = process.env.CRON_SECRET || '';
@@ -132,7 +133,28 @@ async function runMaintenance(request: NextRequest) {
     .select('id');
   const expiredSystemLessonsMarked = expiredLessons?.length ?? 0;
 
+  // 6. Document expiry reminders and mandatory-document restriction
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'cron';
+  let remindersCreated = 0;
+  let remindersSkipped = 0;
+  let emailsSent = 0;
+  let driversRestricted = 0;
+  let documentExpiryErrors = 0;
+  try {
+    const expiryRes = await runDocumentExpiryEngine(admin, {
+      now: new Date(nowIso),
+      ip,
+    });
+    remindersCreated = expiryRes.remindersCreated;
+    remindersSkipped = expiryRes.remindersSkipped;
+    emailsSent = expiryRes.emailsSent;
+    driversRestricted = expiryRes.driversRestricted;
+    documentExpiryErrors = expiryRes.errors;
+  } catch {
+    documentExpiryErrors = 1;
+    console.error('Document expiry maintenance step failed');
+  }
+
   await recordAuditEvent({
     action: 'cron_maintenance_completed',
     entityType: 'system',
@@ -144,6 +166,11 @@ async function runMaintenance(request: NextRequest) {
       socialLinksFailed,
       expiredFadvPackagesRemoved,
       expiredSystemLessonsMarked,
+      remindersCreated,
+      remindersSkipped,
+      emailsSent,
+      driversRestricted,
+      documentExpiryErrors,
       ranAt: nowIso,
     },
     ip,
@@ -159,6 +186,11 @@ async function runMaintenance(request: NextRequest) {
     socialLinksFailed,
     expiredFadvPackagesRemoved,
     expiredSystemLessonsMarked,
+    remindersCreated,
+    remindersSkipped,
+    emailsSent,
+    driversRestricted,
+    documentExpiryErrors,
   });
 }
 

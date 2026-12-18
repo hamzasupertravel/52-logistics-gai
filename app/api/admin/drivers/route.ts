@@ -321,7 +321,7 @@ export async function PATCH(request: NextRequest) {
   const { data: driver } = await admin
     .from('drivers')
     .select(
-      'id, employee_code, terminal_id, hire_date, disabled_at, terminals(name), profiles(email, full_name, role, account_status)'
+      'id, employee_code, terminal_id, is_flex, hire_date, disabled_at, terminals(name), profiles(email, full_name, role, account_status)'
     )
     .eq('id', d.driverId)
     .maybeSingle();
@@ -377,6 +377,16 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (d.action === 'update_details') {
+    const currentIsFlex = Boolean(driver.is_flex);
+    const flexChanged = d.isFlex !== undefined && d.isFlex !== currentIsFlex;
+
+    if (flexChanged && (!session.authorizedManagement || session.accountStatus !== 'active')) {
+      return NextResponse.json(
+        { error: 'Only active administrators with authorized management permission may change the Flex driver setting.' },
+        { status: 403 }
+      );
+    }
+
     let resolvedTerminalId = driver.terminal_id ?? null;
     let resolvedTerminalName = resolveTerminalName(
       driver.terminals as unknown as { name?: string | null } | Array<{ name?: string | null }> | null
@@ -413,6 +423,7 @@ export async function PATCH(request: NextRequest) {
         hire_date: d.hireDate ?? null,
         terminal_id: resolvedTerminalId,
         terminal: resolvedTerminalName,
+        ...(flexChanged ? { is_flex: d.isFlex } : {}),
       })
       .eq('id', driver.id);
 
@@ -435,6 +446,22 @@ export async function PATCH(request: NextRequest) {
       },
       ip,
     });
+
+    if (flexChanged) {
+      await recordAuditEvent({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: 'driver_flex_flag_changed',
+        entityType: 'drivers',
+        entityId: driver.id,
+        metadata: {
+          driverId: driver.id,
+          isFlex: Boolean(d.isFlex),
+        },
+        ip,
+      });
+    }
 
     return NextResponse.json({ ok: true });
   }

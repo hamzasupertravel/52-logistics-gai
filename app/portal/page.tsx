@@ -6,6 +6,7 @@ import {
   CalendarCheck,
   CheckCircle2,
   ClipboardCheck,
+  FileText,
   Laptop,
   ShieldAlert,
 } from 'lucide-react';
@@ -200,6 +201,21 @@ export default async function PortalHomePage() {
           <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6">
             <h2 className="text-base font-bold text-[#0E0B1F]">Quick Operational Access</h2>
             <nav aria-label="Quick operational access" className="mt-4 divide-y divide-[#DDD9CF]">
+              <Link
+                href="/portal/documents"
+                className="flex min-h-[44px] items-center justify-between py-2.5 text-sm font-medium text-[#0E0B1F] hover:text-[#200C78]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <FileText className="h-4 w-4 text-[#200C78]" aria-hidden="true" />
+                  <span>My Documents</span>
+                  {summary.documentActionsCount > 0 && (
+                    <span className="inline-flex min-w-[20px] items-center justify-center bg-[#F4640C]/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#92400E] tabular-nums">
+                      {summary.documentActionsCount}
+                    </span>
+                  )}
+                </span>
+                <ArrowRight className="h-4 w-4 text-[#5C586E]" aria-hidden="true" />
+              </Link>
               <Link
                 href="/portal/systems"
                 className="flex min-h-[44px] items-center justify-between py-2.5 text-sm font-medium text-[#0E0B1F] hover:text-[#200C78]"

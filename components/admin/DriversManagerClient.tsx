@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Ban, CheckCircle2, ClipboardCheck, Save, ShieldCheck, UserMinus } from 'lucide-react';
+import { Ban, CheckCircle2, ClipboardCheck, FileText, Save, ShieldCheck, UserMinus } from 'lucide-react';
 import { toast } from 'sonner';
 import { StartOffboardingModal } from '@/components/admin/StartOffboardingModal';
 import { getSelectableTerminals } from '@/lib/domain/terminals';
@@ -36,6 +37,7 @@ export interface AdminDriverRow {
   employee_code: string | null;
   terminalName: string;
   terminal_id: string | null;
+  is_flex: boolean;
   hire_date: string | null;
   disabled_at: string | null;
   disabled_reason: string | null;
@@ -71,11 +73,13 @@ export function DriversManagerClient({
   terminals,
   currentUserId,
   authorizedManagement,
+  initialDriverId,
 }: {
   drivers: AdminDriverRow[];
   terminals: AdminDriverTerminalOption[];
   currentUserId: string;
   authorizedManagement: boolean;
+  initialDriverId?: string;
 }) {
   const router = useRouter();
   const [terminalFilter, setTerminalFilter] = useState<string>('all');
@@ -90,7 +94,11 @@ export function DriversManagerClient({
     return true;
   });
 
-  const [selectedId, setSelectedId] = useState(drivers[0]?.id || '');
+  const [selectedId, setSelectedId] = useState(
+    initialDriverId && drivers.some((d) => d.id === initialDriverId)
+      ? initialDriverId
+      : drivers[0]?.id || ''
+  );
   const selected =
     visibleDrivers.find((d) => d.id === selectedId) ||
     visibleDrivers[0] ||
@@ -100,6 +108,7 @@ export function DriversManagerClient({
   const [employeeCode, setEmployeeCode] = useState(selected?.employee_code || '');
   const [hireDate, setHireDate] = useState(selected?.hire_date || '');
   const [terminalId, setTerminalId] = useState(selected?.terminal_id || '');
+  const [isFlex, setIsFlex] = useState(Boolean(selected?.is_flex));
   const [bulkTerminalId, setBulkTerminalId] = useState<string>('all');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -258,6 +267,7 @@ export function DriversManagerClient({
     setEmployeeCode(d.employee_code || '');
     setHireDate(d.hire_date || '');
     setTerminalId(d.terminal_id || '');
+    setIsFlex(Boolean(d.is_flex));
     setReason('');
     setConfirmStatusOpen(false);
     setGateError(null);
@@ -287,6 +297,7 @@ export function DriversManagerClient({
           employeeCode: employeeCode || null,
           hireDate: hireDate || null,
           terminalId: terminalId || null,
+          ...(authorizedManagement ? { isFlex } : {}),
           reason: reason.trim() || undefined,
         }),
       });
@@ -420,62 +431,99 @@ export function DriversManagerClient({
         </div>
         <div className="divide-y divide-[#DDD9CF]">
           {visibleDrivers.map((d) => (
-            <button
+            <div
               key={d.id}
-              type="button"
-              onClick={() => selectDriver(d)}
-              className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
+              className={`flex items-center justify-between gap-2 px-4 py-3 transition-colors ${
                 selected?.id === d.id ? 'bg-[#200C78] text-[#F7F6F2]' : 'hover:bg-[#F7F6F2]'
               }`}
             >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-bold">{d.full_name || d.email}</p>
-                <p
-                  className={`truncate font-mono text-xs ${
-                    selected?.id === d.id ? 'text-[#DDD9CF]' : 'text-[#5C586E]'
-                  }`}
-                >
-                  {d.email} {d.employee_code ? `· #${d.employee_code}` : ''}
-                </p>
-                <p
-                  className={`truncate text-[11px] ${
-                    selected?.id === d.id ? 'text-[#DDD9CF]' : 'text-[#5C586E]'
-                  }`}
-                >
-                  {d.terminalName}
-                </p>
-              </div>
-              <div className="text-right shrink-0">
-                <p className="font-mono text-xs tabular-nums">
-                  {d.completedModulesCount}/{d.totalModulesCount} Mods
-                </p>
-                <p
-                  className={`font-mono text-[11px] uppercase ${
-                    d.disabled_at || d.account_status === 'inactive_disabled'
-                      ? 'text-[#F87171]'
-                      : selected?.id === d.id
-                      ? 'text-[#F4640C]'
-                      : 'text-[#15803D]'
-                  }`}
-                >
-                  {d.disabled_at || d.account_status === 'inactive_disabled'
-                    ? 'Disabled'
-                    : d.account_status}
-                </p>
-              </div>
-            </button>
+              <button
+                type="button"
+                onClick={() => selectDriver(d)}
+                className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <p className="truncate text-sm font-bold">{d.full_name || d.email}</p>
+                    {d.is_flex && (
+                      <span
+                        className={`shrink-0 border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                          selected?.id === d.id
+                            ? 'border-[#F4640C] bg-[#F4640C] text-[#0E0B1F]'
+                            : 'border-[#200C78]/30 bg-[#200C78]/10 text-[#200C78]'
+                        }`}
+                      >
+                        Flex
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className={`truncate font-mono text-xs ${
+                      selected?.id === d.id ? 'text-[#DDD9CF]' : 'text-[#5C586E]'
+                    }`}
+                  >
+                    {d.email} {d.employee_code ? `· #${d.employee_code}` : ''}
+                  </p>
+                  <p
+                    className={`truncate text-[11px] ${
+                      selected?.id === d.id ? 'text-[#DDD9CF]' : 'text-[#5C586E]'
+                    }`}
+                  >
+                    {d.terminalName}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-mono text-xs tabular-nums">
+                    {d.completedModulesCount}/{d.totalModulesCount} Mods
+                  </p>
+                  <p
+                    className={`font-mono text-[11px] uppercase ${
+                      d.disabled_at || d.account_status === 'inactive_disabled'
+                        ? 'text-[#F87171]'
+                        : selected?.id === d.id
+                        ? 'text-[#F4640C]'
+                        : 'text-[#15803D]'
+                    }`}
+                  >
+                    {d.disabled_at || d.account_status === 'inactive_disabled'
+                      ? 'Disabled'
+                      : d.account_status}
+                  </p>
+                </div>
+              </button>
+              <Link
+                href={`/admin/drivers/${d.id}/documents`}
+                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 border px-2 py-1 text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                  selected?.id === d.id
+                    ? 'border-[#F7F6F2]/40 bg-[#17132E] text-[#F7F6F2] hover:bg-[#F4640C] hover:text-[#0E0B1F]'
+                    : 'border-[#DDD9CF] bg-[#FFFFFF] text-[#200C78] hover:border-[#200C78]'
+                }`}
+              >
+                <FileText className="h-3 w-3" aria-hidden="true" />
+                <span>Documents</span>
+              </Link>
+            </div>
           ))}
         </div>
       </div>
 
       {selected && (
         <div className="lg:col-span-7 space-y-5 border border-[#DDD9CF] bg-[#FFFFFF] p-6">
-          <div className="border-b border-[#DDD9CF] pb-4">
-            <p className="font-mono text-xs uppercase text-[#5C586E]">{selected.terminalName}</p>
-            <h2 className="text-lg font-bold text-[#0E0B1F]">
-              {selected.full_name || selected.email}
-            </h2>
-            <p className="text-xs text-[#5C586E]">{selected.email}</p>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DDD9CF] pb-4">
+            <div>
+              <p className="font-mono text-xs uppercase text-[#5C586E]">{selected.terminalName}</p>
+              <h2 className="text-lg font-bold text-[#0E0B1F]">
+                {selected.full_name || selected.email}
+              </h2>
+              <p className="text-xs text-[#5C586E]">{selected.email}</p>
+            </div>
+            <Link
+              href={`/admin/drivers/${selected.id}/documents`}
+              className="inline-flex min-h-[36px] items-center gap-1.5 border border-[#200C78] bg-[#FFFFFF] px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-[#200C78] hover:bg-[#F7F6F2]"
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Documents</span>
+            </Link>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
@@ -519,6 +567,30 @@ export function DriversManagerClient({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="space-y-2 border border-[#DDD9CF] bg-[#F7F6F2] p-3">
+            <label className="inline-flex items-center gap-2 text-sm font-semibold text-[#0E0B1F] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isFlex}
+                disabled={!authorizedManagement || busy}
+                onChange={(e) => setIsFlex(e.target.checked)}
+                className="h-4 w-4 accent-[#200C78]"
+              />
+              <span>Flex driver</span>
+            </label>
+            {!authorizedManagement && (
+              <p className="text-xs text-[#5C586E]">
+                Read-only: only active authorized management may change the Flex driver designation.
+              </p>
+            )}
+            {isFlex && terminalId && (
+              <p className="border border-[#B45309]/30 bg-[#FEF3C7] px-3 py-2 text-xs text-[#92400E]">
+                Note: A Flex driver should have no assigned terminal. Both can be saved, or you may
+                choose &ldquo;Terminal not assigned yet&rdquo;.
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-3">

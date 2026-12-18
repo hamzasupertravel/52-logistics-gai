@@ -26,6 +26,7 @@ import {
   normalizeReleaseStatus,
   type ReleaseStatus,
 } from '@/lib/domain/release-gate';
+import { getDriverDocumentsOverview } from '@/lib/compliance/documents-server';
 
 export async function getDriverReleaseStatus(
   admin: NonNullable<ReturnType<typeof createSupabaseAdminClient>>,
@@ -51,6 +52,7 @@ export interface DriverRecord {
   terminal: string;
   terminal_id: string | null;
   terminalName: string;
+  is_flex: boolean;
   hire_date: string | null;
   portal_invited_at: string | null;
   portal_activated_at: string | null;
@@ -379,6 +381,7 @@ function mapDriverRow(row: Record<string, unknown>): DriverRecord {
     terminal: String(row.terminal || ''),
     terminal_id: (row.terminal_id as string | null) ?? null,
     terminalName: resolveTerminalName(terminalsRel),
+    is_flex: Boolean(row.is_flex),
     hire_date: (row.hire_date as string | null) ?? null,
     portal_invited_at: (row.portal_invited_at as string | null) ?? null,
     portal_activated_at: (row.portal_activated_at as string | null) ?? null,
@@ -394,7 +397,7 @@ export async function ensureDriverRecord(session: SessionContext): Promise<Drive
   const { data: existing } = await admin
     .from('drivers')
     .select(
-      'id, employee_code, terminal, terminal_id, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, disabled_at, emergency_contact'
+      'id, employee_code, terminal, terminal_id, is_flex, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, disabled_at, emergency_contact'
     )
     .eq('id', session.userId)
     .maybeSingle();
@@ -420,7 +423,7 @@ export async function ensureDriverRecord(session: SessionContext): Promise<Drive
       { onConflict: 'id' }
     )
     .select(
-      'id, employee_code, terminal, terminal_id, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, disabled_at, emergency_contact'
+      'id, employee_code, terminal, terminal_id, is_flex, terminals(id, code, name, is_active), hire_date, portal_invited_at, portal_activated_at, disabled_at, emergency_contact'
     )
     .maybeSingle();
 
@@ -1305,12 +1308,22 @@ export async function getPortalDashboardData(session: SessionContext) {
     (t) => t.status === 'approved' && t.requires_acknowledgement && !t.acknowledgedAt
   );
 
+  const documentsOverview =
+    session.role === 'driver' && admin && profileData?.driver
+      ? await getDriverDocumentsOverview(admin, {
+          id: profileData.driver.id,
+          terminal_id: profileData.driver.terminal_id,
+          is_flex: profileData.driver.is_flex,
+        })
+      : { actionNeededCount: 0, items: [], today: '', largestIntervalDays: 90 };
+
   const outstandingTasksCount =
     Math.max(0, approvedModules.length - completedModules.length) +
     (pendingHandbookAction ? 1 : 0) +
     pendingMeetings.length +
     pendingAnnouncements.length +
-    pendingSafetyAcks.length;
+    pendingSafetyAcks.length +
+    documentsOverview.actionNeededCount;
 
   return {
     profileData,
@@ -1331,6 +1344,7 @@ export async function getPortalDashboardData(session: SessionContext) {
       pendingMeetingsCount: pendingMeetings.length,
       pendingAnnouncementsCount: pendingAnnouncements.length,
       pendingSafetyAcksCount: pendingSafetyAcks.length,
+      documentActionsCount: documentsOverview.actionNeededCount,
       outstandingTasksCount,
       acknowledgementsCount: acknowledgements.length,
     },

@@ -109,6 +109,17 @@ export const EMAIL_TEMPLATE_CATALOG: EmailTemplateDefinition[] = [
       'An automated email failed to deliver. Type: {{event_key}}, Recipient ref: {{recipient_ref}}, Error: {{error_context}}. Log in to Admin > Email & Templates to retry.',
     containsSingleUseOrExpiringLink: false,
   },
+  {
+    event_key: 'document_expiry_reminder',
+    label: 'Driver Document Expiry Reminder',
+    trigger:
+      'Sent by daily maintenance when an active driver has a verified document reaching a reminder threshold or expiring.',
+    variables: ['document_name', 'expiry_statement'],
+    defaultSubject: '52 Logistics — Important Compliance Reminder',
+    defaultBody:
+      '{{expiry_statement}} Please upload your renewed document through the Driver Portal to avoid interruption to your driving eligibility.\n\nSAFETY FIRST',
+    containsSingleUseOrExpiringLink: false,
+  },
 ];
 
 export function evaluateLaunchEmailGate(params: {

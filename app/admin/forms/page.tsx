@@ -3,11 +3,12 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { FormsRetentionClient } from '@/components/admin/FormsRetentionClient';
 import { DatabaseQueryErrorAlert } from '@/components/admin/DatabaseQueryErrorAlert';
 import { firstQueryErrorMessage, MISSING_SUPABASE_SECRET_ERROR } from '@/lib/supabase/admin-errors';
+import { reminderIntervalsFromSetting } from '@/lib/compliance/expiry';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminFormsPage() {
-  await requireRole(['admin'], { requireMfa: true });
+  const session = await requireRole(['admin'], { requireMfa: true });
   const admin = createSupabaseAdminClient();
 
   const settingsMap: Record<string, { value: Record<string, unknown>; verified: boolean }> = {};
@@ -25,6 +26,8 @@ export default async function AdminFormsPage() {
         'voluntary_demographics_enabled',
         'retention_policy',
         'min_doubles_triples_years',
+        'document_reminder_intervals',
+        'document_reminder_email_enabled',
       ]);
     queryError = firstQueryErrorMessage([error], 'Failed to load form and retention settings');
     if (!queryError) {
@@ -44,6 +47,12 @@ export default async function AdminFormsPage() {
   const minDoublesRaw = Number(settingsMap.min_doubles_triples_years?.value?.years ?? 0);
   const minDoublesTriplesYears =
     Number.isFinite(minDoublesRaw) && minDoublesRaw >= 0 ? Math.min(20, minDoublesRaw) : 0;
+  const documentReminderDays = reminderIntervalsFromSetting(
+    settingsMap.document_reminder_intervals?.value
+  );
+  const documentReminderEmailEnabled = Boolean(
+    settingsMap.document_reminder_email_enabled?.value?.enabled === true
+  );
 
   return (
     <div className="space-y-6">
@@ -65,6 +74,11 @@ export default async function AdminFormsPage() {
       ) : (
         <FormsRetentionClient
           minDoublesTriplesYears={minDoublesTriplesYears}
+          documentReminders={{
+            days: documentReminderDays,
+            emailEnabled: documentReminderEmailEnabled,
+          }}
+          authorizedManagement={session.authorizedManagement && session.accountStatus === 'active'}
           cdlUpload={{
             enabled: Boolean(cdlVal.enabled),
             reason: String(

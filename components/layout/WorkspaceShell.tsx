@@ -19,6 +19,7 @@ import type { AppRole } from '@/lib/domain/rules';
 export interface WorkspaceNavItem {
   href: string;
   label: string;
+  badgeCount?: number;
 }
 
 interface WorkspaceShellProps {
@@ -256,11 +257,22 @@ export function WorkspaceShell({
                     key={item.href}
                     href={item.href}
                     onClick={() => setMobileOpen(false)}
-                    className={`flex min-h-[44px] items-center px-3 py-2 text-sm font-medium ${
+                    className={`flex min-h-[44px] items-center justify-between gap-2 px-3 py-2 text-sm font-medium ${
                       active ? 'bg-[#200C78] text-[#F7F6F2]' : 'text-[#0E0B1F]'
                     }`}
                   >
-                    {item.label}
+                    <span>{item.label}</span>
+                    {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                      <span
+                        className={`inline-flex min-w-[20px] items-center justify-center px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                          active
+                            ? 'bg-[#F4640C] text-[#0E0B1F]'
+                            : 'bg-[#F4640C]/20 text-[#92400E]'
+                        }`}
+                      >
+                        {item.badgeCount}
+                      </span>
+                    )}
                   </Link>
                 );
               })}
@@ -296,13 +308,24 @@ export function WorkspaceShell({
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex min-h-[40px] items-center px-3 py-2 text-sm font-medium transition-colors ${
+                  className={`flex min-h-[40px] items-center justify-between gap-2 px-3 py-2 text-sm font-medium transition-colors ${
                     active
                       ? 'bg-[#200C78] text-[#F7F6F2]'
                       : 'text-[#0E0B1F] hover:bg-[#F7F6F2] hover:text-[#200C78]'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                    <span
+                      className={`inline-flex min-w-[20px] items-center justify-center px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                        active
+                          ? 'bg-[#F4640C] text-[#0E0B1F]'
+                          : 'bg-[#F4640C]/20 text-[#92400E]'
+                      }`}
+                    >
+                      {item.badgeCount}
+                    </span>
+                  )}
                 </Link>
               );
             })}

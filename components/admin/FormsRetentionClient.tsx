@@ -4,9 +4,12 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Save, ShieldAlert, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { parseReminderIntervalsInput } from '@/lib/compliance/expiry';
 
 interface FormsRetentionClientProps {
   minDoublesTriplesYears: number;
+  documentReminders: { days: number[]; emailEnabled: boolean };
+  authorizedManagement: boolean;
   cdlUpload: { enabled: boolean; reason: string; verified: boolean };
   dotMedical: { enabled: boolean; reason: string; verified: boolean };
   voluntaryDemographics: { enabled: boolean; reason: string; verified: boolean };
@@ -23,6 +26,8 @@ interface FormsRetentionClientProps {
 
 export function FormsRetentionClient({
   minDoublesTriplesYears,
+  documentReminders,
+  authorizedManagement,
   cdlUpload,
   dotMedical,
   voluntaryDemographics,
@@ -30,6 +35,9 @@ export function FormsRetentionClient({
 }: FormsRetentionClientProps) {
   const router = useRouter();
   const [minDoublesYears, setMinDoublesYears] = useState(String(minDoublesTriplesYears));
+  const [reminderDaysInput, setReminderDaysInput] = useState(documentReminders.days.join(', '));
+  const [reminderEmailEnabled, setReminderEmailEnabled] = useState(documentReminders.emailEnabled);
+  const [reminderError, setReminderError] = useState<string | null>(null);
 
   const [cdlEnabled, setCdlEnabled] = useState(cdlUpload.enabled);
   const [cdlReason, setCdlReason] = useState(cdlUpload.reason);
@@ -56,7 +64,9 @@ export function FormsRetentionClient({
       | 'cdl_upload_enabled'
       | 'dot_medical_upload_enabled'
       | 'voluntary_demographics_enabled'
-      | 'retention_policy',
+      | 'retention_policy'
+      | 'document_reminder_intervals'
+      | 'document_reminder_email_enabled',
     verified: boolean,
     value: Record<string, unknown>
   ) {
@@ -151,6 +161,105 @@ export function FormsRetentionClient({
             <Save className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Save Minimum Experience</span>
           </button>
+        </div>
+      </section>
+
+      <section className="border border-[#DDD9CF] bg-[#FFFFFF] p-6 space-y-4">
+        <div className="border-b border-[#DDD9CF] pb-3">
+          <h2 className="text-base font-bold text-[#0E0B1F]">
+            Driver Document Expiry Reminders
+          </h2>
+          <p className="mt-1 text-xs text-[#5C586E]">
+            Configure how many days before expiration active drivers receive compliance reminders,
+            and whether reminder emails are sent during the daily maintenance run.
+          </p>
+        </div>
+
+        {!authorizedManagement && (
+          <div className="border border-[#B45309]/40 bg-[#FEF3C7] p-3 text-xs text-[#92400E]">
+            Needs authorized management — only active administrators marked as authorized management
+            can change document reminder days or email delivery.
+          </div>
+        )}
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-2">
+            <label
+              htmlFor="documentReminderDays"
+              className="block text-xs font-semibold text-[#5C586E]"
+            >
+              Reminder Days (comma list, 0–365, max 12)
+            </label>
+            <input
+              id="documentReminderDays"
+              type="text"
+              value={reminderDaysInput}
+              disabled={!authorizedManagement || busy}
+              onChange={(e) => {
+                setReminderDaysInput(e.target.value);
+                setReminderError(null);
+              }}
+              placeholder="90, 60, 30, 15, 7, 1, 0"
+              className="min-h-[40px] w-full border border-[#DDD9CF] bg-[#F7F6F2] px-3 py-2 font-mono text-sm disabled:opacity-60"
+            />
+            <p className="text-[11px] text-[#5C586E]">0 means on the expiration date</p>
+            {reminderError && (
+              <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+                {reminderError}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={!authorizedManagement || busy}
+              onClick={() => {
+                const parsed = parseReminderIntervalsInput(reminderDaysInput);
+                if (!parsed.ok) {
+                  setReminderError(parsed.error);
+                  return;
+                }
+                setReminderError(null);
+                setReminderDaysInput(parsed.days.join(', '));
+                void saveSetting('document_reminder_intervals', true, { days: parsed.days });
+              }}
+              className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2] disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Save Reminder Days</span>
+            </button>
+          </div>
+
+          <div className="space-y-3 border border-[#DDD9CF] bg-[#F7F6F2] p-4">
+            <label className="flex items-start gap-2.5 text-xs font-medium text-[#0E0B1F] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={reminderEmailEnabled}
+                disabled={!authorizedManagement || busy}
+                onChange={(e) => setReminderEmailEnabled(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[#200C78]"
+              />
+              <span>
+                <strong className="block">Send Reminder Emails Automatically</strong>
+                <span className="mt-0.5 block text-[#5C586E]">
+                  When enabled, daily maintenance sends one email per new reminder or expired
+                  notice using the &ldquo;Driver Document Expiry Reminder&rdquo; template. Keep off
+                  until email delivery is verified.
+                </span>
+              </span>
+            </label>
+            <button
+              type="button"
+              disabled={!authorizedManagement || busy}
+              onClick={() =>
+                void saveSetting('document_reminder_email_enabled', true, {
+                  enabled: reminderEmailEnabled,
+                })
+              }
+              className="inline-flex min-h-[40px] items-center gap-2 bg-[#200C78] px-4 py-2 text-xs font-bold uppercase text-[#F7F6F2] disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Save Reminder Email Setting</span>
+            </button>
+          </div>
         </div>
       </section>
 

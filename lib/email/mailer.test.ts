@@ -20,7 +20,7 @@ test('interpolateTemplate replaces placeholders and blanks missing keys safely',
   assert.equal(rendered, 'Ref 52L-1001 for Linehaul URR ()');
 });
 
-test('EMAIL_TEMPLATE_CATALOG defines all 10 required SRS Section 21 event keys', () => {
+test('EMAIL_TEMPLATE_CATALOG defines all required SRS event keys including document_expiry_reminder', () => {
   const keys = EMAIL_TEMPLATE_CATALOG.map((t) => t.event_key);
   assert.deepEqual(keys, [
     'application_received',
@@ -33,6 +33,7 @@ test('EMAIL_TEMPLATE_CATALOG defines all 10 required SRS Section 21 event keys',
     'safety_meeting',
     'onboarding_completed',
     'email_failure',
+    'document_expiry_reminder',
   ]);
 });
 

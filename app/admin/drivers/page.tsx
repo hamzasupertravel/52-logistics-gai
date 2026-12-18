@@ -25,8 +25,14 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-export default async function AdminDriversPage() {
+export default async function AdminDriversPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ driverId?: string }>;
+}) {
   const session = await requireRole(['admin'], { requireMfa: true });
+  const sp = await searchParams;
+  const initialDriverId = typeof sp.driverId === 'string' ? sp.driverId : '';
   const admin = createSupabaseAdminClient();
 
   let drivers: AdminDriverRow[] = [];
@@ -47,7 +53,7 @@ export default async function AdminDriversPage() {
       admin
         .from('drivers')
         .select(
-          'id, employee_code, terminal_id, hire_date, disabled_at, disabled_reason, terminals(name), profiles(email, full_name, account_status)'
+          'id, employee_code, terminal_id, is_flex, hire_date, disabled_at, disabled_reason, terminals(name), profiles(email, full_name, account_status)'
         )
         .order('created_at', { ascending: false }),
       admin.from('modules').select('id'),
@@ -170,6 +176,7 @@ export default async function AdminDriversPage() {
           row.terminals as unknown as { name?: string | null } | Array<{ name?: string | null }> | null
         ),
         terminal_id: row.terminal_id ?? null,
+        is_flex: Boolean(row.is_flex),
         hire_date: row.hire_date,
         disabled_at: row.disabled_at,
         disabled_reason: row.disabled_reason,
@@ -208,6 +215,7 @@ export default async function AdminDriversPage() {
           terminals={terminals}
           currentUserId={session.userId}
           authorizedManagement={session.authorizedManagement}
+          initialDriverId={initialDriverId}
         />
       )}
     </div>

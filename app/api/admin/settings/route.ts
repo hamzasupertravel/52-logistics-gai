@@ -30,6 +30,16 @@ export async function PATCH(request: NextRequest) {
   }
 
   const d = parsed.data;
+  if (
+    (d.key === 'document_reminder_intervals' || d.key === 'document_reminder_email_enabled') &&
+    (!session.authorizedManagement || session.accountStatus !== 'active')
+  ) {
+    return NextResponse.json(
+      { error: 'Only active administrators marked as authorized management can change document reminder settings.' },
+      { status: 403 }
+    );
+  }
+
   const forbidden = findForbiddenLocationField({
     settingsValue: JSON.stringify(d.value),
   });
@@ -64,6 +74,14 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
+  const auditMetadata: Record<string, unknown> = { verified: saved.verified };
+  if (d.key === 'document_reminder_intervals') {
+    auditMetadata.intervalCount = d.value.days.length;
+    auditMetadata.days = d.value.days;
+  } else if (d.key === 'document_reminder_email_enabled') {
+    auditMetadata.enabled = d.value.enabled;
+  }
+
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
   await recordAuditEvent({
     actorId: session.userId,
@@ -72,7 +90,7 @@ export async function PATCH(request: NextRequest) {
     action: 'admin_setting_updated',
     entityType: 'settings',
     entityId: saved.key,
-    metadata: { verified: saved.verified },
+    metadata: auditMetadata,
     ip,
   });
 

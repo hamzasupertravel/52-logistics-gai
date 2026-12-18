@@ -195,6 +195,7 @@ export const adminDriverUpdateSchema = z.object({
     .transform((v) => (v && v.length > 0 ? v : null)),
   terminalId: z.string().uuid().optional().nullable(),
   terminal: z.string().trim().min(3).max(160).optional(),
+  isFlex: z.boolean().optional(),
   reason: z.string().trim().max(400).optional(),
 });
 
@@ -652,6 +653,30 @@ export const adminSettingsUpdateSchema = z.discriminatedUnion('key', [
     verified: z.boolean(),
     value: z.object({
       years: z.coerce.number().min(0, 'Enter 0 or more years.').max(20, 'Maximum threshold is 20 years.'),
+    }),
+  }),
+  z.object({
+    key: z.literal('document_reminder_intervals'),
+    verified: z.boolean(),
+    value: z.object({
+      days: z
+        .array(
+          z
+            .number({ message: 'Each reminder day must be a whole number.' })
+            .int('Each reminder day must be a whole number.')
+            .min(0, 'Reminder days must be between 0 and 365.')
+            .max(365, 'Reminder days must be between 0 and 365.')
+        )
+        .min(1, 'Enter at least one reminder day between 0 and 365.')
+        .max(12, 'Enter at most 12 reminder days.')
+        .transform((arr) => Array.from(new Set(arr)).sort((a, b) => b - a)),
+    }),
+  }),
+  z.object({
+    key: z.literal('document_reminder_email_enabled'),
+    verified: z.boolean(),
+    value: z.object({
+      enabled: z.boolean(),
     }),
   }),
 ]);

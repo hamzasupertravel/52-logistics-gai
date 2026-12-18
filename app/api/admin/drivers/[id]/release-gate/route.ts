@@ -12,6 +12,10 @@ import {
   type ReleaseGateItemRecord,
   type ReleaseGateRecord,
 } from '@/lib/domain/release-gate';
+import {
+  setDriverReleaseGateStatus,
+  upsertDriverReleaseGateRecord,
+} from '@/lib/domain/release-gate-server';
 
 const uuidSchema = z.string().uuid('Invalid driver ID.');
 
@@ -74,24 +78,6 @@ const releaseGateActionSchema = z.discriminatedUnion('action', [
 
 type AdminClient = NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
 
-async function upsertGateRecord(
-  admin: AdminClient,
-  driverId: string,
-  fields: Record<string, unknown>
-): Promise<{ data: Record<string, unknown> | null; error: { code?: string; message: string } | null }> {
-  const payload = { driver_id: driverId, ...fields };
-  const result = await admin
-    .from('driver_release_gates')
-    .upsert(payload, { onConflict: 'driver_id' })
-    .select('*')
-    .single();
-
-  return {
-    data: (result.data as Record<string, unknown> | null) ?? null,
-    error: result.error ? { code: result.error.code, message: result.error.message } : null,
-  };
-}
-
 async function ensureGateAndItems(
   admin: AdminClient,
   driverId: string
@@ -116,7 +102,7 @@ async function ensureGateAndItems(
 
   let gateRow = existingGate as Record<string, unknown> | null;
   if (!gateRow) {
-    const created = await upsertGateRecord(admin, driverId, {});
+    const created = await upsertDriverReleaseGateRecord(admin, driverId, {});
     if (created.error) {
       return {
         gate: mapReleaseGateRow(driverId, null),
@@ -380,7 +366,7 @@ export async function POST(
       );
     }
 
-    const updated = await upsertGateRecord(admin, id, {
+    const updated = await upsertDriverReleaseGateRecord(admin, id, {
       status: 'released',
       release_scope: payload.releaseScope,
       limitations: payload.limitations?.trim() ?? '',
@@ -409,11 +395,12 @@ export async function POST(
       ip,
     });
   } else if (payload.action === 'set_status') {
-    const updated = await upsertGateRecord(admin, id, {
+    const updated = await setDriverReleaseGateStatus(admin, {
+      driverId: id,
       status: payload.status,
-      status_reason_category: payload.reasonCategory ?? null,
-      status_changed_by: session.userId,
-      status_changed_at: nowIso,
+      reasonCategory: payload.reasonCategory ?? null,
+      actorId: session.userId,
+      nowIso,
     });
 
     if (updated.error) {
