@@ -1037,6 +1037,7 @@ test('file route: watermarks PDF, audits access without paths/filenames, fails c
     );
     assert.equal(okRes.status, 200);
     assert.equal(okRes.headers.get('cache-control'), 'no-store');
+    assert.equal(okRes.headers.get('x-content-type-options'), 'nosniff');
     assert.match(okRes.headers.get('content-disposition') || '', /^inline; filename="cdl_front-v1\.pdf"/);
     const outBytes = Buffer.from(await okRes.arrayBuffer());
     assert.ok(outBytes.length > pdfBytes.length);

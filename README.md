@@ -59,6 +59,7 @@ Run migrations `0001` through `0018` in numeric order against your Supabase Post
 - `APP_ENV` — `staging` (default; shows non-indexed banner and authorized staging copy-link fallbacks) or `production` (hides staging fallbacks, enables indexing, blocks launch until SMTP test passes)
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` — Authenticated domain SMTP settings (`secure: true` automatically applied when `SMTP_PORT=465`)
 - `CRON_SECRET` — Bearer secret (`>= 16` chars) protecting `/api/cron/maintenance`
+- `DOCUMENT_UPLOAD_SECRET` — Server-only HMAC secret (`>= 32` chars) signing short-lived Driver Portal document upload confirmation tokens
 
 ## Deferred SMTP & Production Cutover
 

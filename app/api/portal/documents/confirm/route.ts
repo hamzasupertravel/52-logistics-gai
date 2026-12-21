@@ -12,7 +12,9 @@ import {
   validateDocumentDates,
 } from '@/lib/compliance/documents';
 import {
+  DOCUMENT_UPLOAD_NOT_CONFIGURED_ERROR,
   DRIVER_DOCUMENTS_BUCKET,
+  getUploadTokenSecret,
   verifyDriverDocumentUploadId,
 } from '@/lib/compliance/documents-server';
 
@@ -55,6 +57,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  if (!getUploadTokenSecret()) {
+    return NextResponse.json(
+      { error: DOCUMENT_UPLOAD_NOT_CONFIGURED_ERROR },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -86,7 +95,10 @@ export async function POST(request: NextRequest) {
   if (!tokenResult.ok) {
     return NextResponse.json(
       { error: tokenResult.error },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      {
+        status: tokenResult.notConfigured ? 503 : 400,
+        headers: { 'Cache-Control': 'no-store' },
+      }
     );
   }
 
@@ -197,6 +209,51 @@ export async function POST(request: NextRequest) {
     .single();
 
   if (insertErr || !insertedRow) {
+    if (insertErr?.code === '23505') {
+      const { data: existingRow } = await admin
+        .from('driver_documents')
+        .select(
+          'id, driver_id, document_type_id, version, status, mime_type, byte_size, issue_date, expiration_date, uploaded_at'
+        )
+        .eq('storage_path', tokenPayload.storagePath)
+        .eq('driver_id', driver.id)
+        .maybeSingle();
+
+      if (existingRow) {
+        const replayIsReplacement = Boolean(
+          existingVerified && existingVerified.id !== existingRow.id
+        );
+        const replayMessage = replayIsReplacement
+          ? 'Replacement uploaded and waiting for review. Your existing verified document stays in force until management verifies the new version.'
+          : 'Document uploaded and submitted for management review.';
+
+        return NextResponse.json(
+          {
+            ok: true,
+            isReplacement: replayIsReplacement,
+            message: replayMessage,
+            document: {
+              id: existingRow.id,
+              documentTypeKey: docType.key,
+              version: existingRow.version,
+              status: existingRow.status,
+              mimeType: existingRow.mime_type,
+              byteSize: existingRow.byte_size,
+              issueDate: existingRow.issue_date,
+              expirationDate: existingRow.expiration_date,
+              uploadedAt: existingRow.uploaded_at,
+            },
+          },
+          { status: 201, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
+      return NextResponse.json(
+        { error: 'Unable to save uploaded document record.' },
+        { status: 500, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
     await admin.storage.from(DRIVER_DOCUMENTS_BUCKET).remove([tokenPayload.storagePath]);
     return NextResponse.json(
       { error: 'Unable to save uploaded document record.' },

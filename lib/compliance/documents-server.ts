@@ -25,11 +25,26 @@ import { sanitizeCsvCell } from '@/lib/recruiting/validation';
 type AdminClient = NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
 
 export const DRIVER_DOCUMENTS_BUCKET = 'driver-documents';
+export const DOCUMENT_UPLOAD_NOT_CONFIGURED_ERROR = 'Document upload is not configured.';
 const UPLOAD_ID_TTL_MS = 15 * 60 * 1000;
-const EPHEMERAL_UPLOAD_SECRET = crypto.randomBytes(32).toString('hex');
+const MIN_DOCUMENT_UPLOAD_SECRET_LENGTH = 32;
 
-function getUploadTokenSecret(): string {
-  return process.env.SUPABASE_SECRET_KEY || process.env.CRON_SECRET || EPHEMERAL_UPLOAD_SECRET;
+export function hasDocumentUploadSecret(): boolean {
+  const raw = process.env.DOCUMENT_UPLOAD_SECRET;
+  return typeof raw === 'string' && raw.trim().length >= MIN_DOCUMENT_UPLOAD_SECRET_LENGTH;
+}
+
+export function getUploadTokenSecret(): string | null {
+  const raw = process.env.DOCUMENT_UPLOAD_SECRET;
+  const secret = typeof raw === 'string' ? raw.trim() : '';
+  if (secret.length < MIN_DOCUMENT_UPLOAD_SECRET_LENGTH) {
+    console.error('Document upload token signing error: secret missing or invalid.', {
+      configured: secret.length > 0,
+      minLength: MIN_DOCUMENT_UPLOAD_SECRET_LENGTH,
+    });
+    return null;
+  }
+  return secret;
 }
 
 export interface SignedUploadTokenPayload {
@@ -48,6 +63,10 @@ export function createDriverDocumentUploadId(
   payload: Omit<SignedUploadTokenPayload, 'v' | 'exp'>,
   ttlMs: number = UPLOAD_ID_TTL_MS
 ): { uploadId: string; expiresAt: string } {
+  const secret = getUploadTokenSecret();
+  if (!secret) {
+    throw new Error(DOCUMENT_UPLOAD_NOT_CONFIGURED_ERROR);
+  }
   const exp = Date.now() + ttlMs;
   const fullPayload: SignedUploadTokenPayload = {
     v: 1,
@@ -56,7 +75,7 @@ export function createDriverDocumentUploadId(
   };
   const body = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString('base64url');
   const sig = crypto
-    .createHmac('sha256', getUploadTokenSecret())
+    .createHmac('sha256', secret)
     .update(`driver_doc_upload:${body}`)
     .digest('base64url');
   return {
@@ -67,7 +86,14 @@ export function createDriverDocumentUploadId(
 
 export function verifyDriverDocumentUploadId(
   uploadId: string
-): { ok: true; payload: SignedUploadTokenPayload } | { ok: false; error: string } {
+):
+  | { ok: true; payload: SignedUploadTokenPayload }
+  | { ok: false; error: string; notConfigured?: boolean } {
+  const secret = getUploadTokenSecret();
+  if (!secret) {
+    return { ok: false, error: DOCUMENT_UPLOAD_NOT_CONFIGURED_ERROR, notConfigured: true };
+  }
+
   const parts = uploadId.split('.');
   if (parts.length !== 2) {
     return { ok: false, error: 'Upload session is invalid.' };
@@ -78,7 +104,7 @@ export function verifyDriverDocumentUploadId(
   }
 
   const expectedSig = crypto
-    .createHmac('sha256', getUploadTokenSecret())
+    .createHmac('sha256', secret)
     .update(`driver_doc_upload:${body}`)
     .digest('base64url');
 

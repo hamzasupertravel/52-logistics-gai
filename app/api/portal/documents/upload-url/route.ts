@@ -13,7 +13,9 @@ import {
 } from '@/lib/compliance/documents';
 import {
   createDriverDocumentUploadId,
+  DOCUMENT_UPLOAD_NOT_CONFIGURED_ERROR,
   DRIVER_DOCUMENTS_BUCKET,
+  getUploadTokenSecret,
 } from '@/lib/compliance/documents-server';
 
 const uploadUrlSchema = z.object({
@@ -43,6 +45,13 @@ export async function POST(request: NextRequest) {
   if (!admin) {
     return NextResponse.json(
       { error: 'Storage service unavailable.' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  if (!getUploadTokenSecret()) {
+    return NextResponse.json(
+      { error: DOCUMENT_UPLOAD_NOT_CONFIGURED_ERROR },
       { status: 503, headers: { 'Cache-Control': 'no-store' } }
     );
   }

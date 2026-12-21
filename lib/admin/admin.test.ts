@@ -51,6 +51,7 @@ test('evaluateAllLaunchGates enforces smtp_live_test and keeps db_security_fix b
     supabasePublicConfigured: true,
     supabaseAdminConfigured: true,
     cronSecretConfigured: true,
+    documentUploadSecretConfigured: true,
     settingsMap: {
       smtp_delivery_verified: { verified: false, value: { test_email_delivered: false } },
       company_address: {
@@ -142,6 +143,19 @@ test('evaluateAllLaunchGates enforces smtp_live_test and keeps db_security_fix b
   assert.equal(
     withLinksTested.items.find((i) => i.id === 'approved_system_links_30d')?.status,
     'pass'
+  );
+  assert.equal(
+    withLinksTested.items.find((i) => i.id === 'document_upload_secret')?.status,
+    'pass'
+  );
+
+  const missingUploadSecret = evaluateAllLaunchGates({
+    ...baseSnapshot,
+    documentUploadSecretConfigured: false,
+  });
+  assert.equal(
+    missingUploadSecret.items.find((i) => i.id === 'document_upload_secret')?.status,
+    'blocked'
   );
 });
 

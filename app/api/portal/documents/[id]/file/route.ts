@@ -113,6 +113,7 @@ export async function GET(
       'Content-Type': contentType,
       'Content-Disposition': `attachment; filename="${safeDownloadName}"`,
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }

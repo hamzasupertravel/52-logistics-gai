@@ -18,6 +18,7 @@ export interface LaunchChecklistSnapshot {
   supabasePublicConfigured: boolean;
   supabaseAdminConfigured: boolean;
   cronSecretConfigured: boolean;
+  documentUploadSecretConfigured: boolean;
   settingsMap: Record<string, { verified: boolean; value: Record<string, unknown> }>;
   counts: {
     publishedJobs: number;
@@ -121,6 +122,17 @@ export function evaluateAllLaunchGates(snapshot: LaunchChecklistSnapshot): {
         : 'Set CRON_SECRET (>= 16 chars) for automated retention and token expiry maintenance.',
       href: '/admin/settings',
       actionLabel: 'Review Settings',
+    },
+    {
+      id: 'document_upload_secret',
+      title: 'Driver Document Upload DOCUMENT_UPLOAD_SECRET Configured',
+      category: 'infrastructure',
+      status: snapshot.documentUploadSecretConfigured ? 'pass' : 'blocked',
+      detail: snapshot.documentUploadSecretConfigured
+        ? 'DOCUMENT_UPLOAD_SECRET (>= 32 chars) configured for driver document uploads.'
+        : 'Set DOCUMENT_UPLOAD_SECRET (>= 32 chars) to enable Driver Portal document uploads and confirmations.',
+      href: '/admin/driver-documents',
+      actionLabel: 'Driver Documents',
     },
     {
       id: 'logo_variants',

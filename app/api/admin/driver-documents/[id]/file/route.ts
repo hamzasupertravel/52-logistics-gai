@@ -189,6 +189,7 @@ export async function GET(
     'Content-Type': contentType,
     'Content-Disposition': `${disposition}; filename="${safeFilename}"`,
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
   };
 
   if (!result.watermarked && result.skippedReason) {

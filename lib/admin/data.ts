@@ -6,6 +6,7 @@ import {
   isStaging,
 } from '@/lib/env';
 import { evaluateAllLaunchGates } from '@/lib/admin/launch-gates';
+import { hasDocumentUploadSecret } from '@/lib/compliance/documents-server';
 import type { AdminReportResult, AdminReportType } from '@/lib/admin/reports';
 import {
   firstQueryErrorMessage,
@@ -217,6 +218,7 @@ export async function getLaunchChecklistEvaluation() {
     supabasePublicConfigured: hasSupabaseConfig(),
     supabaseAdminConfigured: hasSupabaseAdminConfig(),
     cronSecretConfigured: Boolean(process.env.CRON_SECRET && process.env.CRON_SECRET.length >= 16),
+    documentUploadSecretConfigured: hasDocumentUploadSecret(),
     settingsMap,
     counts: {
       publishedJobs,

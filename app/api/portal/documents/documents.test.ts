@@ -22,6 +22,7 @@ const { POST: postConfirm } = await import('./confirm/route');
 const { GET: getDocumentFile } = await import('./[id]/file/route');
 const { PATCH: patchAdminDriver } = await import('../../admin/drivers/route');
 const { addCalendarDays, todayInEastern } = await import('@/lib/compliance/documents');
+const { getUploadTokenSecret } = await import('@/lib/compliance/documents-server');
 
 const T170_ID = 'aaaa1170-1111-4111-8111-111111111170';
 const DRIVER_1_ID = '11110001-1111-4111-8111-111111111101';
@@ -386,6 +387,7 @@ function installFetchMock(state: ReturnType<typeof createHarnessState>) {
         const eqDriver = url.searchParams.get('driver_id')?.replace(/^eq\./, '');
         const eqType = url.searchParams.get('document_type_id')?.replace(/^eq\./, '');
         const eqStatus = url.searchParams.get('status')?.replace(/^eq\./, '');
+        const eqStoragePath = url.searchParams.get('storage_path')?.replace(/^eq\./, '');
 
         let rows: Array<Record<string, unknown>> = state.driverDocuments.map((row) => {
           const dt = state.documentTypes.find((t) => t.id === row.document_type_id);
@@ -394,10 +396,13 @@ function installFetchMock(state: ReturnType<typeof createHarnessState>) {
             document_types: dt ? { key: dt.key } : null,
           };
         });
-        if (eqId) rows = rows.filter((r) => r.id === eqId);
+        if (eqId && !url.searchParams.get('id')?.startsWith('neq.')) {
+          rows = rows.filter((r) => r.id === eqId);
+        }
         if (eqDriver) rows = rows.filter((r) => r.driver_id === eqDriver);
         if (eqType) rows = rows.filter((r) => r.document_type_id === eqType);
         if (eqStatus) rows = rows.filter((r) => r.status === eqStatus);
+        if (eqStoragePath) rows = rows.filter((r) => r.storage_path === eqStoragePath);
         rows.sort((a, b) => Number(b.version) - Number(a.version));
 
         const limit = url.searchParams.get('limit');
@@ -413,6 +418,19 @@ function installFetchMock(state: ReturnType<typeof createHarnessState>) {
       if (method === 'POST') {
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
         const item = Array.isArray(body) ? body[0] : body;
+        if (
+          item.storage_path &&
+          state.driverDocuments.some((r) => r.storage_path === item.storage_path)
+        ) {
+          return new Response(
+            JSON.stringify({
+              code: '23505',
+              message:
+                'duplicate key value violates unique constraint "uq_driver_documents_storage_path"',
+            }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
         const existingVersions = state.driverDocuments
           .filter(
             (r) => r.driver_id === item.driver_id && r.document_type_id === item.document_type_id
@@ -504,7 +522,8 @@ async function runApi(
   urlStr: string,
   actor: { userId: string; email: string } | null,
   body: unknown,
-  handler: (req: InstanceType<typeof NextRequest>) => Promise<Response>
+  handler: (req: InstanceType<typeof NextRequest>) => Promise<Response>,
+  envOverrides: Record<string, string | undefined> = {}
 ) {
   let response!: Response;
   await withEnv(
@@ -512,7 +531,10 @@ async function runApi(
       NEXT_PUBLIC_SUPABASE_URL: 'https://projref.supabase.co',
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_1234567890abcdef',
       SUPABASE_SECRET_KEY: 'sb_secret_test_key_1234567890',
+      CRON_SECRET: 'cron_secret_test_key_1234567890',
+      DOCUMENT_UPLOAD_SECRET: 'test-document-upload-secret-at-least-32-chars',
       APP_ENV: 'staging',
+      ...envOverrides,
     },
     async () => {
       const headers = new Headers();
@@ -927,6 +949,7 @@ test('confirm verifies signature & dates, removes orphans on failure, ignores re
     );
     assert.equal(downloadOwnRes.status, 200);
     assert.equal(downloadOwnRes.headers.get('cache-control'), 'no-store');
+    assert.equal(downloadOwnRes.headers.get('x-content-type-options'), 'nosniff');
     assert.match(downloadOwnRes.headers.get('content-disposition') || '', /^attachment;/);
     const downloadedBytes = Buffer.from(await downloadOwnRes.arrayBuffer());
     assert.deepEqual(downloadedBytes, VALID_PNG_BYTES);
@@ -999,6 +1022,144 @@ test('admin drivers PATCH enforces authorized_management for Flex marker, writes
       isFlex: true,
     });
   } finally {
+    restore();
+  }
+});
+
+test('confirming the same uploadId twice is idempotent (one row, storage object preserved)', async () => {
+  const state = createHarnessState();
+  const restore = installFetchMock(state);
+  try {
+    const driver1 = { userId: DRIVER_1_ID, email: 'driver1@example.test' };
+    const today = todayInEastern();
+
+    const urlRes = await runApi(
+      '/api/portal/documents/upload-url',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/upload-url',
+      driver1,
+      {
+        documentTypeKey: 'cdl_front',
+        filename: 'idempotent-cdl.pdf',
+        mimeType: 'application/pdf',
+        byteSize: VALID_PDF_BYTES.length,
+      },
+      (req) => postUploadUrl(req)
+    );
+    assert.equal(urlRes.status, 200);
+    const uploadData = await urlRes.json();
+    state.storageObjects.set(uploadData.storagePath, {
+      bytes: VALID_PDF_BYTES,
+      mimeType: 'application/pdf',
+    });
+
+    const expDate = addCalendarDays(today, 180);
+    const firstConfirm = await runApi(
+      '/api/portal/documents/confirm',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/confirm',
+      driver1,
+      {
+        uploadId: uploadData.uploadId,
+        documentTypeKey: 'cdl_front',
+        issueDate: today,
+        expirationDate: expDate,
+      },
+      (req) => postConfirm(req)
+    );
+    assert.equal(firstConfirm.status, 201);
+    const firstBody = await firstConfirm.json();
+
+    const secondConfirm = await runApi(
+      '/api/portal/documents/confirm',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/confirm',
+      driver1,
+      {
+        uploadId: uploadData.uploadId,
+        documentTypeKey: 'cdl_front',
+        issueDate: today,
+        expirationDate: expDate,
+      },
+      (req) => postConfirm(req)
+    );
+    assert.equal(secondConfirm.status, 201);
+    const secondBody = await secondConfirm.json();
+
+    assert.deepEqual(secondBody, firstBody);
+    assert.equal(state.driverDocuments.length, 1);
+    assert.equal(state.storageObjects.has(uploadData.storagePath), true);
+    assert.equal(state.deletedStoragePaths.includes(uploadData.storagePath), false);
+    assert.equal(
+      state.auditLogs.filter((a) => a.action === 'driver_document_uploaded').length,
+      1
+    );
+  } finally {
+    restore();
+  }
+});
+
+test('upload-url and confirm require DOCUMENT_UPLOAD_SECRET (>= 32 chars) with no fallbacks and log without the secret value', async () => {
+  const state = createHarnessState();
+  const restore = installFetchMock(state);
+  const origConsoleError = console.error;
+  const loggedLines: string[] = [];
+  console.error = (...args: unknown[]) => {
+    loggedLines.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+  };
+
+  try {
+    const driver1 = { userId: DRIVER_1_ID, email: 'driver1@example.test' };
+
+    // Direct helper check: ignores SUPABASE_SECRET_KEY / CRON_SECRET when DOCUMENT_UPLOAD_SECRET is unset
+    await withEnv(
+      {
+        DOCUMENT_UPLOAD_SECRET: undefined,
+        SUPABASE_SECRET_KEY: 'sb_secret_test_key_with_plenty_of_length_12345',
+        CRON_SECRET: 'cron_secret_test_key_with_plenty_of_length_12345',
+      },
+      async () => {
+        assert.equal(getUploadTokenSecret(), null);
+      }
+    );
+
+    const missingUrlRes = await runApi(
+      '/api/portal/documents/upload-url',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/upload-url',
+      driver1,
+      {
+        documentTypeKey: 'cdl_front',
+        filename: 'cdl.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 512,
+      },
+      (req) => postUploadUrl(req),
+      { DOCUMENT_UPLOAD_SECRET: undefined }
+    );
+    assert.equal(missingUrlRes.status, 503);
+    assert.deepEqual(await missingUrlRes.json(), { error: 'Document upload is not configured.' });
+
+    const shortSecret = 'short-secret-value-under-32';
+    const shortConfirmRes = await runApi(
+      '/api/portal/documents/confirm',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/confirm',
+      driver1,
+      {
+        uploadId: 'some.fake.upload.id',
+        documentTypeKey: 'cdl_front',
+      },
+      (req) => postConfirm(req),
+      { DOCUMENT_UPLOAD_SECRET: shortSecret }
+    );
+    assert.equal(shortConfirmRes.status, 503);
+    assert.deepEqual(await shortConfirmRes.json(), { error: 'Document upload is not configured.' });
+
+    assert.ok(loggedLines.length >= 2);
+    assert.equal(loggedLines.some((line) => line.includes(shortSecret)), false);
+  } finally {
+    console.error = origConsoleError;
     restore();
   }
 });
