@@ -1163,3 +1163,133 @@ test('upload-url and confirm require DOCUMENT_UPLOAD_SECRET (>= 32 chars) with n
     restore();
   }
 });
+
+test('confirm replay preserves storage object and returns original document even with invalid expiration date or deactivated type, while first-time invalid date deletes orphan', async () => {
+  const state = createHarnessState();
+  const restore = installFetchMock(state);
+  try {
+    const driver1 = { userId: DRIVER_1_ID, email: 'driver1@example.test' };
+    const today = todayInEastern();
+
+    // 1. First-time confirmation with an invalid expiration date still removes the orphan object
+    const firstBadUrlRes = await runApi(
+      '/api/portal/documents/upload-url',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/upload-url',
+      driver1,
+      {
+        documentTypeKey: 'cdl_front',
+        filename: 'first-bad-date.pdf',
+        mimeType: 'application/pdf',
+        byteSize: VALID_PDF_BYTES.length,
+      },
+      (req) => postUploadUrl(req)
+    );
+    assert.equal(firstBadUrlRes.status, 200);
+    const firstBadUpload = await firstBadUrlRes.json();
+    state.storageObjects.set(firstBadUpload.storagePath, {
+      bytes: VALID_PDF_BYTES,
+      mimeType: 'application/pdf',
+    });
+
+    const firstBadConfirmRes = await runApi(
+      '/api/portal/documents/confirm',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/confirm',
+      driver1,
+      {
+        uploadId: firstBadUpload.uploadId,
+        documentTypeKey: 'cdl_front',
+        expirationDate: addCalendarDays(today, -45),
+      },
+      (req) => postConfirm(req)
+    );
+    assert.equal(firstBadConfirmRes.status, 400);
+    assert.ok(state.deletedStoragePaths.includes(firstBadUpload.storagePath));
+    assert.equal(state.storageObjects.has(firstBadUpload.storagePath), false);
+    assert.equal(state.driverDocuments.length, 0);
+
+    // 2. Valid first-time confirmation creates one row
+    const urlRes = await runApi(
+      '/api/portal/documents/upload-url',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/upload-url',
+      driver1,
+      {
+        documentTypeKey: 'cdl_front',
+        filename: 'valid-cdl.pdf',
+        mimeType: 'application/pdf',
+        byteSize: VALID_PDF_BYTES.length,
+      },
+      (req) => postUploadUrl(req)
+    );
+    assert.equal(urlRes.status, 200);
+    const validUpload = await urlRes.json();
+    state.storageObjects.set(validUpload.storagePath, {
+      bytes: VALID_PDF_BYTES,
+      mimeType: 'application/pdf',
+    });
+
+    const validConfirmRes = await runApi(
+      '/api/portal/documents/confirm',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/confirm',
+      driver1,
+      {
+        uploadId: validUpload.uploadId,
+        documentTypeKey: 'cdl_front',
+        issueDate: today,
+        expirationDate: addCalendarDays(today, 365),
+      },
+      (req) => postConfirm(req)
+    );
+    assert.equal(validConfirmRes.status, 201);
+    const originalBody = await validConfirmRes.json();
+    assert.equal(state.driverDocuments.length, 1);
+
+    // 3. Replay with an invalid expiration date returns the original document and does NOT remove the object
+    const badDateReplayRes = await runApi(
+      '/api/portal/documents/confirm',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/confirm',
+      driver1,
+      {
+        uploadId: validUpload.uploadId,
+        documentTypeKey: 'cdl_front',
+        expirationDate: addCalendarDays(today, -90),
+      },
+      (req) => postConfirm(req)
+    );
+    assert.equal(badDateReplayRes.status, 201);
+    assert.deepEqual(await badDateReplayRes.json(), originalBody);
+    assert.equal(state.driverDocuments.length, 1);
+    assert.equal(state.storageObjects.has(validUpload.storagePath), true);
+    assert.equal(state.deletedStoragePaths.includes(validUpload.storagePath), false);
+
+    // 4. Replay after the document type is deactivated returns the original document and does NOT remove the object
+    const cdlType = state.documentTypes.find((t) => t.id === TYPE_CDL_ID);
+    assert.ok(cdlType);
+    cdlType.active = false;
+
+    const inactiveTypeReplayRes = await runApi(
+      '/api/portal/documents/confirm',
+      'POST',
+      'https://staging.52logistics.test/api/portal/documents/confirm',
+      driver1,
+      {
+        uploadId: validUpload.uploadId,
+        documentTypeKey: 'cdl_front',
+        issueDate: today,
+        expirationDate: addCalendarDays(today, 365),
+      },
+      (req) => postConfirm(req)
+    );
+    assert.equal(inactiveTypeReplayRes.status, 201);
+    assert.deepEqual(await inactiveTypeReplayRes.json(), originalBody);
+    assert.equal(state.driverDocuments.length, 1);
+    assert.equal(state.storageObjects.has(validUpload.storagePath), true);
+    assert.equal(state.deletedStoragePaths.includes(validUpload.storagePath), false);
+  } finally {
+    restore();
+  }
+});

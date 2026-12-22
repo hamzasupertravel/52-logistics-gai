@@ -44,6 +44,106 @@ const ALLOWED_DETECTED_MIMES = new Set<string>([
   'image/heif-sequence',
 ]);
 
+const CONFIRM_SELECT_COLUMNS =
+  'id, driver_id, document_type_id, version, status, mime_type, byte_size, issue_date, expiration_date, uploaded_at';
+
+interface DriverDocumentRowShape {
+  id: string;
+  driver_id: string;
+  document_type_id: string;
+  version: number;
+  status: string;
+  mime_type: string;
+  byte_size: number;
+  issue_date: string | null;
+  expiration_date: string | null;
+  uploaded_at: string;
+}
+
+type AdminClient = NonNullable<ReturnType<typeof createSupabaseAdminClient>>;
+
+function buildConfirmSuccessResponse(params: {
+  row: DriverDocumentRowShape;
+  documentTypeKey: string;
+  isReplacement: boolean;
+}) {
+  const { row, documentTypeKey, isReplacement } = params;
+  const message = isReplacement
+    ? 'Replacement uploaded and waiting for review. Your existing verified document stays in force until management verifies the new version.'
+    : 'Document uploaded and submitted for management review.';
+
+  return NextResponse.json(
+    {
+      ok: true,
+      isReplacement,
+      message,
+      document: {
+        id: row.id,
+        documentTypeKey,
+        version: row.version,
+        status: row.status,
+        mimeType: row.mime_type,
+        byteSize: row.byte_size,
+        issueDate: row.issue_date,
+        expirationDate: row.expiration_date,
+        uploadedAt: row.uploaded_at,
+      },
+    },
+    { status: 201, headers: { 'Cache-Control': 'no-store' } }
+  );
+}
+
+async function findReplaySuccessResponse(
+  admin: AdminClient,
+  params: {
+    storagePath: string;
+    driverId: string;
+    documentTypeKey: string;
+  }
+) {
+  const { data: existingRow } = await admin
+    .from('driver_documents')
+    .select(CONFIRM_SELECT_COLUMNS)
+    .eq('storage_path', params.storagePath)
+    .eq('driver_id', params.driverId)
+    .maybeSingle();
+
+  if (!existingRow) {
+    return null;
+  }
+
+  const { data: verifiedRow } = await admin
+    .from('driver_documents')
+    .select('id')
+    .eq('driver_id', params.driverId)
+    .eq('document_type_id', existingRow.document_type_id)
+    .eq('status', 'verified')
+    .limit(1)
+    .maybeSingle();
+
+  return buildConfirmSuccessResponse({
+    row: existingRow as DriverDocumentRowShape,
+    documentTypeKey: params.documentTypeKey,
+    isReplacement: Boolean(verifiedRow && verifiedRow.id !== existingRow.id),
+  });
+}
+
+async function removeOrphanIfUnreferenced(
+  admin: AdminClient,
+  params: {
+    storagePath: string;
+    driverId: string;
+    documentTypeKey: string;
+  }
+) {
+  const replayResponse = await findReplaySuccessResponse(admin, params);
+  if (replayResponse) {
+    return replayResponse;
+  }
+  await admin.storage.from(DRIVER_DOCUMENTS_BUCKET).remove([params.storagePath]);
+  return null;
+}
+
 export async function POST(request: NextRequest) {
   const guard = await requireApiRole(['driver'], { requireMfa: false });
   if (!guard.ok) return guard.response;
@@ -128,6 +228,16 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Check for an already-confirmed row before any step that could delete the storage object.
+  const preCheckReplayResponse = await findReplaySuccessResponse(admin, {
+    storagePath: tokenPayload.storagePath,
+    driverId: driver.id,
+    documentTypeKey: tokenPayload.documentTypeKey,
+  });
+  if (preCheckReplayResponse) {
+    return preCheckReplayResponse;
+  }
+
   const { data: docType } = await admin
     .from('document_types')
     .select('id, key, name, requires_issue_date, requires_expiry, active')
@@ -136,7 +246,12 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
 
   if (!docType || !docType.active) {
-    await admin.storage.from(DRIVER_DOCUMENTS_BUCKET).remove([tokenPayload.storagePath]);
+    const replayResponse = await removeOrphanIfUnreferenced(admin, {
+      storagePath: tokenPayload.storagePath,
+      driverId: driver.id,
+      documentTypeKey: tokenPayload.documentTypeKey,
+    });
+    if (replayResponse) return replayResponse;
     return NextResponse.json(
       { error: 'Selected document type is not active.' },
       { status: 400, headers: { 'Cache-Control': 'no-store' } }
@@ -170,7 +285,12 @@ export async function POST(request: NextRequest) {
   });
 
   if (!dateCheck.ok) {
-    await admin.storage.from(DRIVER_DOCUMENTS_BUCKET).remove([tokenPayload.storagePath]);
+    const replayResponse = await removeOrphanIfUnreferenced(admin, {
+      storagePath: tokenPayload.storagePath,
+      driverId: driver.id,
+      documentTypeKey: docType.key,
+    });
+    if (replayResponse) return replayResponse;
     return NextResponse.json(
       { error: dateCheck.error },
       { status: 400, headers: { 'Cache-Control': 'no-store' } }
@@ -203,49 +323,18 @@ export async function POST(request: NextRequest) {
       expiration_date: dateCheck.expirationDate,
       uploaded_by: session.userId,
     })
-    .select(
-      'id, driver_id, document_type_id, version, status, mime_type, byte_size, issue_date, expiration_date, uploaded_at'
-    )
+    .select(CONFIRM_SELECT_COLUMNS)
     .single();
 
   if (insertErr || !insertedRow) {
     if (insertErr?.code === '23505') {
-      const { data: existingRow } = await admin
-        .from('driver_documents')
-        .select(
-          'id, driver_id, document_type_id, version, status, mime_type, byte_size, issue_date, expiration_date, uploaded_at'
-        )
-        .eq('storage_path', tokenPayload.storagePath)
-        .eq('driver_id', driver.id)
-        .maybeSingle();
-
-      if (existingRow) {
-        const replayIsReplacement = Boolean(
-          existingVerified && existingVerified.id !== existingRow.id
-        );
-        const replayMessage = replayIsReplacement
-          ? 'Replacement uploaded and waiting for review. Your existing verified document stays in force until management verifies the new version.'
-          : 'Document uploaded and submitted for management review.';
-
-        return NextResponse.json(
-          {
-            ok: true,
-            isReplacement: replayIsReplacement,
-            message: replayMessage,
-            document: {
-              id: existingRow.id,
-              documentTypeKey: docType.key,
-              version: existingRow.version,
-              status: existingRow.status,
-              mimeType: existingRow.mime_type,
-              byteSize: existingRow.byte_size,
-              issueDate: existingRow.issue_date,
-              expirationDate: existingRow.expiration_date,
-              uploadedAt: existingRow.uploaded_at,
-            },
-          },
-          { status: 201, headers: { 'Cache-Control': 'no-store' } }
-        );
+      const replayResponse = await findReplaySuccessResponse(admin, {
+        storagePath: tokenPayload.storagePath,
+        driverId: driver.id,
+        documentTypeKey: docType.key,
+      });
+      if (replayResponse) {
+        return replayResponse;
       }
 
       return NextResponse.json(
@@ -254,7 +343,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await admin.storage.from(DRIVER_DOCUMENTS_BUCKET).remove([tokenPayload.storagePath]);
+    const fallbackReplay = await removeOrphanIfUnreferenced(admin, {
+      storagePath: tokenPayload.storagePath,
+      driverId: driver.id,
+      documentTypeKey: docType.key,
+    });
+    if (fallbackReplay) {
+      return fallbackReplay;
+    }
     return NextResponse.json(
       { error: 'Unable to save uploaded document record.' },
       { status: 500, headers: { 'Cache-Control': 'no-store' } }
@@ -276,27 +372,9 @@ export async function POST(request: NextRequest) {
     ip,
   });
 
-  const message = isReplacement
-    ? 'Replacement uploaded and waiting for review. Your existing verified document stays in force until management verifies the new version.'
-    : 'Document uploaded and submitted for management review.';
-
-  return NextResponse.json(
-    {
-      ok: true,
-      isReplacement,
-      message,
-      document: {
-        id: insertedRow.id,
-        documentTypeKey: docType.key,
-        version: insertedRow.version,
-        status: insertedRow.status,
-        mimeType: insertedRow.mime_type,
-        byteSize: insertedRow.byte_size,
-        issueDate: insertedRow.issue_date,
-        expirationDate: insertedRow.expiration_date,
-        uploadedAt: insertedRow.uploaded_at,
-      },
-    },
-    { status: 201, headers: { 'Cache-Control': 'no-store' } }
-  );
+  return buildConfirmSuccessResponse({
+    row: insertedRow as DriverDocumentRowShape,
+    documentTypeKey: docType.key,
+    isReplacement,
+  });
 }
