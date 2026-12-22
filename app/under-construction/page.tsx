@@ -19,12 +19,11 @@ import {
   getPublicTerminals,
 } from '@/lib/public/content';
 import { shouldShowTerminalMapPin } from '@/lib/domain/terminals';
-import { isStaging } from '@/lib/env';
 
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Website Under Construction',
+  title: '52 Logistics Inc. Coming Soon',
   description: APPROVED_HOME_COPY.heroSupporting,
   robots: {
     index: false,
@@ -52,7 +51,6 @@ const TEMPORARY_SOCIAL_LINKS = [
 ] as const;
 
 export default async function UnderConstructionPage() {
-  const stagingMode = isStaging();
   const [homePageData, aboutPageData, contactPageData, settings, rawTerminals] = await Promise.all([
     getPublicPageBlocks('home'),
     getPublicPageBlocks('about'),
@@ -153,16 +151,12 @@ export default async function UnderConstructionPage() {
                   <span>Independent Contracted Service Provider</span>
                 </div>
 
-                <p className="font-mono text-xs font-semibold uppercase tracking-widest text-[#F4640C]">
-                  52 Logistics, Inc. · Temporary Notice
-                </p>
-
                 <SplitHeadline
                   as="h1"
                   inHero
                   className="font-display-italic mt-2 text-4xl uppercase leading-[0.96] tracking-tight text-[#F7F6F2] sm:text-6xl lg:text-7xl [text-wrap:balance]"
                 >
-                  Website Under Construction.
+                  52 Logistics Inc. Coming Soon
                 </SplitHeadline>
 
                 <p className="mt-6 max-w-2xl text-base leading-relaxed text-[#A9A5BA] sm:text-lg">
@@ -337,7 +331,7 @@ export default async function UnderConstructionPage() {
                               <br />
                               {t.city}, {t.state} {t.zip}
                             </p>
-                            {showPin ? (
+                            {showPin && (
                               <a
                                 href={mapsHref}
                                 target="_blank"
@@ -347,11 +341,7 @@ export default async function UnderConstructionPage() {
                                 <MapPin className="h-3.5 w-3.5 text-[#F4640C]" aria-hidden="true" />
                                 <span>View Map Pin</span>
                               </a>
-                            ) : !t.address_verified && stagingMode ? (
-                              <p className="mt-2 text-xs font-medium text-[#B34100]">
-                                Address pending owner verification
-                              </p>
-                            ) : null}
+                            )}
                           </div>
                         );
                       })}
